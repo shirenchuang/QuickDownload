@@ -1,0 +1,7 @@
+.history-playlist .merge-columns { margin-block: 3px 10px; }
+.history-playlist .merge-pane { display: flex; flex-direction: column; }
+.history-playlist .merge-pane-body { flex: 1; }
+.history-playlist .playlist-file-list { max-height: none; margin: 0; border: 0; border-radius: 0; }
+.playlist-order-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 4px 10px; padding: 5px 9px; border-top: 1px solid var(--line); }
+.playlist-destination { display: grid; gap: 4px; margin-top: 8px; }
+.playlist-destination .field-hint { margin: 0; }

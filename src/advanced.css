@@ -1,0 +1,65 @@
+.expert-options {
+  margin-top: 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.expert-summary,
+.expert-summary > span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.expert-summary {
+  justify-content: space-between;
+  padding: 9px 10px;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+.expert-summary::-webkit-details-marker { display: none; }
+.expert-summary small { color: var(--muted); font-size: 10px; }
+.expert-options[open] .expert-summary > span:last-child > svg { transform: rotate(180deg); }
+.expert-body {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  padding: 0 10px 10px;
+}
+.expert-group { display: grid; gap: 7px; border-top: 1px solid var(--line); padding-top: 9px; }
+.expert-group h4 { margin: 0 0 1px; font-size: 11px; color: var(--muted); }
+.expert-control { display: grid; gap: 4px; min-width: 0; font-size: 11px; color: var(--muted); }
+.expert-control input,
+.expert-control select,
+.expert-sponsor-row select {
+  min-width: 0;
+  min-height: 28px;
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+}
+.expert-control input[type='text'] { font-family: ui-monospace, monospace; }
+.expert-options .expert-toggle { font-size: 11px; }
+.filename-policy { display: flex; flex-wrap: wrap; align-items: end; gap: 7px 14px; }
+.filename-policy .expert-toggle { min-height: 28px; }
+.expert-note { margin: 0 0 2px; color: var(--muted); font-size: 10px; overflow-wrap: anywhere; }
+.expert-sponsor > summary { margin-bottom: 3px; font-size: 11px; cursor: pointer; }
+.media-tag-editor .expert-control { margin-top: 6px; }
+.media-tag-editor .expert-control input[type='text'] { font-family: inherit; }
+.expert-sponsor-row { display: flex; gap: 5px; justify-content: space-between; align-items: center; font-size: 10px; margin-top: 4px; }
+.expert-sponsor-row select { min-height: 23px; padding: 2px 4px; }
+.expert-interval { grid-template-columns: 1fr 65px; align-items: center; }
+.expert-options summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 5px; }
+.format-sort-priority > label { grid-column: 1 / -1; }
+.format-sort-editor { display: grid; gap: 5px; }
+.format-sort-editor .format-sort-rule { align-items: start; }
+.format-sort-rule-fields { display: grid; gap: 3px; flex: 1; min-width: 0; }
+.format-sort-rule .audio-language-index { padding-block: 2px; }
+.format-sort-actions { display: flex; gap: 3px; }

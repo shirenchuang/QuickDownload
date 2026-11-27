@@ -1,0 +1,158 @@
+use crate::{
+    diagnostics::DiagnosticTrace,
+    history_export::csv_row,
+    model::{Snapshot, Status, Task},
+    output_inventory, portable_file, site_limits,
+    subscriptions::now_seconds,
+};
+use std::{collections::HashMap, path::Path};
+
+pub(crate) fn delivery_manifest(
+    snapshot: &Snapshot,
+    id: &str,
+    packed: &HashMap<&str, usize>,
+    include_links: bool,
+) -> Result<Vec<u8>, String> {
+    let batch = snapshot
+        .download_batches
+        .get(id)
+        .ok_or("此批次已移除，请刷新批次结果。")?;
+    let tasks: Vec<_> = snapshot
+        .tasks
+        .iter()
+        .filter(|task| task.batch_id.as_deref() == Some(id))
+        .collect();
+    if tasks
+        .iter()
+        .filter(|task| task.status == Status::Done && packed.contains_key(task.id.as_str()))
+        .count()
+        != packed.len()
+    {
+        return Err("所选成品已变化。请重新核对此批成品。".into());
+    }
+    let mut output = b"\xef\xbb\xbf".to_vec();
+    let mut columns = vec!["批次", "本批顺序", "标题", "状态", "来源", "包内文件数"];
+    if include_links {
+        columns.push("可分享来源链接");
+    }
+    let write_error = |error| format!("无法生成批次清单。{error}");
+    csv_row(&mut output, &columns).map_err(write_error)?;
+    let now = now_seconds();
+    for (index, task) in tasks.into_iter().enumerate() {
+        let sequence = (index + 1).to_string();
+        let count = packed
+            .get(task.id.as_str())
+            .copied()
+            .unwrap_or_default()
+            .to_string();
+        let mut row = vec![
+            batch.title.as_str(),
+            &sequence,
+            task.item.title.as_str(),
+            status_label(task, snapshot, now),
+            task.item.source.as_str(),
+            &count,
+        ];
+        let link = include_links
+            .then(|| output_inventory::source_page(&task.item.url).and_then(|(_, link)| link))
+            .flatten();
+        if include_links {
+            row.push(link.as_deref().unwrap_or_default());
+        }
+        csv_row(&mut output, &row).map_err(write_error)?;
+    }
+    Ok(output)
+}
+
+pub(crate) fn export(snapshot: &Snapshot, id: &str, path: &Path) -> Result<usize, String> {
+    let batch = snapshot
+        .download_batches
+        .get(id)
+        .ok_or("此批次已移除，请刷新批次结果。")?;
+    let mut output = vec![0xef, 0xbb, 0xbf];
+    csv_row(
+        &mut output,
+        &[
+            "批次",
+            "标题",
+            "状态",
+            "来源",
+            "可分享来源链接",
+            "记录的成品路径",
+            "完成时间（UTC）",
+            "说明",
+        ],
+    )
+    .map_err(|error| format!("无法生成批次结果。{error}"))?;
+    let mut count = 0;
+    let now = now_seconds();
+    for task in snapshot
+        .tasks
+        .iter()
+        .filter(|task| task.batch_id.as_deref() == Some(id))
+    {
+        let link = output_inventory::source_page(&task.item.url).and_then(|(_, link)| link);
+        let completed_at = task
+            .completed_at
+            .and_then(|value| i64::try_from(value).ok())
+            .and_then(|value| chrono::DateTime::from_timestamp(value, 0))
+            .map(|value| value.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+        let description = match task.status {
+            Status::Failed => task
+                .diagnostics
+                .as_ref()
+                .map(DiagnosticTrace::summary)
+                .or_else(|| {
+                    task.error
+                        .as_deref()
+                        .map(|error| DiagnosticTrace::legacy(error).summary())
+                })
+                .unwrap_or_default(),
+            Status::Filtered => task.error.clone().unwrap_or_default(),
+            _ => String::new(),
+        };
+        csv_row(
+            &mut output,
+            &[
+                &batch.title,
+                &task.item.title,
+                status_label(task, snapshot, now),
+                &task.item.source,
+                link.as_deref().unwrap_or_default(),
+                task.output_path.as_deref().unwrap_or_default(),
+                completed_at.as_deref().unwrap_or_default(),
+                &description,
+            ],
+        )
+        .map_err(|error| format!("无法生成批次结果。{error}"))?;
+        count += 1;
+    }
+    if count == 0 {
+        return Err("此批次没有可导出的任务。".into());
+    }
+    portable_file::write_csv(path, &output, "批次结果")?;
+    Ok(count)
+}
+
+fn status_label(task: &Task, snapshot: &Snapshot, now: u64) -> &'static str {
+    match task.status {
+        Status::Waiting if task.waiting_for_destination => "等待保存位置",
+        Status::Waiting
+            if site_limits::deadline(&snapshot.site_limits, task).is_some_and(|at| at > now) =>
+        {
+            "站点限流"
+        }
+        Status::Waiting if task.network_retry.is_some_and(|retry| retry.at > now) => "等待网络重试",
+        Status::Waiting if task.scheduled_at.is_some_and(|at| at > now) => "已预约",
+        Status::Waiting => "待下载",
+        Status::Downloading if task.recording_seconds.is_some() => "录制中",
+        Status::Downloading => "下载中",
+        Status::Processing => "处理中",
+        Status::Paused => "已暂停",
+        Status::Failed => "失败",
+        Status::Archived => "归档跳过",
+        Status::Filtered => "筛选跳过",
+        Status::Limited => "待确认大小",
+        Status::Done => "完成",
+    }
+}

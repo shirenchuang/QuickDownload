@@ -1,0 +1,130 @@
+import { lazy, Suspense, useMemo, useState } from 'react'
+import { api, message } from './api'
+import type { DownloadBatch, Task } from './api'
+import { displaySchedule } from './SchedulePicker'
+import { TaskPages } from './TaskPages'
+import { Icon, Modal } from './ui'
+import './batch-media.css'
+import './batch-results.css'
+
+type ResultRow = {
+  id: string
+  batch: DownloadBatch
+  counts: Partial<Record<Task['status'], number>>
+  remaining: number
+  lastSeen: number
+}
+
+const categories = [
+  ['done', '完成'], ['failed', '失败'], ['limited', '待确认大小'],
+  ['downloading', '下载中'], ['processing', '处理中'], ['waiting', '待下载'], ['paused', '已暂停'],
+  ['archived', '归档跳过'], ['filtered', '筛选跳过'],
+] as const
+const HistoryDelivery = lazy(() => import('./HistoryDelivery'))
+
+export default function BatchResults({ tasks, batches, onOpen, onClose }: {
+  tasks: Task[]
+  batches?: Record<string, DownloadBatch>
+  onOpen: (id: string, target: 'queue' | 'attention' | 'history') => void
+  onClose: () => void
+}) {
+  const [query, setQuery] = useState('')
+  const [exporting, setExporting] = useState<string>()
+  const [status, setStatus] = useState('')
+  const [error, setError] = useState('')
+  const [delivery, setDelivery] = useState<{ batch: { id: string; title: string; total: number }; tasks: Task[] }>()
+  const results = useMemo(() => {
+    const byId = new Map<string, ResultRow>()
+    for (const task of tasks) {
+      if (!task.batchId) continue
+      const batch = batches?.[task.batchId]
+      if (!batch) continue
+      let row = byId.get(task.batchId)
+      if (!row) {
+        row = { id: task.batchId, batch, counts: {}, remaining: 0, lastSeen: 0 }
+        byId.set(task.batchId, row)
+      }
+      row.counts[task.status] = (row.counts[task.status] ?? 0) + 1
+      row.lastSeen = Math.max(row.lastSeen, task.completedAt ?? 0)
+      row.remaining += 1
+    }
+    return [...byId.values()].reverse().sort((a, b) =>
+      (b.batch.submission?.at ?? b.lastSeen) - (a.batch.submission?.at ?? a.lastSeen))
+  }, [tasks, batches])
+  const term = query.trim().toLocaleLowerCase()
+  const visible = results.filter(result => result.batch.title.toLocaleLowerCase().includes(term))
+
+  async function save(result: ResultRow) {
+    if (exporting) return
+    setExporting(result.id)
+    setError('')
+    setStatus('')
+    try {
+      const count = await api.exportBatchResult(result.id)
+      if (count !== null) setStatus(`已导出「${result.batch.title}」的 ${count} 项结果。`)
+    } catch (failure) {
+      setError(message(failure))
+    } finally {
+      setExporting(undefined)
+    }
+  }
+
+  if (delivery) return <Suspense fallback={<p className="sr-only" role="status">正在打开批次打包…</p>}>
+    <HistoryDelivery {...delivery} onClose={() => setDelivery(undefined)} />
+  </Suspense>
+
+  return <Modal title="批次结果" className="batch-media-dialog batch-results-dialog" onClose={onClose} closeDisabled={Boolean(exporting)}>
+    <div className="batch-media-body">
+      {results.length > 0 && <label className="batch-results-search">
+        <Icon name="search" tiny />
+        <input aria-label="搜索批次" placeholder="搜索批次" value={query} data-autofocus disabled={Boolean(exporting)}
+          onChange={event => setQuery(event.currentTarget.value)} />
+        <span>{visible.length} 个批次</span>
+      </label>}
+      <TaskPages key={term} tasks={visible} label="下载批次" listClassName="batch-results-list"
+        empty={results.length ? '没有找到符合搜索的批次。' : '批量加入的下载会显示在这里。'} renderTask={row => {
+          const { counts, batch, id } = row
+          const finished = counts.done ?? 0
+          const attention = (counts.failed ?? 0) + (counts.limited ?? 0) + (counts.filtered ?? 0)
+          const active = (counts.downloading ?? 0) + (counts.processing ?? 0)
+          const waiting = active + (counts.waiting ?? 0) + (counts.paused ?? 0) + (counts.limited ?? 0)
+          const submission = batch.submission
+          const removed = Math.max(0, (submission?.queued ?? row.remaining) - row.remaining)
+          return <article className="batch-result" key={id}>
+            <header className="batch-result-heading">
+              <div><h3 title={batch.title}>{batch.title}</h3>
+                <span>{submission ? displaySchedule(submission.at) : ''}{submission ? ' · ' : ''}{row.remaining} 项任务</span></div>
+              <span className="task-badge" data-color={active ? 'green' : attention ? 'amber' : 'neutral'}>
+                {active ? '进行中' : waiting ? '有待处理任务' : '本批已结束'}
+              </span>
+            </header>
+            <dl className="batch-result-counts">
+              {categories.filter(([key]) => counts[key]).map(([key, label]) => <div key={key} data-kind={key}>
+                <dt>{label}</dt><dd>{counts[key]}</dd>
+              </div>)}
+            </dl>
+            {submission && (submission.skipped > 0 || submission.reused > 0 || removed > 0) && <p className="field-hint batch-result-extra">
+              {[submission.skipped > 0 && `入队前略过 ${submission.skipped} 项`, submission.reused > 0 && `复用 ${submission.reused} 项`,
+                removed > 0 && `已移出 ${removed} 项`].filter(Boolean).join(' · ')}
+            </p>}
+            <div className="batch-result-actions">
+              {finished > 0 && <button className="secondary-button" type="button" disabled={Boolean(exporting)}
+                onClick={() => onOpen(id, 'history')}><Icon name="folder" tiny />查看成品</button>}
+              {finished > 0 && <button className="secondary-button" type="button" aria-haspopup="dialog" disabled={Boolean(exporting)}
+                onClick={() => setDelivery({ batch: { id, title: batch.title, total: row.remaining },
+                  tasks: tasks.filter(task => task.batchId === id && task.status === 'done') })}><Icon name="pack" tiny />打包本批成品</button>}
+              {attention > 0 && <button className="secondary-button" type="button" disabled={Boolean(exporting)}
+                onClick={() => onOpen(id, 'attention')}><Icon name="alert" tiny />查看需处理</button>}
+              {finished < row.remaining && <button className="media-link-button" type="button" disabled={Boolean(exporting)}
+                onClick={() => onOpen(id, 'queue')}>查看队列</button>}
+              <button className="media-link-button" type="button" disabled={Boolean(exporting)}
+                onClick={() => void save(row)}>{exporting === id ? '正在导出…' : '导出 CSV'}</button>
+            </div>
+          </article>
+        }} />
+      {status && <p className="field-hint" role="status">{status}</p>}
+      {error && <p className="dialog-error" role="alert">{error}</p>}
+    </div>
+    <div className="dialog-actions"><button type="button" className="secondary-button" disabled={Boolean(exporting)} onClick={onClose}>完成</button></div>
+  </Modal>
+}

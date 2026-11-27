@@ -1,0 +1,245 @@
+import { useState } from 'react'
+import { api, message } from './api'
+import type { DeliveryPreview, DeliveryProgress, DeliveryReceipt, DeliveryVerification, OutputFile, Task } from './api'
+import { BatchMediaSelection } from './BatchMediaSelection'
+import { TaskPages } from './TaskPages'
+import { historyJobId } from './history-operation'
+import { formatSize } from './size-limits'
+import { Icon, Modal } from './ui'
+import './batch-media.css'
+import './history-delivery.css'
+
+const kinds: Record<OutputFile['kind'], string> = {
+  video: '视频', audio: '音频', subtitle: '字幕', cover: '封面', details: '来源资料', replayChat: '回放聊天',
+  sourceFragments: '原始分片 ZIP', other: '其他文件',
+}
+const commonFiles = new Set<OutputFile['kind']>(['video', 'audio', 'subtitle', 'cover'])
+const fileKey = (taskId: string, name: string) => JSON.stringify([taskId, name])
+
+export default function HistoryDelivery({ tasks, batch, onClose }: {
+  tasks: Task[]
+  batch?: { id: string; title: string; total: number }
+  onClose: () => void
+}) {
+  const taskLimit = batch ? 1000 : 100
+  const [tasksChecked, setTasksChecked] = useState<ReadonlySet<string>>(() =>
+    new Set(batch && tasks.length <= taskLimit ? tasks.map(task => task.id) : []))
+  const [filesChecked, setFilesChecked] = useState<ReadonlySet<string>>(new Set())
+  const [preview, setPreview] = useState<DeliveryPreview>()
+  const [loading, setLoading] = useState(false)
+  const [includeLinks, setIncludeLinks] = useState(false)
+  const [job, setJob] = useState<string>()
+  const [cancelling, setCancelling] = useState(false)
+  const [progress, setProgress] = useState<DeliveryProgress>()
+  const [receipt, setReceipt] = useState<(DeliveryReceipt & { jobId: string })>()
+  const [verifying, setVerifying] = useState(tasks.length === 0)
+  const [verification, setVerification] = useState<DeliveryVerification>()
+  const [error, setError] = useState('')
+  const [status, setStatus] = useState('')
+  const busy = loading || job !== undefined
+  const selectedIds = tasks.filter(task => tasksChecked.has(task.id)).map(task => task.id)
+  const selectedFiles = preview?.groups.flatMap(group => group.files
+    .filter(file => filesChecked.has(fileKey(group.taskId, file.name)))
+    .map(({ name, bytes, modifiedAt }) => ({ taskId: group.taskId, name, bytes, modifiedAt }))) ?? []
+  const size = selectedFiles.reduce((total, file) => total + file.bytes, 0)
+
+  async function inspect() {
+    if (!selectedIds.length || busy) return
+    setLoading(true)
+    setError('')
+    setStatus('')
+    try {
+      const result = await api.prepareHistoryDelivery(selectedIds, batch?.id)
+      setPreview(result)
+      setFilesChecked(new Set(result.groups.flatMap(group => group.files
+        .filter(file => !file.editingSource && !file.sourceTrack && commonFiles.has(file.kind))
+        .map(file => fileKey(group.taskId, file.name)))))
+    } catch (failure) {
+      setError(message(failure))
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  async function save() {
+    if (!selectedFiles.length || busy) return
+    const id = historyJobId()
+    setJob(id)
+    setError('')
+    setStatus('')
+    setProgress(undefined)
+    try {
+      const saved = await api.exportHistoryDelivery(selectedFiles, includeLinks, id, setProgress, batch?.id)
+      if (saved) setReceipt({ ...saved, jobId: id })
+      else setStatus('已取消导出。')
+    } catch (failure) {
+      setError(message(failure))
+    } finally {
+      setJob(undefined)
+      setCancelling(false)
+    }
+  }
+
+  async function cancel() {
+    if (!job) return
+    setCancelling(true)
+    try {
+      await api.cancelHistoryOperation(job)
+    } catch (failure) {
+      setError(message(failure))
+      setCancelling(false)
+    }
+  }
+
+  function showVerification(show: boolean) {
+    setVerifying(show)
+    setError('')
+    setStatus('')
+  }
+
+  async function verify(exportedJobId?: string) {
+    if (busy) return
+    showVerification(true)
+    const id = historyJobId()
+    setJob(id)
+    setProgress(undefined)
+    setVerification(undefined)
+    try {
+      const result = await api.verifyHistoryDelivery(id, exportedJobId, setProgress)
+      if (result) setVerification(result)
+      else setStatus('已取消校验。')
+    } catch (failure) {
+      setError(message(failure))
+    } finally {
+      setJob(undefined)
+      setCancelling(false)
+    }
+  }
+
+  async function reveal() {
+    if (!receipt) return
+    try {
+      await api.revealHistoryVideo(receipt.jobId)
+    } catch (failure) {
+      setError(message(failure))
+    }
+  }
+
+  if (verifying) return <Modal key="verify" title="校验成品 ZIP" className="batch-media-dialog history-delivery"
+    onClose={onClose} closeDisabled={busy}>
+    <div className="batch-media-body">
+      {!verification && !job && <p className="field-hint">选择 QuickDownload 导出的 ZIP，直接核对包内文件和清单。</p>}
+      {job && <div className="batch-media-progress" role="status">
+        <p>{progress ? `已检查 ${progress.completedFiles} / ${progress.totalFiles} 个文件 · ${progress.current}` : '正在准备校验 ZIP…'}</p>
+        {progress && <progress value={progress.totalBytes ? progress.copiedBytes : progress.completedFiles}
+          max={progress.totalBytes || progress.totalFiles} aria-label="ZIP 校验进度" />}
+      </div>}
+      {verification && <>
+        <div className="delivery-result" data-warning={verification.issueCount > 0} role="status">
+          <Icon name={verification.issueCount ? 'alert' : 'check'} />
+          <div><strong>{verification.name}</strong><p>{verification.issueCount ? `发现 ${verification.issueCount} 项问题 · ` : '校验通过 · '}
+            {verification.files} 个文件{verification.method === 'sha256' ? '与 SHA-256 清单一致' : '通过 ZIP CRC 校验'}</p></div>
+        </div>
+        {verification.issues.length > 0 && <ul className="delivery-verification-issues" aria-label="校验发现的问题">
+          {verification.issues.map(issue => <li key={issue.name}><strong>{issue.name}</strong><span>{issue.reason}</span></li>)}
+        </ul>}
+        {verification.issueCount > verification.issues.length && <p className="field-hint">另有 {verification.issueCount - verification.issues.length} 项问题。</p>}
+      </>}
+      {status && <p className="field-hint" role="status">{status}</p>}
+      {error && <p className="dialog-error" role="alert">{error}</p>}
+    </div>
+    <div className="dialog-actions">
+      {job ? <button className="secondary-button" type="button" data-autofocus disabled={cancelling}
+        onClick={() => void cancel()}>{cancelling ? '正在停止…' : '停止校验'}</button> : <>
+        <button className="secondary-button" type="button" onClick={tasks.length ? () => showVerification(false) : onClose}>
+          {tasks.length ? '返回导出' : '完成'}</button>
+        <button className="primary-button" type="button" data-autofocus onClick={() => void verify()}>
+          <Icon name="folder" tiny />{verification ? '选择其他 ZIP…' : '选择 ZIP…'}</button>
+      </>}
+    </div>
+  </Modal>
+
+  return <Modal key="export" title={batch ? '打包本批成品' : '导出成品 ZIP'} className="batch-media-dialog history-delivery" onClose={onClose} closeDisabled={busy}>
+    <div className="batch-media-body">
+      {batch && <div className="delivery-batch">
+        <strong>{batch.title}</strong>
+        <p className="field-hint">已完成 {tasks.length} / {batch.total} 项。批次清单会记录各任务的状态和打包文件数。</p>
+        {tasks.length > taskLimit && <p className="field-hint">每个 ZIP 最多打包 {taskLimit} 项。请选择本次交付的成品。</p>}
+      </div>}
+      {!receipt && <button className="media-link-button delivery-verify-link" type="button" disabled={busy} onClick={() => showVerification(true)}>
+        <Icon name="check" tiny />校验已有 ZIP</button>}
+      {!preview && <BatchMediaSelection entries={tasks} checked={tasksChecked} onChange={setTasksChecked}
+        itemKey={task => task.id} title={task => task.item.title} detail={task => task.item.source}
+        label="要导出成品的历史任务" unit="任务" empty="当前没有可选的下载记录。" limit={taskLimit} busy={busy} />}
+      {preview && !receipt && <>
+        <div className="batch-media-selection delivery-selection" aria-label="导出范围">
+          <span role="status">已选 <strong>{selectedFiles.length} 个文件</strong> · {formatSize(size)}</span>
+          <button type="button" className="secondary-button" disabled={busy || !preview.groups.length}
+            onClick={() => setFilesChecked(new Set(preview.groups.flatMap(group => group.files.map(file => fileKey(group.taskId, file.name)))))}>全选文件</button>
+          <button type="button" className="media-link-button" disabled={busy || !selectedFiles.length}
+            onClick={() => setFilesChecked(new Set())}>清空</button>
+        </div>
+        <TaskPages tasks={preview.groups} label="按任务查看成品" listClassName="delivery-groups"
+          empty="当前没有可打包的成品。" renderTask={group => <details className="delivery-group" key={group.taskId} open={group === preview.groups[0]}>
+          <summary><strong>{group.title}</strong><span>{group.files.filter(file => filesChecked.has(fileKey(group.taskId, file.name))).length} / {group.files.length}</span></summary>
+          <ul className="batch-media-list" aria-label={group.title + '的成品'}>{group.files.map(file => {
+            const key = fileKey(group.taskId, file.name)
+            return <li key={key}><label>
+              <input type="checkbox" checked={filesChecked.has(key)} disabled={busy} onChange={event => {
+                const checked = event.currentTarget.checked
+                setFilesChecked(previous => {
+                  const next = new Set(previous)
+                  if (checked) next.add(key)
+                  else next.delete(key)
+                  return next
+                })
+              }} />
+              <span><strong>{file.name}</strong><small>{file.editingSource ? '转换前媒体' : file.sourceTrack ? (file.kind === 'audio' ? '原始音轨' : '原始视频轨') : kinds[file.kind]} · {formatSize(file.bytes)}</small></span>
+            </label></li>
+          })}</ul>
+        </details>} />
+        {preview.warnings.length > 0 && <details className="batch-media-warnings" open>
+          <summary>{preview.warnings.length} 项需要检查</summary>
+          <ul>{preview.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>
+        </details>}
+        {preview.groups.length > 0 && <>
+          <p className="field-hint">ZIP 按任务分文件夹，附 CSV 成品清单和 SHA-256 校验清单。</p>
+          <label className="checkline"><input type="checkbox" disabled={busy} checked={includeLinks}
+            onChange={event => setIncludeLinks(event.currentTarget.checked)} />在清单中写入可分享的来源链接</label>
+        </>}
+      </>}
+      {job && <div className="batch-media-progress" role="status">
+        <p>{progress ? progress.completedFiles === progress.totalFiles ? '正在写入成品清单…' :
+          `已打包 ${progress.completedFiles} / ${progress.totalFiles} 个文件 · ${progress.current}` : '正在准备保存位置…'}</p>
+        {progress && <>
+          <progress value={progress.copiedBytes} max={progress.totalBytes} aria-label="成品打包进度" />
+          <p>{formatSize(progress.copiedBytes)} / {formatSize(progress.totalBytes)}</p>
+        </>}
+      </div>}
+      {receipt && <div className="delivery-result" role="status">
+        <Icon name="check" />
+        <div><strong>{receipt.name}</strong><p>已导出 {receipt.files} 个成品文件 · {formatSize(receipt.bytes)}</p></div>
+      </div>}
+      {receipt && <button className="media-link-button delivery-verify-link" type="button" onClick={() => void verify(receipt.jobId)}>
+        <Icon name="check" tiny />校验这个 ZIP</button>}
+      {status && <p className="field-hint" role="status">{status}</p>}
+      {error && <p className="dialog-error" role="alert">{error}</p>}
+    </div>
+    <div className="dialog-actions">
+      {job ? <button className="secondary-button" type="button" disabled={cancelling} onClick={() => void cancel()}>
+        {cancelling ? '正在停止…' : '停止导出'}</button> : receipt ? <>
+          <button className="secondary-button" type="button" onClick={onClose}>完成</button>
+          <button className="primary-button" type="button" onClick={() => void reveal()}><Icon name="folder" tiny />定位 ZIP</button>
+        </> : <>
+          <button className="secondary-button" type="button" disabled={busy} onClick={preview ? () => {
+            setPreview(undefined)
+            setError('')
+            setStatus('')
+          } : onClose}>{preview ? '返回选择任务' : batch ? '返回批次结果' : '取消'}</button>
+          {preview ? <button className="primary-button" type="button" disabled={busy || !selectedFiles.length} onClick={() => void save()}>
+            <Icon name="pack" tiny />保存 ZIP…</button> : <button className="primary-button" type="button" disabled={busy || !selectedIds.length}
+              onClick={() => void inspect()}>{loading ? '正在核对…' : '核对成品'}</button>}
+        </>}
+    </div>
+  </Modal>
+}

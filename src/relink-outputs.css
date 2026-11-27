@@ -1,0 +1,28 @@
+.relink-outputs { display: grid; justify-items: start; gap: 8px; min-width: 0; }
+.relink-outputs > p { margin: 0; }
+.relink-outputs .dialog-actions { justify-self: stretch; }
+.relink-root {
+  max-width: 100%;
+  color: var(--muted);
+  font-family: var(--mono-font);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.relink-list {
+  box-sizing: border-box;
+  width: 100%;
+  max-height: min(42vh, 300px);
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  list-style: none;
+}
+.relink-list li + li { border-top: 1px solid var(--line); }
+.relink-list label { display: flex; align-items: flex-start; gap: 8px; padding: 9px 10px; }
+.relink-list input { margin-top: 2px; accent-color: var(--accent); }
+.relink-list label > span { display: grid; gap: 3px; min-width: 0; }
+.relink-list strong { font-size: 13px; overflow-wrap: anywhere; }
+.relink-list small { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+.relink-list small:last-child { color: var(--accent); }

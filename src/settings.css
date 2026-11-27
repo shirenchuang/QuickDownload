@@ -1,0 +1,20 @@
+.tool-panel .advanced .secondary-button { margin-block: 8px; }
+.aria2-tool { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.aria2-tool-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.aria2-tool-heading h3 { margin: 0; font-size: 14px; }
+.aria2-tool .field-hint, .aria2-install p { margin: 0; }
+.aria2-path { overflow-wrap: anywhere; }
+.aria2-install { display: grid; gap: 5px; justify-items: start; color: var(--muted); font-size: 12px; }
+.aria2-install progress { width: 100%; accent-color: var(--accent); }
+.cli-reference {
+  display: block;
+  width: 100%;
+  margin-bottom: 5px;
+  padding: 8px;
+  resize: vertical;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font: 11px/1.5 var(--mono-font);
+}

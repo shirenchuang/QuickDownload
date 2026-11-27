@@ -1,0 +1,57 @@
+.playlist-pages {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0 16px;
+}
+.playlist-row {
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--white);
+}
+.playlist-row-top {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.playlist-description { flex: 1 1 180px; min-width: 0; }
+.playlist-description h3 {
+  font-size: 13px;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.playlist-description p { margin: 2px 0 0; color: var(--muted); font-size: 11px; }
+.playlist-actions, .playlist-load-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 9px;
+}
+.playlist-load-status { justify-content: space-between; margin-top: 6px; }
+.playlist-load-status p, .playlist-retry-time { margin: 0; color: var(--muted); font-size: 12px; }
+.playlist-retry-time { margin-top: 6px; }
+.settings-form.playlist-catalog-form { gap: 14px; padding: 0; border: 0; background: transparent; }
+.playlist-catalog-form .catalog-field { display: grid; gap: 6px; }
+.playlist-catalog-form .checkline { display: flex; align-items: center; gap: 8px; }
+.playlist-catalog-form .checkline input { min-height: 0; }
+.playlist-catalog-form .dialog-actions { margin-top: 0; }
+.playlist-range summary { margin-top: 6px; font-size: 12px; cursor: pointer; }
+.playlist-range-fields { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.playlist-range-fields label { display: grid; gap: 2px; font-size: 11px; color: var(--muted); }
+.playlist-range-fields input {
+  width: 82px;
+  box-sizing: border-box;
+  padding: 5px 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--ink);
+  font: inherit;
+}
+.playlist-expression-fields label { flex: 1 1 180px; min-width: 0; }
+.playlist-expression-fields input { width: 100%; }
+.playlist-expression-choice { margin-top: 7px; }
+.playlist-expression-hint { margin: 5px 0 0; color: var(--muted); font-size: 11px; }

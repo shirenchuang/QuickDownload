@@ -1,0 +1,16 @@
+.retry-delay, .extractor-retry-settings { display: grid; gap: 5px; align-content: start; min-width: 0; }
+.extractor-retry-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 6px 9px;
+}
+.extractor-retry-fields > label, .retry-delay > label { min-width: 0; }
+.extractor-retry-fields .retry-delay { display: contents; }
+.extractor-retry-fields p { margin: 0; font-size: 11px; }
+.connection-extractor-retries {
+  padding-top: 8px;
+  margin-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.connection-extractor-retries > p { margin-top: 6px; }

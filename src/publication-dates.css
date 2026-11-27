@@ -1,0 +1,5 @@
+.publication-recent { display: flex; align-items: end; flex-wrap: wrap; gap: 7px; }
+.publication-recent > label { flex: 1 1 90px; }
+.publication-days { display: flex; gap: 5px; flex-wrap: wrap; }
+.publication-days .secondary-button { padding-inline: 8px; }
+.publication-days .secondary-button[aria-pressed="true"] { background: var(--mint); border-color: var(--accent); color: var(--accent); }

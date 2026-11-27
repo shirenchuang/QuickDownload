@@ -1,0 +1,84 @@
+name: Desktop installers
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-arm64
+            runner: macos-15
+            target: aarch64-apple-darwin
+            bundle: dmg
+            app: src-tauri/target/aarch64-apple-darwin/release/bundle/macos/QuickDownload.app
+            installer: src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
+          - platform: macos-x64
+            runner: macos-15-intel
+            target: x86_64-apple-darwin
+            bundle: dmg
+            app: src-tauri/target/x86_64-apple-darwin/release/bundle/macos/QuickDownload.app
+            installer: src-tauri/target/x86_64-apple-darwin/release/bundle/dmg/*.dmg
+          - platform: windows-x64
+            runner: windows-2025
+            target: x86_64-pc-windows-msvc
+            bundle: nsis
+            installer: src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Install Rust target
+        run: rustup target add ${{ matrix.target }}
+      - name: Install JavaScript dependencies
+        run: npm ci
+      - name: Stage verified media tools
+        run: python scripts/stage-tools.py --target ${{ matrix.platform }}
+      - name: Build installer
+        run: npm run tauri -- build --ci --target ${{ matrix.target }} --bundles ${{ matrix.bundle }}
+      - name: Verify macOS package architecture and deployment target
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          python scripts/verify-macos-bundle.py "${{ matrix.app }}" --target "${{ matrix.platform }}" --version "$version"
+      - name: Exercise packaged media tools on Intel
+        if: matrix.platform == 'macos-x64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          qd_resources="$PWD/${{ matrix.app }}/Contents/Resources"
+          export PATH="$qd_resources/tools:$PATH"
+          python tests/media_fixture.py --port 44581 > "$RUNNER_TEMP/quickdownload-media.log" 2>&1 &
+          qd_fixture=$!
+          trap 'kill "$qd_fixture" 2>/dev/null || true' EXIT
+          for attempt in {1..30}; do
+            if curl -fsSI http://127.0.0.1:44581/fixture.mp4 >/dev/null 2>&1; then break; fi
+            kill -0 "$qd_fixture" || { cat "$RUNNER_TEMP/quickdownload-media.log"; exit 1; }
+            sleep 1
+          done
+          curl -fsSI http://127.0.0.1:44581/fixture.mp4 > /dev/null
+          QD_TEST_BASE_URL=http://127.0.0.1:44581 QD_TEST_RESOURCES="$qd_resources" \
+            cargo test --manifest-path src-tauri/Cargo.toml --target "${{ matrix.target }}" --locked \
+              smoke::real_media_queue_and_reopen -- --ignored --exact
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: QuickDownload-${{ matrix.platform }}
+          path: ${{ matrix.installer }}
+          if-no-files-found: error
+          compression-level: 0

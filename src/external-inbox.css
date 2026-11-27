@@ -1,0 +1,29 @@
+.external-inbox-toolbar, .external-inbox-actions, .external-inbox-import, .external-inbox-pages { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+.external-inbox-import { justify-content: space-between; margin-bottom: 10px; }
+.external-inbox-receipt { display: flex; flex-wrap: wrap; gap: 3px 10px; padding: 8px 10px; margin: 0 0 9px; background: var(--mint); border: 1px solid var(--line); border-radius: 8px; font-size: 12px; }
+.external-inbox-receipt strong { min-width: 0; overflow-wrap: anywhere; }
+.external-inbox-toolbar { margin-top: 9px; color: var(--muted); font-size: 12px; }
+.external-inbox-search { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 7px; margin: 9px 0 0; padding: 3px 9px; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); }
+.external-inbox-search:focus-within { border-color: var(--accent); }
+.external-inbox-search input { flex: 1 1 150px; min-width: 0; margin: 0; background: transparent; border: 0; padding: 5px 0; color: var(--ink); font: 13px var(--body-font); }
+.external-inbox-search > span { font-size: 11px; }
+.external-inbox-pages { margin-top: 8px; color: var(--muted); font-size: 12px; }
+.external-inbox-pages > span { margin-inline-end: auto; }
+.external-inbox-list {
+  max-height: min(45vh, 360px);
+  overflow: auto;
+  padding: 0;
+  margin: 8px 0 0;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.external-inbox-list li + li { border-top: 1px solid var(--line); }
+.external-inbox-list label { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; padding: 8px 10px; cursor: pointer; }
+.external-inbox-list label:has(input:checked) { background: var(--mint); }
+.external-inbox-list input { align-self: start; accent-color: var(--accent); }
+.external-inbox-list label > span { display: grid; gap: 2px; font: 11px/1.5 var(--mono-font); overflow-wrap: anywhere; }
+.external-inbox-list strong { font: 650 13px/1.4 var(--body-font); unicode-bidi: isolate; }
+.external-inbox-source { color: var(--muted); unicode-bidi: isolate; }
+.external-inbox-list small { color: var(--muted); font: 11px/1.5 var(--body-font); }
+.external-inbox-actions > :first-child { margin-inline-end: auto; }

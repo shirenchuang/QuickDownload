@@ -1,0 +1,50 @@
+.transfer-options {
+  margin-top: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--white);
+  font-size: 12px;
+}
+
+.transfer-options summary,
+.transfer-options-value {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.transfer-options summary {
+  justify-content: space-between;
+  padding: 8px 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.transfer-options summary::-webkit-details-marker { display: none; }
+.transfer-options summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
+.transfer-options-value { color: var(--muted); }
+.transfer-options[open] summary .icon { transform: rotate(180deg); }
+.transfer-options fieldset { margin: 0; padding: 0 10px 9px; border: 0; min-width: 0; }
+
+.transfer-options-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px 9px;
+}
+
+.transfer-options-fields label { display: grid; gap: 3px; min-width: 0; }
+.transfer-options-fields input,
+.transfer-options-fields select {
+  width: 100%;
+  padding: 5px 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+.transfer-options-fields [aria-invalid="true"] { border-color: #a95445; }
+.transfer-retry-settings { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.transfer-extractor-retries > * { grid-column: 1 / -1; }
+.transfer-options p { margin: 7px 0 0; font-size: 11px; color: var(--muted); }
+.transfer-options .transfer-scope-help { align-self: center; margin: 0; }
+.transfer-options .transfer-options-error { color: #a13425; }

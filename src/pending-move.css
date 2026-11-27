@@ -1,0 +1,10 @@
+.pending-move .dialog-actions { flex-wrap: wrap; }
+.pending-move-path { display: flex; align-items: baseline; gap: 6px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.pending-move-path .icon { flex: none; align-self: flex-start; }
+.pending-move-rows { list-style: none; margin: 8px 0; padding: 0; max-height: 270px; overflow: auto; }
+.pending-move-rows li { display: grid; gap: 3px; padding: 9px 3px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; font-size: 12px; }
+.pending-move-rows li span, .pending-move-rows li small { color: var(--muted); }
+.pending-move-restart { margin-block: 10px; }
+.pending-move-result { display: flex; align-items: flex-start; gap: 8px; padding: 12px; border-radius: 8px; background: var(--mint); }
+.pending-move-result p { margin: 3px 0; color: var(--muted); font-size: 12px; }
+.pending-preset .batch-media-options { grid-template-columns: minmax(0, 1fr); }

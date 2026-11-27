@@ -1,0 +1,62 @@
+import type { AutomaticTranscriptionOptions, Task } from './api'
+
+export const automaticTranscriptionOutputs: Record<AutomaticTranscriptionOptions['output'], string> = {
+  srt: '字幕文件 SRT',
+  soft: '软字幕视频 MKV',
+  hard: '硬字幕视频 MP4',
+  txt: '纯文字稿 TXT',
+}
+
+export function automaticTranscriptionLabel(task: Task) {
+  switch (task.automaticTranscription?.kind) {
+    case 'running': return '正在转写'
+    case 'finished': return undefined
+    case 'cancelled': return '转写已停止'
+    case 'interrupted': return '转写已中断'
+    case 'failed': return '转写失败'
+    default: return task.options.afterDownloadTranscription
+      ? task.status === 'done' ? '等待转写' : '下载后转写'
+      : undefined
+  }
+}
+
+export type TranscriptionLanguage = 'auto' | 'zh' | 'en'
+export type TranscriptionQuality = 'fast' | 'balanced' | 'accurate'
+
+export type TranscriptionSetup = {
+  bundledExecutable: string | null
+  choices: {
+    quality: TranscriptionQuality
+    bytes: number
+    downloadUrl: string
+    installed: boolean
+    partialBytes?: number
+  }[]
+  active: TranscriptionQuality | null
+  configurationError?: string | null
+  progress: { quality: TranscriptionQuality; downloaded: number; total: number; checking: boolean } | null
+  downloadFailure?: { quality: TranscriptionQuality; message: string } | null
+}
+
+export type TranscriptionSettingsValue = {
+  executable: string | null
+  model: string | null
+  language: TranscriptionLanguage
+}
+
+export const defaultTranscriptionSettings: TranscriptionSettingsValue = {
+  executable: null,
+  model: null,
+  language: 'auto',
+}
+
+export function transcriptionConfigured(settings?: TranscriptionSettingsValue) {
+  return Boolean(settings?.executable && settings.model)
+}
+
+export function isTranscribableTask(task: Task) {
+  return task.status === 'done' && Boolean(task.outputPath && (
+    task.batchMerge || task.options.mode === 'video' || task.options.mode === 'audio' ||
+    (task.options.mode === 'pack' && task.options.packVideo)
+  ))
+}

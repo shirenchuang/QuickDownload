@@ -1,0 +1,118 @@
+dialog.batch-media-dialog[open] { display: flex; flex-direction: column; max-height: calc(100vh - 32px); }
+.batch-media-dialog > .dialog-heading, .batch-media-dialog > .dialog-actions { flex: none; }
+.batch-media-body { min-height: 0; overflow-y: auto; margin-inline: -3px; padding-inline: 3px; }
+.batch-media-modes { display: flex; gap: 6px; margin-bottom: 10px; }
+.batch-media-modes button[aria-pressed="true"] { background: var(--mint); border-color: var(--accent); color: var(--accent); }
+.batch-media-selection { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 12px; }
+.batch-media-selection > span { flex: 1 1 120px; }
+.batch-media-selection + div > .task-pagination { margin-top: 9px; }
+.batch-media-list {
+  max-height: min(34vh, 275px);
+  overflow: auto;
+  padding: 0;
+  margin: 9px 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  list-style: none;
+}
+.batch-media-list:empty { display: none; }
+.batch-media-list :is(li + li, label + label) { border-top: 1px solid var(--line); }
+.batch-media-list label { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 7px; padding: 7px 9px; cursor: pointer; }
+.batch-media-list label:has(input:checked) { background: var(--mint); }
+.batch-media-list input { align-self: start; accent-color: var(--accent); }
+.batch-media-list label > span { display: grid; min-width: 0; font-size: 12px; overflow-wrap: anywhere; }
+.batch-media-list small { color: var(--muted); font-size: 11px; }
+.batch-media-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+.batch-media-options label:not(.checkline) { display: grid; gap: 4px; color: var(--muted); font-size: 12px; }
+.batch-media-options .transcription-text-option { grid-column: 1 / -1; }
+.batch-media-options .batch-media-language-filter { grid-column: 1 / -1; }
+.batch-media-options :is(select, input[type="text"]) { min-width: 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); }
+.batch-transcription-formats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  min-width: 0;
+  margin: 13px 0 10px;
+  padding: 0;
+  border: 0;
+}
+.batch-transcription-formats legend { padding: 0 0 7px; font-size: 12px; font-weight: 650; }
+.batch-transcription-formats label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  cursor: pointer;
+}
+.batch-transcription-formats label:has(input:checked) { background: var(--mint); border-color: var(--accent); }
+.batch-transcription-formats label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.batch-transcription-formats input { margin: 0; accent-color: var(--accent); }
+.batch-transcription-formats label > span { display: grid; gap: 2px; font-size: 13px; }
+.batch-transcription-formats small { color: var(--muted); font-size: 11px; }
+.batch-transcription-language {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin-top: 12px;
+}
+.batch-transcription-language label, .batch-transcription-key label {
+  display: grid;
+  flex: 1;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.batch-transcription-language select, .batch-transcription-key input {
+  min-width: 0;
+  padding: 7px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--ink);
+  background: var(--surface);
+}
+.batch-transcription-key {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.batch-transcription-key > p { margin: 0; }
+.batch-transcription-key > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.batch-transcription-key > div > :first-child { margin-right: auto; }
+.batch-transcription-options { margin-top: 10px; }
+.transcription-status { margin-right: 7px; white-space: nowrap; }
+.transcription-jobs { display: grid; gap: 9px; }
+.transcription-job { padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere; font-size: 12px; }
+.transcription-job h3 { font-size: 13px; }
+.transcription-job :is(p, details) { margin-block: 6px; }
+.transcription-job-progress { display: flex; align-items: center; gap: 8px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.transcription-job-progress progress { flex: 1; min-width: 0; accent-color: var(--accent); }
+.batch-transcription-options summary { color: var(--accent); cursor: pointer; font-size: 12px; }
+.batch-transcription-destination {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.batch-transcription-destination svg { flex: none; align-self: flex-start; margin-top: 1px; }
+.batch-transcription-destination b { color: var(--ink); font-weight: 550; }
+@media (max-width: 440px) {
+  .batch-transcription-formats label > svg { display: none; }
+}
+.batch-media-progress, .batch-media-result, .batch-media-warnings {
+  margin-top: 9px;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.batch-media-progress progress { display: block; width: 100%; accent-color: var(--accent); }
+.batch-media-result ul, .batch-media-warnings ul { max-height: 110px; overflow: auto; padding-left: 20px; margin-block: 5px; }

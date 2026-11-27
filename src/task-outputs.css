@@ -1,0 +1,203 @@
+.output-directory {
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font: 11px/1.55 var(--mono-font);
+}
+.output-list ul {
+  display: grid;
+  gap: 5px;
+  max-height: min(340px, 46vh);
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  overflow: auto;
+}
+.output-list ul:empty { margin: 0; }
+.output-file {
+  display: grid;
+  grid-template-columns: 27px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 7px 8px;
+}
+.output-file-icon {
+  display: grid;
+  place-items: center;
+  align-self: start;
+  height: 27px;
+  border-radius: 6px;
+  background: #e8f1e9;
+  color: #2e6f57;
+}
+.output-file-info { overflow-wrap: anywhere; }
+.output-file-info strong { display: block; font-size: 12px; font-weight: 650; }
+.output-file-info small, .output-actions [role="status"] { color: var(--muted); font-size: 11px; }
+.output-transcription-source { display: block; margin-top: 3px; overflow-wrap: anywhere; }
+.output-file .secondary-button { padding: 4px 7px; white-space: nowrap; }
+.output-file-actions { display: flex; align-items: center; gap: 5px; }
+.output-file .output-play-button { color: var(--accent); }
+@media (max-width: 475px) {
+  .output-file { grid-template-columns: 27px minmax(0, 1fr); }
+  .output-file-actions { grid-column: 2; flex-wrap: wrap; }
+}
+.output-notice { margin-top: 9px; color: var(--amber); font-size: 12px; }
+.output-actions { justify-content: space-between; }
+.output-review-name, .output-review-tracks span { overflow-wrap: anywhere; }
+.output-review-summary { margin-top: 9px; color: var(--muted); font-size: 12px; }
+.output-review-tracks {
+  display: grid;
+  gap: 4px;
+  list-style: none;
+  max-height: min(310px, 42vh);
+  margin: 8px 0 0;
+  padding: 0;
+  overflow: auto;
+}
+.output-review-tracks li {
+  display: grid;
+  gap: 2px 8px;
+  grid-template-columns: auto minmax(0, 1fr);
+  padding: 6px 8px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 12px;
+}
+.output-review-tracks small, .output-review-tracks span { color: var(--muted); }
+.output-review-tags { margin-top: 9px; font-size: 12px; }
+.output-review-tags summary { cursor: pointer; color: var(--muted); }
+.output-review-tags dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 10px;
+  max-height: min(185px, 25vh);
+  overflow: auto;
+  margin: 6px 0 0;
+}
+.output-review-tags dt { color: var(--muted); }
+.output-review-tags dd { margin: 0; overflow-wrap: anywhere; }
+.history-tag-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); border: 0; padding: 0; margin: 0; min-width: 0; }
+.history-tag-fields input { min-width: 0; min-height: 30px; padding: 3px 6px; background: var(--white); color: var(--ink); border: 1px solid var(--line); border-radius: 5px; font: inherit; font-size: 12px; }
+.output-review-text {
+  max-height: min(370px, 50vh);
+  margin: 8px 0 0;
+  padding: 10px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: 12px/1.5 var(--mono-font);
+}
+.subtitle-review { margin-top: 10px; }
+.subtitle-review-search, .subtitle-review-actions, .subtitle-review-actions nav {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+.subtitle-review-search, .subtitle-review-actions { justify-content: space-between; margin-block: 7px; }
+.subtitle-review-search .task-search { flex: 1 1 140px; }
+.subtitle-review-search span, .subtitle-review-actions nav span { color: var(--muted); font-size: 11px; }
+.subtitle-review-cues {
+  max-height: min(360px, 43vh);
+  margin: 7px 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.subtitle-review-cues li { padding: 7px 9px; }
+.subtitle-review-cues li + li { border-top: 1px solid var(--line); }
+.subtitle-review-cues p { margin: 2px 0 0; font-size: 13px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.subtitle-review-time { color: var(--accent); font: 11px var(--mono-font); }
+.subtitle-review-cue-heading { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 3px 8px; }
+.subtitle-review-cue-heading .media-link-button { min-height: 24px; }
+.subtitle-review-empty { padding: 10px 0; }
+.subtitle-review > details { margin: 10px 0 0; font-size: 12px; }
+.subtitle-review > details > summary { color: var(--muted); cursor: pointer; }
+.source-review { display: grid; gap: 12px; margin-top: 10px; }
+.source-credit {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-inline-start: 3px solid var(--accent);
+  border-radius: 6px;
+  background: var(--surface);
+}
+.source-review h3 { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
+.source-credit dl { margin: 0; font-size: 12px; max-width: 100%; }
+.source-credit dl > div {
+  display: grid;
+  grid-template-columns: 7em minmax(0, 1fr);
+  padding-block: 3px;
+}
+.source-credit dt { color: var(--muted); }
+.source-credit dd { margin: 0; overflow-wrap: anywhere; }
+.source-description { min-width: 0; }
+.source-description .output-review-text {
+  margin-top: 4px;
+  max-height: min(230px, 33vh);
+  font-family: inherit;
+}
+.source-description > .secondary-button { margin-top: 6px; }
+.source-copy-text { width: 100%; resize: vertical; }
+.saved-comments { margin-top: 12px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; }
+.saved-comments > summary { margin: -2px 0; padding-block: 3px; font-size: 12px; font-weight: 650; cursor: pointer; }
+.saved-comments > summary svg { vertical-align: text-bottom; margin-inline: 2px 5px; }
+.saved-comments > summary small { margin-inline-start: 6px; color: var(--muted); }
+.saved-comment-form, .saved-comment-actions, .saved-comment-pagination {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 8px;
+}
+.saved-comment-form input { flex: 1 1 120px; min-width: 0; }
+.saved-comment-form :is(input, select) {
+  min-height: 29px;
+  padding: 3px 6px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  font-size: 12px;
+  background: var(--white);
+  color: var(--ink);
+}
+.saved-comment-list {
+  margin: 6px 0 0;
+  padding: 0 4px 0 0;
+  max-height: min(290px, 42vh);
+  overflow: auto;
+  list-style: none;
+}
+.saved-comment-list li { padding: 7px 8px; border-bottom: 1px solid var(--line); }
+.saved-comment-list li:last-child { border-bottom: 0; }
+.saved-comment-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 7px; color: var(--muted); font-size: 11px; }
+.saved-comment-meta strong { color: var(--ink); overflow-wrap: anywhere; }
+.saved-comment-pinned { color: var(--accent); }
+.saved-comment-list p { margin: 3px 0 0; font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.saved-comment-list small, .saved-comment-pagination span { color: var(--muted); font-size: 11px; }
+.saved-comment-actions { justify-content: space-between; }
+.saved-comment-pagination { margin-top: 0; }
+.replay-chat-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin-top: 10px; }
+.replay-chat-form label { display: grid; min-width: 0; gap: 2px; color: var(--muted); font-size: 11px; }
+.replay-chat-form input { width: 100%; }
+.replay-chat-interval { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.replay-chat-filter-actions { display: flex; align-items: center; gap: 8px; }
+.replay-chat-list { max-height: min(360px, 44vh); }
+.replay-chat-time { font: 11px var(--mono-font); white-space: nowrap; }
+button.replay-chat-time { color: var(--accent); padding: 0; }
+.history-clip-chapters { min-width: 0; }
+.mode-tabs.history-clip-modes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.history-clip-audio-controls label, .history-clip-audio-controls select { min-width: 0; max-width: 100%; }
+.history-clip-chapters > summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+.history-clip-chapters .chapter-list { max-height: 150px; overflow: auto; }
+.history-clip-results { display: grid; gap: 6px; max-height: 180px; overflow: auto; list-style: none; margin: 6px 0 0; padding: 0; }
+.history-clip-results li { padding: 5px 6px; border: 1px solid var(--line); border-radius: 5px; overflow-wrap: anywhere; font-size: 12px; }

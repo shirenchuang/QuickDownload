@@ -1,0 +1,23 @@
+import type { DownloadOptions } from './api'
+import { audioFormats, audioRateLabel, includesPackAudio } from './audio-formats'
+import { subtitleOutputLabel } from './subtitle-formats'
+import { qualityLabel } from './ui'
+
+export function describeContent(options: DownloadOptions) {
+  const container = options.container === 'original' ? '随来源' : options.container.toUpperCase()
+  const editing = options.container === 'mov' ? 'ProRes 422 LT / PCM' : options.editCompatibleMp4 ? 'H.264 / AAC' : ''
+  const video = [options.advanced?.formatSelector ? '手动选轨' : qualityLabel(options.quality),
+    container, editing].filter(Boolean).join(' · ')
+  const subtitles = subtitleOutputLabel(options.subtitleFormat)
+  const audio = [audioFormats[options.audioFormat].label, audioRateLabel(options)].filter(Boolean).join(' · ')
+  const independentAudio = includesPackAudio(options) ? '独立音轨 · ' + audio : null
+  const chapters = options.advanced?.chapterSidecar ? '来源章节 ' + options.advanced.chapterSidecar.toUpperCase() : null
+  switch (options.mode) {
+    case 'chat': return ['回放聊天 JSON', chapters].filter(Boolean).join(' · ')
+    case 'audio': return [audio, chapters].filter(Boolean).join(' · ')
+    case 'subs': return [subtitles, chapters].filter(Boolean).join(' · ')
+    case 'pack': return [options.packVideo && video, independentAudio, options.packSubtitles && subtitles,
+      options.packCover && '封面', options.packDescription && '简介', chapters].filter(Boolean).join(' · ') || '素材包'
+    default: return [video, options.includeSubtitles && subtitles, options.includeCover && '封面', chapters].filter(Boolean).join(' · ')
+  }
+}

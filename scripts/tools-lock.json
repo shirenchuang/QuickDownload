@@ -1,0 +1,111 @@
+{
+  "macos-arm64": [
+    {
+      "file": "aria2-1.37.0.tar.xz",
+      "url": "https://github.com/aria2/aria2/releases/download/release-1.37.0/aria2-1.37.0.tar.xz",
+      "sha256": "60a420ad7085eb616cb6e2bdf0a7206d68ff3d37fb5a956dc44242eb2f79b66b",
+      "aria2_version": "1.37.0"
+    },
+    {
+      "file": "yt-dlp-mac-onedir.zip",
+      "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.10.26/yt-dlp_macos.zip",
+      "sha256": "20d98fa608998eff87d1d35a6e9fb65e4b874639a6cc89addc19da3becde3ef1",
+      "runtime": { "executable": "yt-dlp_macos", "name": "yt-dlp" }
+    },
+    {
+      "file": "deno-mac.zip",
+      "url": "https://github.com/denoland/deno/releases/download/v2.9.8/deno-aarch64-apple-darwin.zip",
+      "sha256": "9f0bf660393da2eaff044cdc7444cb08c73f235849b61d224d825a194ce7c98e",
+      "extract": { "deno": "deno" }
+    },
+    {
+      "file": "ffmpeg.zip",
+      "url": "https://ffmpeg.martin-riedl.de/download/macos/arm64/1789931890_9.0.2/ffmpeg.zip",
+      "sha256": "c8ed4c4e6978a03c485edbfe4e0a5dc2380f8a30bba5150531b31b094492d924",
+      "extract": { "ffmpeg": "ffmpeg" }
+    },
+    {
+      "file": "ffprobe.zip",
+      "url": "https://ffmpeg.martin-riedl.de/download/macos/arm64/1789931890_9.0.2/ffprobe.zip",
+      "sha256": "fcbe839537485eaee7a7a8bc5cbc0f90d53617e80943e8a5b2e31cb851197ea6",
+      "extract": { "ffprobe": "ffprobe" }
+    },
+    {
+      "file": "whisper-cpp-1.9.5.tar.gz",
+      "url": "https://codeload.github.com/ggml-org/whisper.cpp/tar.gz/refs/tags/v1.9.5",
+      "sha256": "ff1a9053feb509ff9d7729703355541ae9690073a6b1c40eb692c962e0dc1720",
+      "whisper_version": "1.9.5"
+    }
+  ],
+  "macos-x64": [
+    {
+      "file": "aria2-1.37.0.tar.xz",
+      "url": "https://github.com/aria2/aria2/releases/download/release-1.37.0/aria2-1.37.0.tar.xz",
+      "sha256": "60a420ad7085eb616cb6e2bdf0a7206d68ff3d37fb5a956dc44242eb2f79b66b",
+      "aria2_version": "1.37.0"
+    },
+    {
+      "file": "yt-dlp-mac-onedir.zip",
+      "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.10.26/yt-dlp_macos.zip",
+      "sha256": "20d98fa608998eff87d1d35a6e9fb65e4b874639a6cc89addc19da3becde3ef1",
+      "runtime": { "executable": "yt-dlp_macos", "name": "yt-dlp" }
+    },
+    {
+      "file": "deno-mac-x64.zip",
+      "url": "https://github.com/denoland/deno/releases/download/v2.9.8/deno-x86_64-apple-darwin.zip",
+      "sha256": "4b2f5edd2639b7470f034238b321d7002d8dfb4726d8558f52c17afac370eb2c",
+      "extract": { "deno": "deno" }
+    },
+    {
+      "file": "ffmpeg-mac-x64.zip",
+      "url": "https://ffmpeg.martin-riedl.de/download/macos/amd64/1789931006_9.0.2/ffmpeg.zip",
+      "sha256": "7c6b4125b191cbf773832dc51f424cf2b6bb7da43007d1e066f95909e47cacd4",
+      "extract": { "ffmpeg": "ffmpeg" }
+    },
+    {
+      "file": "ffprobe-mac-x64.zip",
+      "url": "https://ffmpeg.martin-riedl.de/download/macos/amd64/1789931006_9.0.2/ffprobe.zip",
+      "sha256": "2322438ed2f6319a691291b247d09c69dcaa3a982460d1f269a7e1af335cfdfd",
+      "extract": { "ffprobe": "ffprobe" }
+    },
+    {
+      "file": "whisper-cpp-1.9.5.tar.gz",
+      "url": "https://codeload.github.com/ggml-org/whisper.cpp/tar.gz/refs/tags/v1.9.5",
+      "sha256": "ff1a9053feb509ff9d7729703355541ae9690073a6b1c40eb692c962e0dc1720",
+      "whisper_version": "1.9.5"
+    }
+  ],
+  "windows-x64": [
+    {
+      "file": "yt-dlp-win-onedir.zip",
+      "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.10.26/yt-dlp_win.zip",
+      "sha256": "fd51b212cf8380c7a52ee08c0d6be7f3c59b2f2c832eaf7b45acfae6eab57419",
+      "runtime": { "executable": "yt-dlp.exe", "name": "yt-dlp.exe" }
+    },
+    {
+      "file": "deno-win.zip",
+      "url": "https://github.com/denoland/deno/releases/download/v2.9.8/deno-x86_64-pc-windows-msvc.zip",
+      "sha256": "cba84b26e0df5ae7f74fc66b86a95b866872a86292ebd84fa1e959927edd93bf",
+      "extract": { "deno.exe": "deno.exe" }
+    },
+    {
+      "file": "ffmpeg-win.zip",
+      "url": "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip",
+      "sha256": "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd",
+      "extract": {
+        "ffmpeg-9.1-essentials_build/bin/ffmpeg.exe": "ffmpeg.exe",
+        "ffmpeg-9.1-essentials_build/bin/ffprobe.exe": "ffprobe.exe"
+      },
+      "notices": {
+        "ffmpeg-9.1-essentials_build/LICENSE": "FFmpeg-Windows-LICENSE.txt",
+        "ffmpeg-9.1-essentials_build/README.txt": "FFmpeg-Windows-README.txt"
+      }
+    },
+    {
+      "file": "whisper-cpp-1.9.5.tar.gz",
+      "url": "https://codeload.github.com/ggml-org/whisper.cpp/tar.gz/refs/tags/v1.9.5",
+      "sha256": "ff1a9053feb509ff9d7729703355541ae9690073a6b1c40eb692c962e0dc1720",
+      "whisper_version": "1.9.5"
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+/node_modules/
+/dist/
+/src-tauri/target/
+/src-tauri/bundled/*
+!/src-tauri/bundled/.keep
+/src-tauri/gen/schemas/
+/src-tauri/--yes-playlist/
+/artifacts/
+.DS_Store

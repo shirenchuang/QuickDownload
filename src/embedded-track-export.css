@@ -1,0 +1,26 @@
+.embedded-track-export { margin-top: 10px; border: 1px solid var(--line); border-radius: 7px; }
+.embedded-track-export summary { padding: 7px 9px; cursor: pointer; font-size: 12px; font-weight: 650; }
+.embedded-track-export summary .icon { margin: 0 4px 2px 0; color: var(--accent); }
+.embedded-track-body { display: grid; gap: 7px; padding: 0 9px 9px; }
+.embedded-track-controls, .embedded-track-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: end; }
+.embedded-track-controls label:not(.checkline) { display: grid; gap: 2px; color: var(--muted); font-size: 11px; }
+.embedded-track-controls .transcription-text-option { flex-basis: 100%; }
+.embedded-track-controls select {
+  min-height: 30px;
+  padding-inline: 6px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--white);
+  color: var(--ink);
+  font-size: 12px;
+}
+.embedded-track-choices { max-height: 154px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
+.embedded-track-choices label { padding: 3px 7px; white-space: normal; }
+.embedded-track-choices label + label { border-top: 1px solid var(--line); }
+.embedded-track-choices label:has(input:checked) { background: var(--mint); }
+.embedded-track-choices label[data-unavailable="true"] { color: var(--muted); }
+.embedded-track-choices span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.embedded-track-choices small { color: var(--muted); }
+.embedded-track-actions { justify-content: flex-end; }
+.embedded-track-result { border-top: 1px solid var(--line); padding-top: 6px; font-size: 11px; }
+.embedded-track-result ul { max-height: 110px; overflow: auto; margin: 3px 0; padding-inline-start: 18px; overflow-wrap: anywhere; color: var(--muted); }

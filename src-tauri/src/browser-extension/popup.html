@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>发送到 QuickDownload</title>
+  <link rel="stylesheet" href="popup.css">
+  <script type="module" src="popup.js"></script>
+</head>
+<body>
+  <main>
+    <header><img src="icon-32.png" alt="" width="28" height="28"><h1>QuickDownload</h1></header>
+    <p id="source" class="source" hidden></p>
+    <a id="send" hidden>发送当前网页</a>
+    <p id="status" role="status">正在读取当前网页…</p>
+    <section id="creator" aria-labelledby="creator-heading" hidden>
+      <div class="media-heading">
+        <h2 id="creator-heading">博主作品</h2>
+        <button id="refresh-works" type="button">读取当前页</button>
+      </div>
+      <p id="creator-status" role="status"></p>
+      <p id="creator-storage-status" role="status"></p>
+      <a id="space-videos" class="work-link" target="_blank" rel="noreferrer" hidden>打开 B 站投稿页</a>
+      <fieldset id="creator-works" hidden>
+        <legend class="visually-hidden">选择要发送的视频</legend>
+        <div class="creator-toolbar">
+          <button id="select-works" type="button">全选</button>
+          <button id="clear-works" type="button">清空勾选</button>
+          <span id="selected-works" role="status"></span>
+        </div>
+        <ul id="creator-list"></ul>
+        <div class="creator-actions">
+          <a id="send-works" hidden>发送所选作品</a>
+          <a id="save-works" download="QuickDownload-博主作品.csv" hidden>保存链接清单</a>
+        </div>
+        <p id="save-works-hint" hidden>在桌面版打开「链接收件箱 → 导入链接清单」，即可分批解析。</p>
+        <button id="reset-works" type="button">清空已收集作品</button>
+      </fieldset>
+    </section>
+    <section id="media" aria-labelledby="media-heading" hidden>
+      <div class="media-heading">
+        <h2 id="media-heading">网页媒体</h2>
+        <button id="rescan" type="button">重新扫描</button>
+      </div>
+      <p id="media-status" role="status"></p>
+      <a id="douyin-player" class="work-link" target="_blank" rel="noreferrer" hidden>打开对应的抖音精选播放页</a>
+      <ul id="media-list" aria-label="识别到的资源"></ul>
+      <p id="download-status" role="status"></p>
+    </section>
+  </main>
+</body>
+</html>

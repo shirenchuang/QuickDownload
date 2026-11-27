@@ -1,0 +1,79 @@
+.source-cover-control {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0 14px;
+}
+
+.source-cover-panel {
+  width: min(700px, calc(100vw - 28px));
+}
+
+.source-cover-title {
+  margin: 0 0 14px;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+
+.source-cover-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 152px), 1fr));
+  gap: 10px;
+  max-height: min(54vh, 460px);
+  overflow-y: auto;
+  padding: 4px;
+}
+
+.source-cover-card {
+  display: grid;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--white);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  text-align: left;
+}
+
+.source-cover-card:hover,
+.source-cover-card[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--mint);
+}
+
+.source-cover-image {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 10;
+  min-width: 0;
+  background: var(--sidebar);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.source-cover-image img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.source-cover-caption {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px;
+  padding: 8px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.source-cover-caption span {
+  color: var(--muted);
+}
+
+.source-cover-reset {
+  margin-top: 12px;
+}

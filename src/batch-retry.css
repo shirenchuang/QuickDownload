@@ -1,0 +1,10 @@
+.guided-retry .dialog-actions { flex-wrap: wrap; }
+.guided-retry-summary { margin-top: 10px; }
+.guided-retry-list .guided-retry-range { color: var(--amber); }
+.guided-retry-skipped { margin-top: 10px; border-top: 1px solid var(--line); }
+.guided-retry-skipped summary { padding: 9px 0 3px; cursor: pointer; color: var(--muted); font-size: 12px; }
+.guided-retry-skipped-list { font-size: 12px; overflow-wrap: anywhere; }
+.guided-retry-skipped-list > div { padding: 7px 0; border-bottom: 1px solid var(--line); }
+.guided-retry-skipped-list p { margin: 3px 0 0; color: var(--muted); }
+.guided-retry-result { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 8px; background: var(--mint); }
+.guided-retry-result .icon { color: var(--accent); }

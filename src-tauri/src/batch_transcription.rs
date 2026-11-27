@@ -1,0 +1,713 @@
+use crate::{
+    batch_media::{self, Source},
+    engine::safe_component,
+    history_merge,
+    queue::Queue,
+    subtitle_attach,
+    subtitle_translation::{self, Translator},
+    transcription::{self, OutputFiles, OutputOptions, TranscriptionSettings},
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
+use tokio::sync::watch;
+use uuid::Uuid;
+
+#[derive(Serialize)]
+pub(crate) struct Outcome {
+    #[serde(flatten)]
+    source: Source,
+    output: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    transcript: Option<String>,
+    #[serde(rename = "outputIndex", skip_serializing_if = "Option::is_none")]
+    output_index: Option<usize>,
+    #[serde(rename = "transcriptIndex", skip_serializing_if = "Option::is_none")]
+    transcript_index: Option<usize>,
+    error: Option<String>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct Receipt {
+    pub(crate) directory: Option<String>,
+    #[serde(skip)]
+    pub(crate) files: Vec<PathBuf>,
+    results: Vec<Outcome>,
+    cancelled: bool,
+}
+
+impl Receipt {
+    pub(crate) fn automatic_result(&self) -> crate::automatic_transcription::State {
+        use crate::automatic_transcription::State;
+        if self.cancelled {
+            return State::Cancelled;
+        }
+        let mut failures = self.results.iter().filter_map(|row| row.error.as_deref());
+        if let Some(error) = failures.next() {
+            let count = 1 + failures.count();
+            return State::Failed {
+                error: if count == 1 {
+                    error.to_owned()
+                } else {
+                    format!("{count} 个文件未转写。{error}")
+                },
+            };
+        }
+        State::Finished
+    }
+}
+
+pub(crate) struct ExportOptions<'a> {
+    pub(crate) destination: Option<&'a Path>,
+    /// A saved-file count from an automatic download job. Manual exports leave it unset.
+    pub(crate) automatic_completed: Option<usize>,
+    pub(crate) settings: &'a TranscriptionSettings,
+    pub(crate) output: OutputOptions,
+    pub(crate) video: Option<VideoMode>,
+    pub(crate) translator: Option<&'a Translator>,
+    pub(crate) audio_stream: Option<usize>,
+    pub(crate) ffmpeg: &'a Path,
+    pub(crate) ffprobe: &'a Path,
+    pub(crate) local: &'a HashMap<Uuid, PathBuf>,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum VideoMode {
+    Soft,
+    Hard,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Stage {
+    Inspect,
+    Extract,
+    Recognize,
+    Translate,
+    Save,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Progress {
+    pub(crate) finished: usize,
+    total: usize,
+    current: String,
+    pub(crate) stage: Stage,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    percent: Option<u8>,
+}
+
+pub(crate) async fn export(
+    queue: &Queue,
+    sources: Vec<Source>,
+    options: ExportOptions<'_>,
+    mut cancel: watch::Receiver<bool>,
+    progress: impl Fn(Progress) + Sync,
+) -> Result<Receipt, String> {
+    let mut scratch = options
+        .destination
+        .map(|destination| {
+            if !destination.is_absolute() || !destination.is_dir() {
+                return Err("请选择本机的转写保存目录。");
+            }
+            tempfile::Builder::new()
+                .prefix("批量转写-")
+                .tempdir_in(destination)
+                .map_err(|_| "无法创建批量转写文件夹。")
+        })
+        .transpose()?;
+    let directory = scratch.as_ref().map(|work| work.path().to_path_buf());
+    let completed = options.automatic_completed.unwrap_or_default();
+    let total = completed + sources.len();
+    let mut results = Vec::with_capacity(sources.len());
+    let mut paths = Vec::new();
+    for (index, source) in sources.into_iter().enumerate() {
+        if *cancel.borrow() {
+            break;
+        }
+        let finished = completed + results.len();
+        let report = |stage, percent| {
+            progress(Progress {
+                finished,
+                total,
+                stage,
+                percent,
+                current: source.name().into(),
+            })
+        };
+        report(Stage::Inspect, None);
+        match export_one(
+            queue,
+            &source,
+            index + 1,
+            &options,
+            directory.as_deref(),
+            &mut cancel,
+            &report,
+        )
+        .await
+        {
+            Ok(files) => {
+                if let Some(work) = scratch.take() {
+                    let _ = work.keep();
+                }
+                let output_index = paths.len();
+                let transcript_index = files.transcript.as_ref().map(|_| output_index + 1);
+                results.push(Outcome {
+                    source,
+                    output: Some(transcription::output_name(&files.primary)),
+                    transcript: files.transcript.as_deref().map(transcription::output_name),
+                    output_index: Some(output_index),
+                    transcript_index,
+                    error: None,
+                });
+                paths.push(files.primary);
+                paths.extend(files.transcript);
+            }
+            Err(_) if *cancel.borrow() => break,
+            Err(error) => results.push(Outcome {
+                source,
+                output: None,
+                transcript: None,
+                output_index: None,
+                transcript_index: None,
+                error: Some(error),
+            }),
+        }
+    }
+    Ok(Receipt {
+        directory: directory
+            .filter(|_| scratch.is_none())
+            .map(|path| path.to_string_lossy().into_owned()),
+        files: paths,
+        results,
+        cancelled: *cancel.borrow(),
+    })
+}
+
+async fn export_one(
+    queue: &Queue,
+    source: &Source,
+    position: usize,
+    options: &ExportOptions<'_>,
+    destination: Option<&Path>,
+    cancel: &mut watch::Receiver<bool>,
+    report: &(dyn Fn(Stage, Option<u8>) + Sync),
+) -> Result<OutputFiles, String> {
+    let path = batch_media::resolve(queue, source, options.local)?;
+    let alongside = destination.is_none();
+    let stamp = if alongside && matches!(source, Source::History { .. }) {
+        std::fs::symlink_metadata(&path)
+            .ok()
+            .and_then(|info| crate::automatic_transcription::SourceStamp::from_metadata(&info))
+    } else {
+        None
+    };
+    let directory = destination
+        .or_else(|| path.parent())
+        .ok_or("找不到原文件夹。")?;
+    let media = history_merge::inspect_output_cancellable(&path, options.ffprobe, cancel).await?;
+    let index = if let Some(index) = options.audio_stream {
+        media
+            .tracks
+            .iter()
+            .find(|track| track.index == index && track.kind == "audio")
+            .ok_or("选中的音轨已变更，请重新查看成品。")?
+            .index
+    } else {
+        batch_media::default_audio(&media.tracks)
+            .map(|track| track.index)
+            .ok_or(match source {
+                Source::History { .. } => "成品没有可转写的音轨。",
+                Source::Local { .. } => "文件没有可转写的音轨。",
+            })?
+    };
+    let stem = path
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .unwrap_or("成品");
+    let stem = safe_component(stem);
+    let base = if alongside {
+        let label = if options.translator.is_some() {
+            "中文转写"
+        } else {
+            "转写"
+        };
+        format!("{stem} - {label}")
+    } else {
+        format!("{position:03} - {stem}")
+    };
+    let video = media.tracks.iter().find(|track| track.kind == "video");
+    let video_mode = options.video.filter(|_| video.is_some());
+    let single_step = video_mode.is_none() && options.translator.is_none();
+    let whisper_progress = |stage| match stage {
+        transcription::Step::Extract => report(Stage::Extract, None),
+        transcription::Step::Recognize(percent) => report(Stage::Recognize, percent),
+        transcription::Step::Save if single_step => report(Stage::Save, None),
+        transcription::Step::Save => {}
+    };
+    if single_step && !alongside {
+        return transcription::transcribe_with_progress(
+            options.settings,
+            options.ffmpeg,
+            &path,
+            &directory.join(&base),
+            options.output,
+            Some(index),
+            cancel.clone(),
+            Some(&whisper_progress),
+        )
+        .await;
+    }
+    if matches!(video_mode, Some(VideoMode::Hard))
+        && video.is_some_and(|track| matches!(track.dynamic_range, Some("HDR · PQ" | "HDR · HLG")))
+    {
+        return Err("这段 HDR 视频请选软字幕视频，以保留原始画面。".into());
+    }
+    let scratch = tempfile::Builder::new()
+        .prefix(".quickdownload-caption-")
+        .tempdir_in(directory)
+        .map_err(|_| "无法创建字幕暂存目录。")?;
+    let original = transcription::transcribe_with_progress(
+        options.settings,
+        options.ffmpeg,
+        &path,
+        &scratch.path().join("recognized"),
+        OutputOptions {
+            format: transcription::Format::Srt,
+            include_transcript: false,
+        },
+        Some(index),
+        cancel.clone(),
+        Some(&whisper_progress),
+    )
+    .await?;
+    let captions = scratch.path().join("caption.srt");
+    if let Some(translator) = options.translator {
+        report(Stage::Translate, Some(0));
+        translator
+            .translate(&original.primary, &captions, cancel, |percent| {
+                report(Stage::Translate, Some(percent))
+            })
+            .await?;
+    } else {
+        tokio::fs::rename(&original.primary, &captions)
+            .await
+            .map_err(|_| "无法保存转写字幕。")?;
+    }
+    report(Stage::Save, None);
+    let (draft, name) = match video_mode {
+        Some(VideoMode::Soft) => {
+            let output = scratch.path().join("video.mkv");
+            let (language, title) = if options.translator.is_some() {
+                ("zho", "简体中文")
+            } else {
+                match options.settings.language {
+                    transcription::Language::Zh => ("zho", "语音转写"),
+                    transcription::Language::En => ("eng", "语音转写"),
+                    transcription::Language::Auto => ("und", "语音转写"),
+                }
+            };
+            subtitle_attach::attach(
+                &path,
+                &output,
+                vec![subtitle_attach::Track {
+                    path: captions.clone(),
+                    language: language.into(),
+                    title: title.into(),
+                    offset_millis: 0,
+                }],
+                subtitle_attach::Options {
+                    container: subtitle_attach::Container::Mkv,
+                    keep_subtitles: true,
+                    default_track: Some(0),
+                },
+                options.ffmpeg,
+                options.ffprobe,
+                cancel,
+            )
+            .await?;
+            (output, format!("{base} - 软字幕.mkv"))
+        }
+        Some(VideoMode::Hard) => {
+            let output = scratch.path().join("video.mp4");
+            let mut command = history_merge::ffmpeg_command(options.ffmpeg, true);
+            command.current_dir(scratch.path());
+            history_merge::local_input(&mut command, &path);
+            command
+                .args([
+                    "-map",
+                    "0:V:0",
+                    "-map",
+                    "0:a?",
+                    "-map_chapters",
+                    "0",
+                    "-vf",
+                    "pad=ceil(iw/2)*2:ceil(ih/2)*2,subtitles=caption.srt",
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "fast",
+                    "-crf",
+                    "18",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "192k",
+                    "-movflags",
+                    "+faststart",
+                    "-f",
+                    "mp4",
+                ])
+                .arg(&output);
+            history_merge::run(command, cancel, "无法生成硬字幕视频。可以试试软字幕视频。").await?;
+            (output, format!("{base} - 硬字幕.mp4"))
+        }
+        None => {
+            let format = options.output.format;
+            let draft =
+                transcription::convert_srt(&captions, format, options.ffmpeg, cancel).await?;
+            (draft, format!("{base}.{}", format.extension()))
+        }
+    };
+    let draft_text = if options.output.include_transcript
+        && (video_mode.is_some() || !matches!(options.output.format, transcription::Format::Txt))
+    {
+        let text = subtitle_translation::plain_text(&captions).await?;
+        let path = scratch.path().join("transcript.txt");
+        tokio::fs::write(&path, text)
+            .await
+            .map_err(|_| "无法保存纯文字稿。")?;
+        Some(path)
+    } else {
+        None
+    };
+    history_merge::check_cancel(cancel)?;
+    let primary = publish(draft, &directory.join(name))?;
+    let transcript = draft_text
+        .map(|draft| publish(draft, &directory.join(format!("{base}.txt"))))
+        .transpose();
+    let transcript = match transcript {
+        Ok(path) => path,
+        Err(error) => {
+            let _ = tokio::fs::remove_file(&primary).await;
+            return Err(error);
+        }
+    };
+    if alongside {
+        if let Source::History { task_id, name } = source {
+            let mut paths = vec![primary.as_path()];
+            paths.extend(transcript.as_deref());
+            if let Err(error) = queue.record_transcription_files(
+                task_id,
+                name,
+                &path,
+                &paths,
+                stamp,
+                options.automatic_completed.is_some(),
+            ) {
+                for path in paths {
+                    let _ = tokio::fs::remove_file(path).await;
+                }
+                return Err(error);
+            }
+        }
+    }
+    Ok(OutputFiles {
+        primary,
+        transcript,
+    })
+}
+
+fn publish(draft: PathBuf, desired: &Path) -> Result<PathBuf, String> {
+    let mut staged =
+        tempfile::TempPath::try_from_path(draft).map_err(|_| "找不到转写暂存文件。")?;
+    let stem = desired
+        .file_stem()
+        .and_then(|part| part.to_str())
+        .ok_or("转写文件名无效。")?;
+    let extension = desired
+        .extension()
+        .and_then(|part| part.to_str())
+        .ok_or("转写文件格式无效。")?;
+    for number in 1..=1000 {
+        let path = if number == 1 {
+            desired.to_path_buf()
+        } else {
+            desired.with_file_name(format!("{stem} ({number}).{extension}"))
+        };
+        match staged.persist_noclobber(&path) {
+            Ok(()) => return Ok(path),
+            Err(failure) if failure.error.kind() == std::io::ErrorKind::AlreadyExists => {
+                staged = failure.path
+            }
+            Err(failure) => return Err(format!("无法保存转写成品。{}", failure.error)),
+        }
+    }
+    Err("同名转写版本过多，无法保存成品。".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::batch_media::{discover_local, validate_sources};
+    use crate::{engine::Tools, model::Settings, transcription::Language};
+    use std::fs;
+    use std::process::Command;
+
+    #[test]
+    fn local_selection_deduplicates_paths_and_skips_unreadable_files_and_playlists() {
+        let work = tempfile::tempdir().unwrap();
+        let audio = work.path().join("采访.MP3");
+        let bad = work.path().join("missing.wav");
+        let playlist = work.path().join("streams.m3u8");
+        fs::write(&audio, b"audio fixture").unwrap();
+        fs::write(&playlist, b"#EXTM3U").unwrap();
+        let (plan, local) = discover_local(vec![audio.clone(), audio, bad, playlist]).unwrap();
+        assert_eq!(local.len(), 1);
+        assert_eq!(plan.warnings.len(), 2);
+        let view = serde_json::to_value(&plan.files[0]).unwrap();
+        assert_eq!(view["name"], "采访.MP3");
+        assert!(view.get("path").is_none());
+        let source: Source = serde_json::from_value(view.clone()).unwrap();
+        assert!(matches!(source, Source::Local { local_id, .. } if local.contains_key(&local_id)));
+        let duplicate: Source = serde_json::from_value(view).unwrap();
+        assert!(validate_sources(&[source, duplicate]).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires bundled FFmpeg, a Whisper model and a speech fixture"]
+    fn local_audio_and_video_generate_subtitles_without_download_tasks() {
+        tauri::async_runtime::block_on(async {
+            let work = tempfile::tempdir().unwrap();
+            let required = |key| std::env::var(key).expect(key);
+            let resources = PathBuf::from(required("QD_TEST_RESOURCES"));
+            let tools = Tools::discover(&resources, work.path().join("cache"));
+            let (ffmpeg, ffprobe) = tools.ffmpeg_tools().unwrap();
+            let queue = Queue::open(
+                &work.path().join("queue.sqlite3"),
+                Settings {
+                    destination: work.path().to_string_lossy().into_owned(),
+                    concurrency: 2,
+                    folder_by: Default::default(),
+                    connection: Default::default(),
+                    transcription: Default::default(),
+                },
+                tools.clone(),
+            )
+            .unwrap();
+            let fixture = required("QD_WHISPER_TEST_AUDIO");
+            let audio = work.path().join("采访.mp3");
+            let video = work.path().join("采访.mp4");
+            fs::copy(&fixture, &audio).unwrap();
+            let seeded = Command::new(ffmpeg)
+                .args([
+                    "-v",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "color=c=black:s=320x180:r=10:d=5",
+                    "-i",
+                ])
+                .arg(&fixture)
+                .args(["-c:v", "libx264", "-c:a", "aac", "-shortest"])
+                .arg(&video)
+                .output()
+                .unwrap();
+            assert!(
+                seeded.status.success(),
+                "{}",
+                String::from_utf8_lossy(&seeded.stderr)
+            );
+            let original_audio = fs::read(&audio).unwrap();
+            let original_video = fs::read(&video).unwrap();
+            let moved = work.path().join("移动前.mp3");
+            fs::copy(&audio, &moved).unwrap();
+            let (discovery, local) =
+                discover_local(vec![audio.clone(), moved.clone(), video.clone()]).unwrap();
+            fs::rename(&moved, work.path().join("移动后.mp3")).unwrap();
+            let sources = discovery
+                .files
+                .into_iter()
+                .map(|file| file.source)
+                .collect();
+            let (_sender, cancel) = watch::channel(false);
+            let settings = TranscriptionSettings {
+                executable: Some(required("QD_WHISPER_TEST_CLI")),
+                model: Some(required("QD_WHISPER_TEST_MODEL")),
+                language: Language::En,
+                ..Default::default()
+            };
+            let options = ExportOptions {
+                destination: Some(work.path()),
+                automatic_completed: None,
+                settings: &settings,
+                output: OutputOptions {
+                    format: transcription::Format::Vtt,
+                    include_transcript: true,
+                },
+                video: None,
+                translator: None,
+                audio_stream: None,
+                ffmpeg,
+                ffprobe,
+                local: &local,
+            };
+            let receipt = export(
+                &queue,
+                sources,
+                ExportOptions { ..options },
+                cancel.clone(),
+                |_| {},
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                receipt.results[1].error.as_deref(),
+                Some("所选文件已移动或无法读取，请重新选择。")
+            );
+            assert_eq!(receipt.results[0].output.as_deref(), Some("001 - 采访.vtt"));
+            assert_eq!(receipt.results[2].output.as_deref(), Some("003 - 采访.vtt"));
+            assert_eq!(
+                receipt.results[0].transcript.as_deref(),
+                Some("001 - 采访.txt")
+            );
+            assert!(receipt.results[1].transcript.is_none());
+            assert_eq!(
+                receipt.results[2].transcript.as_deref(),
+                Some("003 - 采访.txt")
+            );
+            let directory = PathBuf::from(receipt.directory.unwrap());
+            for file in ["001 - 采访.vtt", "003 - 采访.vtt"] {
+                let text = fs::read_to_string(directory.join(file)).unwrap();
+                assert!(text.starts_with("WEBVTT"));
+                assert!(
+                    text.to_lowercase().replace('-', "").contains("subtitle"),
+                    "{text}"
+                );
+            }
+            for file in ["001 - 采访.txt", "003 - 采访.txt"] {
+                let text = fs::read_to_string(directory.join(file)).unwrap();
+                assert!(!text.contains(" --> "), "{text}");
+                assert!(
+                    text.to_lowercase().replace('-', "").contains("subtitle"),
+                    "{text}"
+                );
+            }
+            assert_eq!(fs::read_dir(&directory).unwrap().count(), 4);
+            if let Ok(endpoint) = std::env::var("QD_TEST_DEEPSEEK_ENDPOINT") {
+                let translator = Translator::for_test(endpoint);
+                for (mode, format, suffix) in [
+                    (None, transcription::Format::Srt, ".srt"),
+                    (None, transcription::Format::Txt, ".txt"),
+                    (
+                        Some(VideoMode::Soft),
+                        transcription::Format::Srt,
+                        " - 软字幕.mkv",
+                    ),
+                    (
+                        Some(VideoMode::Hard),
+                        transcription::Format::Srt,
+                        " - 硬字幕.mp4",
+                    ),
+                ] {
+                    let (plan, local) = discover_local(vec![video.clone()]).unwrap();
+                    let result = export(
+                        &queue,
+                        plan.files.into_iter().map(|file| file.source).collect(),
+                        ExportOptions {
+                            output: OutputOptions {
+                                format,
+                                include_transcript: true,
+                            },
+                            video: mode,
+                            translator: Some(&translator),
+                            local: &local,
+                            ..options
+                        },
+                        cancel.clone(),
+                        |_| {},
+                    )
+                    .await
+                    .unwrap();
+                    let output_name = format!("001 - 采访{suffix}");
+                    assert_eq!(
+                        result.results[0].output.as_deref(),
+                        Some(output_name.as_str()),
+                        "{:?}",
+                        result.results[0].error
+                    );
+                    let directory = PathBuf::from(result.directory.unwrap());
+                    let output = directory.join(output_name);
+                    let text = fs::read_to_string(directory.join("001 - 采访.txt")).unwrap();
+                    assert!(text.contains("中文字幕测试"));
+                    assert!(!text.contains(" --> "));
+                    if matches!(format, transcription::Format::Txt) {
+                        assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
+                    }
+                    match mode {
+                        None if matches!(format, transcription::Format::Srt) => {
+                            let srt = fs::read_to_string(output).unwrap();
+                            assert!(srt.contains(" --> ") && srt.contains("中文字幕测试"));
+                        }
+                        Some(VideoMode::Soft) => {
+                            let media = history_merge::inspect_output(&output, ffprobe)
+                                .await
+                                .unwrap();
+                            let caption = media
+                                .tracks
+                                .iter()
+                                .find(|track| track.kind == "subtitle")
+                                .unwrap();
+                            assert!(caption.default);
+                            assert_eq!(caption.language.as_deref(), Some("zho"));
+                            let extract = Command::new(ffmpeg)
+                                .args(["-v", "error", "-i"])
+                                .arg(&output)
+                                .args(["-map", "0:s:0", "-f", "srt", "-"])
+                                .output()
+                                .unwrap();
+                            assert!(extract.status.success());
+                            assert!(
+                                String::from_utf8_lossy(&extract.stdout).contains("中文字幕测试")
+                            );
+                        }
+                        Some(VideoMode::Hard) => {
+                            let media = history_merge::inspect_output(&output, ffprobe)
+                                .await
+                                .unwrap();
+                            assert_eq!(
+                                media
+                                    .tracks
+                                    .iter()
+                                    .map(|track| track.kind)
+                                    .collect::<Vec<_>>(),
+                                ["video", "audio"]
+                            );
+                            let frames = Command::new(ffmpeg)
+                                .args(["-v", "error", "-i"])
+                                .arg(&output)
+                                .args(["-an", "-pix_fmt", "gray", "-f", "rawvideo", "-"])
+                                .output()
+                                .unwrap();
+                            assert!(frames.status.success());
+                            assert!(
+                                frames.stdout.iter().filter(|pixel| **pixel > 160).count() > 100
+                            );
+                        }
+                        None => {}
+                    }
+                }
+            }
+            assert_eq!(fs::read(audio).unwrap(), original_audio);
+            assert_eq!(fs::read(video).unwrap(), original_video);
+            assert!(queue.snapshot().tasks.is_empty());
+        });
+    }
+}

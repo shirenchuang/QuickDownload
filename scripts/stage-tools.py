@@ -1,0 +1,291 @@
+"""Stage the pinned download and transcription tools for Tauri."""
+
+import argparse
+import hashlib
+import json
+import os
+import platform
+import shlex
+import shutil
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path, PurePosixPath
+
+SCRIPTS = Path(__file__).resolve().parent
+BUNDLE = SCRIPTS.parent / 'src-tauri' / 'bundled'
+YT_DLP_RUNTIME = 'yt-dlp-runtime'
+WHISPER_RUNTIME = 'whisper-runtime'
+ARIA2_RUNTIME = 'aria2-runtime'
+BUFFER_SIZE = 1024 * 1024
+
+
+def host_target():
+    machine = platform.machine().lower()
+    if sys.platform == 'darwin' and machine in ('arm64', 'aarch64'):
+        return 'macos-arm64'
+    if sys.platform == 'darwin' and machine == 'x86_64':
+        return 'macos-x64'
+    if sys.platform == 'win32' and machine in ('amd64', 'x86_64'):
+        return 'windows-x64'
+    raise ValueError('The supported packaging targets are macOS arm64, macOS x64, and Windows x64.')
+
+
+def sha256(path):
+    digest = hashlib.sha256()
+    with path.open('rb') as stream:
+        for block in iter(lambda: stream.read(BUFFER_SIZE), b''):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def download(asset, archives):
+    cached = archives / asset['file']
+    if cached.is_file() and sha256(cached) == asset['sha256']:
+        print(f"Verified {asset['file']} from cache", flush=True)
+        return cached
+
+    print(f"Downloading {asset['file']}", flush=True)
+    request = urllib.request.Request(asset['url'], headers={'User-Agent': 'QuickDownload build tools'})
+    for attempt in range(3):
+        try:
+            with tempfile.NamedTemporaryFile(dir=archives, delete=False) as output:
+                temporary = Path(output.name)
+            try:
+                with urllib.request.urlopen(request, timeout=60) as response, temporary.open('wb') as output:
+                    shutil.copyfileobj(response, output, BUFFER_SIZE)
+                if sha256(temporary) != asset['sha256']:
+                    raise ValueError(f"SHA-256 mismatch for {asset['url']}")
+                temporary.replace(cached)
+            finally:
+                temporary.unlink(missing_ok=True)
+            return cached
+        except (urllib.error.URLError, OSError):
+            if attempt == 2:
+                raise
+            time.sleep(2 ** attempt)
+    raise RuntimeError('The download retry loop exited without a result')
+
+
+def unpack_source(path, working, root):
+    working.mkdir()
+    with tarfile.open(path, 'r:*') as archive:
+        members = archive.getmembers()
+        for member in members:
+            relative = PurePosixPath(member.name)
+            if (not relative.parts or relative.parts[0] != root or '..' in relative.parts
+                    or '\\' in member.name or not (member.isfile() or member.isdir())):
+                raise ValueError(f'Invalid source path in {path.name}: {member.name}')
+        archive.extractall(working, members=members)
+    return working / root
+
+
+def build_whisper(path, destination, target, version):
+    working = destination.parent / 'whisper-build'
+    source = unpack_source(path, working, f'whisper.cpp-{version}')
+    build = working / 'build'
+    configure = ['cmake', '-S', str(source), '-B', str(build), '-DCMAKE_BUILD_TYPE=Release',
+                 '-DBUILD_SHARED_LIBS=OFF', '-DGGML_NATIVE=OFF', '-DGGML_OPENMP=OFF',
+                 '-DWHISPER_BUILD_EXAMPLES=ON', '-DWHISPER_BUILD_TESTS=OFF']
+    if target == 'windows-x64':
+        configure += ['-DCMAKE_POLICY_DEFAULT_CMP0091=NEW', '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded']
+        if not os.environ.get('CMAKE_GENERATOR'):
+            configure += ['-A', 'x64']
+    else:
+        arm = target == 'macos-arm64'
+        configure += [f'-DCMAKE_OSX_ARCHITECTURES={"arm64" if arm else "x86_64"}',
+                      '-DCMAKE_OSX_DEPLOYMENT_TARGET=12.0', f'-DGGML_METAL={"ON" if arm else "OFF"}',
+                      f'-DGGML_METAL_EMBED_LIBRARY={"ON" if arm else "OFF"}']
+    if target.endswith('x64'):
+        configure.extend(f'-DGGML_{flag}=OFF' for flag in ('AVX', 'AVX2', 'FMA', 'F16C', 'BMI2'))
+    subprocess.run(configure, check=True, timeout=180)
+    subprocess.run(['cmake', '--build', str(build), '--config', 'Release', '--target', 'whisper-cli',
+                    '--parallel', '4'], check=True, timeout=900)
+    executable = 'whisper-cli.exe' if target == 'windows-x64' else 'whisper-cli'
+    binary = build / 'bin' / executable
+    if not binary.is_file():
+        binary = build / 'bin' / 'Release' / executable
+    runtime = destination / WHISPER_RUNTIME
+    runtime.mkdir()
+    shutil.copy2(binary, runtime / executable)
+    shutil.copyfile(source / 'LICENSE', runtime / 'LICENSE.txt')
+
+
+def build_aria2(path, destination, target, version):
+    source = unpack_source(path, destination.parent / 'aria2-build', f'aria2-{version}')
+    arch = 'arm64' if target == 'macos-arm64' else 'x86_64'
+    settings = {'CC': f'clang -arch {arch}', 'CXX': f'clang++ -arch {arch}',
+                'CFLAGS': '-O2', 'CXXFLAGS': '-O2', 'MACOSX_DEPLOYMENT_TARGET': '12.0'}
+    configure = ['./configure', '--disable-nls', '--without-gnutls', '--without-openssl',
+                 '--without-libssh2', '--without-libcares', '--without-sqlite3',
+                 '--without-libxml2', '--without-libexpat']
+    if host_target() != target:
+        configure.extend(['--host', f'{arch}-apple-darwin'])
+    env = {**os.environ, **settings}
+    subprocess.run(configure, cwd=source, env=env, check=True, timeout=180)
+    subprocess.run(['make', '-j', '8'], cwd=source, env=env, check=True, timeout=600)
+    runtime = destination / ARIA2_RUNTIME
+    runtime.mkdir()
+    shutil.copy2(source / 'src' / 'aria2c', runtime / 'aria2c')
+    shutil.copyfile(source / 'COPYING', runtime / 'COPYING')
+    shutil.copyfile(source / 'deps' / 'wslay' / 'COPYING', runtime / 'wslay-COPYING')
+    shutil.copyfile(path, runtime / f'aria2-{version}.tar.xz')
+    build_notes = [
+        f'aria2 {version} for macOS {arch}. The adjacent archive contains the unmodified source.',
+        'With the Xcode command line tools installed, extract the source and run:',
+        f'tar -xf aria2-{version}.tar.xz',
+        f'cd aria2-{version}',
+        *(f'export {name}={shlex.quote(value)}' for name, value in settings.items()),
+        ' '.join(shlex.quote(flag) for flag in configure),
+        'make -j 8',
+    ]
+    (runtime / 'BUILD.txt').write_text('\n'.join(build_notes) + '\n', encoding='utf-8')
+
+
+def unpack_asset(asset, path, destination, target):
+    if 'whisper_version' in asset:
+        build_whisper(path, destination, target, asset['whisper_version'])
+        return
+    if 'aria2_version' in asset:
+        build_aria2(path, destination, target, asset['aria2_version'])
+        return
+    with zipfile.ZipFile(path) as archive:
+        if 'runtime' in asset:
+            unpack_runtime(archive, asset['runtime'], destination / YT_DLP_RUNTIME)
+            return
+        members = {**asset['extract'], **asset.get('notices', {})}
+        for entry, name in members.items():
+            target = destination / name
+            with archive.open(entry) as source, target.open('wb') as output:
+                shutil.copyfileobj(source, output, BUFFER_SIZE)
+            if entry in asset['extract']:
+                target.chmod(0o755)
+
+
+def unpack_runtime(archive, info, destination):
+    for member in archive.infolist():
+        path = PurePosixPath(member.filename)
+        mode = member.external_attr >> 16
+        if not path.parts or path.is_absolute() or '..' in path.parts or stat.S_ISLNK(mode):
+            raise ValueError(f'Unexpected path in yt-dlp runtime: {member.filename}')
+        if '\\' in member.filename or ':' in member.filename:
+            raise ValueError(f'Unexpected path in yt-dlp runtime: {member.filename}')
+        if path == PurePosixPath(info['executable']):
+            target = destination / info['name']
+        elif path.parts[0] == '_internal':
+            target = destination.joinpath(*path.parts)
+        else:
+            raise ValueError(f'Unexpected entry in yt-dlp runtime: {member.filename}')
+        if member.is_dir():
+            target.mkdir(parents=True, exist_ok=True)
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with archive.open(member) as source, target.open('wb') as output:
+            shutil.copyfileobj(source, output, BUFFER_SIZE)
+        if mode & stat.S_IXUSR or target.name == info['name']:
+            target.chmod(0o755)
+    if not (destination / info['name']).is_file() or not (destination / '_internal').is_dir():
+        raise ValueError('The yt-dlp runtime archive is incomplete')
+
+
+def smoke_check(target, location):
+    try:
+        native = host_target()
+    except ValueError:
+        return
+    if native != target:
+        return
+    extension = '.exe' if target == 'windows-x64' else ''
+    for name in ('yt-dlp', 'ffmpeg', 'ffprobe', 'deno'):
+        option = '-version' if name in ('ffmpeg', 'ffprobe') else '--version'
+        executable = location / f'{name}{extension}'
+        if name == 'yt-dlp':
+            executable = location / YT_DLP_RUNTIME / executable.name
+        result = subprocess.run([str(executable), option], check=True,
+                                capture_output=True, text=True, timeout=60)
+        print(result.stdout.splitlines()[0], flush=True)
+    subprocess.run([str(location / WHISPER_RUNTIME / f'whisper-cli{extension}'), '--help'],
+                   check=True, capture_output=True, timeout=30)
+    if target.startswith('macos-'):
+        subprocess.run([str(location / ARIA2_RUNTIME / 'aria2c'), '--version'],
+                       check=True, capture_output=True, timeout=30)
+
+
+def install_staged(staged, output, obsolete):
+    backup = staged.parent / 'previous'
+    backup.mkdir()
+    names = {artifact.name for artifact in staged.iterdir()} | obsolete
+    installed = []
+    originals = []
+    try:
+        for name in sorted(names):
+            current = output / name
+            if current.exists() or current.is_symlink():
+                current.replace(backup / name)
+                originals.append(name)
+            next_artifact = staged / name
+            if next_artifact.exists():
+                next_artifact.replace(current)
+                installed.append(name)
+    except OSError:
+        for name in reversed(installed):
+            (output / name).replace(staged / name)
+        for name in reversed(originals):
+            (backup / name).replace(output / name)
+        raise
+
+
+def stage(target, output, cache):
+    platforms = json.loads((SCRIPTS / 'tools-lock.json').read_text(encoding='utf-8'))
+    assets = platforms[target]
+    output = output.resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    cache.mkdir(parents=True, exist_ok=True)
+    manifest_path = output / 'tool-versions.json'
+    obsolete = set()
+    if manifest_path.is_file():
+        previous = json.loads(manifest_path.read_text(encoding='utf-8'))
+        if previous['target'] != target:
+            raise ValueError(f'{output} contains resources staged for {previous["target"]}. Use a separate output directory.')
+        if any('runtime' in asset for asset in assets):
+            obsolete = {asset.get('rename') for asset in previous['assets']} & {'yt-dlp', 'yt-dlp.exe'}
+
+    with ThreadPoolExecutor(max_workers=len(assets)) as downloads:
+        paths = list(downloads.map(lambda asset: download(asset, cache), assets))
+
+    with tempfile.TemporaryDirectory(prefix='.quickdownload-tools-', dir=output.parent) as working:
+        temporary = Path(working) / 'staged'
+        temporary.mkdir()
+        for asset, archive in zip(assets, paths):
+            unpack_asset(asset, archive, temporary, target)
+        smoke_check(target, temporary)
+        for notice in (SCRIPTS / 'notices').iterdir():
+            shutil.copyfile(notice, temporary / notice.name)
+        (temporary / manifest_path.name).write_text(
+            json.dumps({'target': target, 'assets': assets}, indent=2) + '\n', encoding='utf-8')
+        install_staged(temporary, output, obsolete)
+    print(f'Staged {target} tools in {output}')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--target', choices=['macos-arm64', 'macos-x64', 'windows-x64'], help='Defaults to the host architecture')
+    parser.add_argument('--output', type=Path, default=BUNDLE)
+    parser.add_argument('--cache', type=Path,
+                        default=Path.home() / '.cache' / 'quickdownload' / 'tool-downloads')
+    args = parser.parse_args()
+    try:
+        stage(args.target or host_target(), args.output, args.cache)
+    except (ValueError, OSError, subprocess.SubprocessError, zipfile.BadZipFile, tarfile.TarError) as error:
+        parser.exit(1, f'Unable to stage download tools: {error}\n')
+
+
+if __name__ == '__main__':
+    main()
