@@ -461,7 +461,7 @@ export default function DownloadPreview({ draft, defaultDestination, onClose, on
       {expired && <p className="detail-text" role="status">保存的开始时间已过。请选择新的开始时间，或改为普通排队。</p>}
     </div>}
     <div className="download-plan-meta">
-      <span>{describeContent(draft.options)}{clipCount > 0 && ` · 每项 ${clipCount} 个片段`}{hls && ' · ' + hls}</span>
+      <span>{describeContent(draft.options, draft.items.length === 1 ? draft.items[0] : undefined)}{clipCount > 0 && ` · 每项 ${clipCount} 个片段`}{hls && ' · ' + hls}</span>
       {draft.options.afterDownloadTranscription && <span>下载后转写 · {automaticTranscriptionOutputs[draft.options.afterDownloadTranscription.output]}
         {draft.options.afterDownloadTranscription.translateToChinese ? ' · 简体中文' : ' · 原声语言'}</span>}
       {removals.length > 0 && <details>

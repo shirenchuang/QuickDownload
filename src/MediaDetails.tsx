@@ -56,18 +56,6 @@ function uniqueTracks(formats: MediaFormat[]) {
     .map(({ format, conflictingId }) => inspectTrack(format, conflictingId))
 }
 
-export function sourceQualityLabel(height: number, item?: MediaItem) {
-  const widths = new Set((item?.formats ?? []).flatMap(format =>
-    format.height === height && !absentCodec(format.videoCodec) && format.width ? [format.width] : []))
-  if (widths.size === 1) {
-    const [width] = widths
-    if (width < height) return `${width}×${height}（竖屏）`
-    if (width === height) return `${width}×${height}（方形）`
-  }
-  if ([...widths].some(width => width <= height)) return `${height} 像素高`
-  return qualityLabel(height)
-}
-
 export function videoDownloadSummary(item: MediaItem, { quality, selector, multistreams = false }: {
   quality: number | null
   selector?: string | null
@@ -93,7 +81,7 @@ export function videoDownloadSummary(item: MediaItem, { quality, selector, multi
       silent,
     }
   }
-  // The probe returns at most 140 tracks. A full list may have omitted smaller formats or audio.
+  // The probe lists at most 140 tracks. At that limit, smaller formats or audio may have been omitted.
   const complete = !item.isFlat && formats.length > 0 && formats.length < 140 &&
     tracks.every(track => track.kind !== 'unknown' && !track.conflictingId)
   const hasAudio = tracks.some(track => track.kind === 'audio')
@@ -108,7 +96,7 @@ export function videoDownloadSummary(item: MediaItem, { quality, selector, multi
     if (complete && !hasAudio && eligible.every(track => track.format.height)) {
       const highestSound = Math.max(...muxed.map(track => track.format.height ?? 0))
       if (eligible.some(track => (track.format.height ?? 0) > highestSound)) {
-        return { sound: `最高有声画质为 ${sourceQualityLabel(highestSound, item)}` }
+        return { sound: `最高有声画质为 ${qualityLabel(highestSound, item)}` }
       }
     }
     return { sound: '视频带声音' }

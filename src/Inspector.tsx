@@ -8,7 +8,7 @@ import { advancedDefaults, advancedOptionsForTarget, chapterSidecarFormats, thum
 import type { AdvancedTarget } from './advanced'
 import { defaultOptions, PresetControls } from './Presets'
 import type { DownloadPreset } from './Presets'
-import { formatClipTime, LiveBadge, MediaDetails, sourceQualityLabel, videoDownloadSummary } from './MediaDetails'
+import { formatClipTime, LiveBadge, MediaDetails, videoDownloadSummary } from './MediaDetails'
 import type { TrackRecipe } from './MediaDetails'
 import { parseSchedule, scheduleInputValue, SchedulePicker } from './SchedulePicker'
 import { RetryTime, useRetryClock } from './RetryTime'
@@ -41,7 +41,7 @@ import { isValidDownloadTransfer } from './connection'
 import { filenameReplacementsError, parseFilenameTemplate } from './filename-template'
 import { isSubtitleFormat, normalizedSourceSubtitleFormats, originalClipSubtitleHint, subtitleExtension, subtitleFormats, supportsEmbeddedSubtitles } from './subtitle-formats'
 import { SubtitleSourceFormats } from './SubtitleSourceFormats'
-import { formatDuration, Icon, MediaThumbnail, Modal, Platform } from './ui'
+import { formatDuration, Icon, MediaThumbnail, Modal, Platform, qualityLabel } from './ui'
 import { mediaCountLabels } from './MediaMetadataFields'
 import { TranscriptionSettings } from './TranscriptionSettings'
 import { transcriptionConfigured } from './transcription'
@@ -928,7 +928,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
             </dl> : <SelectField label="画质" value={options.quality ?? ''} selectRef={qualityControl}
               disabled={enqueueing} onChange={value => assign('quality', value ? Number(value) : null)}>
               <option value="">最高可用</option>
-              {[...sourceHeights].sort((a, b) => b - a).map(height => <option key={height} value={height}>最高 {sourceQualityLabel(height, single ? items[0] : undefined)}</option>)}
+              {[...sourceHeights].sort((a, b) => b - a).map(height => <option key={height} value={height}>最高 {qualityLabel(height, single ? items[0] : undefined)}</option>)}
             </SelectField>}
             <SelectField label="文件格式" value={options.container} onChange={value => assign('container', value as DownloadOptions['container'])}>
               <option value="mp4">MP4</option><option value="mkv">MKV</option><option value="webm">WebM</option>
@@ -965,7 +965,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
             <span>{videoSummary.sound}</span>
             {manualVideo && <button type="button" className="media-link-button" onClick={restoreAutomaticTracks}>改用自动选轨</button>}
             {higherSoundHeight !== undefined && <button type="button" className="media-link-button" disabled={enqueueing}
-              onClick={() => useQuality(higherSoundHeight)}>改用 {sourceQualityLabel(higherSoundHeight, items[0])}</button>}
+              onClick={() => useQuality(higherSoundHeight)}>改用 {qualityLabel(higherSoundHeight, items[0])}</button>}
             {videoSummary.audioOnly &&
               <button type="button" className="media-link-button" onClick={() => assign('mode', 'audio')}>改为下载音频</button>}
           </p>}

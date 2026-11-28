@@ -1,12 +1,12 @@
-import type { DownloadOptions } from './api'
+import type { DownloadOptions, MediaItem } from './api'
 import { audioFormats, audioRateLabel, includesPackAudio } from './audio-formats'
 import { subtitleOutputLabel } from './subtitle-formats'
 import { qualityLabel } from './ui'
 
-export function describeContent(options: DownloadOptions) {
+export function describeContent(options: DownloadOptions, item?: MediaItem) {
   const container = options.container === 'original' ? '随来源' : options.container.toUpperCase()
   const editing = options.container === 'mov' ? 'ProRes 422 LT / PCM' : options.editCompatibleMp4 ? 'H.264 / AAC' : ''
-  const video = [options.advanced?.formatSelector ? '手动选轨' : qualityLabel(options.quality),
+  const video = [options.advanced?.formatSelector ? '手动选轨' : qualityLabel(options.quality, item),
     container, editing].filter(Boolean).join(' · ')
   const subtitles = subtitleOutputLabel(options.subtitleFormat)
   const audio = [audioFormats[options.audioFormat].label, audioRateLabel(options)].filter(Boolean).join(' · ')
