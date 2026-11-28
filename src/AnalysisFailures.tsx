@@ -11,6 +11,8 @@ type Props = {
   disabled: boolean
   retrying: readonly number[]
   onRetry: (failures: LinkFailure[]) => void
+  onSchedule: (failures: LinkFailure[]) => void
+  onCancelScheduled: (position: number) => void
   onOpen: (url: string) => void
   onSettings: (url: string, failure: LinkFailure, field: WebsiteSetting['kind']) => void
   onExtension: () => void
@@ -27,17 +29,22 @@ type RecoveryAction = {
   disabled?: boolean
 }
 
-export function AnalysisFailures({ failures, urls, disabled, retrying, onRetry, onOpen, onSettings, onExtension, onWeChat, onCheckSite, onVideoPassword }: Props) {
+export function AnalysisFailures({ failures, urls, disabled, retrying, onRetry, onSchedule, onCancelScheduled, onOpen, onSettings, onExtension, onWeChat, onCheckSite, onVideoPassword }: Props) {
   const now = useRetryClock(failures.map(failure => failure.rateLimitedUntil))
   if (!failures.length) return null
-  const ready = failures.filter(failure => (failure.rateLimitedUntil ?? 0) <= now)
+  const unscheduled = failures.filter(failure => failure.scheduledRetryAt === undefined)
+  const ready = unscheduled.filter(failure => (failure.rateLimitedUntil ?? 0) <= now)
+  const waiting = unscheduled.filter(failure => (failure.rateLimitedUntil ?? 0) > now)
 
   return <section className="analysis-failures" aria-label="未解析的链接" aria-busy={retrying.length > 0}>
     {failures.length > 1 && <div className="analysis-failure-head">
       <strong>{failures.length} 条链接未解析</strong>
-      <button type="button" className="batch-link" disabled={disabled || !ready.length} onClick={() => onRetry(ready)}>
+      {ready.length > 0 && <button type="button" className="batch-link" disabled={disabled} onClick={() => onRetry(ready)}>
         <Icon name="retry" />{ready.length > 0 && ready.length < failures.length ? '重试可用链接' : '重试未解析链接'}
-      </button>
+      </button>}
+      {waiting.length > 1 && <button type="button" className="batch-link" disabled={disabled} onClick={() => onSchedule(waiting)}>
+        <Icon name="clock" />安排 {waiting.length} 条限流链接重试
+      </button>}
     </div>}
     <ul className="analysis-failure-list">
       {failures.map(failure => {
@@ -47,14 +54,22 @@ export function AnalysisFailures({ failures, urls, disabled, retrying, onRetry, 
         const pending = retrying.includes(failure.position)
         const until = failure.rateLimitedUntil
         const cooling = until !== undefined && until > now
+        const scheduled = failure.scheduledRetryAt !== undefined
         const douyinVideo = Boolean(resolved && source?.hostname === 'www.douyin.com' && source.pathname.startsWith('/video/'))
         const creator = source && creatorWorksPage(source)
         const wechatShare = source && weChatShareUrl(source)
         const wechatPlayback = source && isWeChatPlaybackUrl(source)
         const wechat = wechatShare || wechatPlayback
         const actions: RecoveryAction[] = [{
-          key: 'retry', label: pending ? '正在重试…' : '重试此链接', icon: pending ? 'clock' : 'retry',
-          run: () => onRetry([failure]), disabled: disabled || !url || cooling,
+          key: 'retry',
+          label: pending ? '正在重试…' : scheduled ? '取消自动重试' : cooling ? '到时自动重试' : '重试此链接',
+          icon: pending || scheduled || cooling ? 'clock' : 'retry',
+          run: () => {
+            if (scheduled) onCancelScheduled(failure.position)
+            else if (cooling) onSchedule([failure])
+            else onRetry([failure])
+          },
+          disabled: pending || !url || (disabled && !scheduled),
         }]
         if (url) {
           actions.push({
@@ -80,7 +95,7 @@ export function AnalysisFailures({ failures, urls, disabled, retrying, onRetry, 
             run: () => onSettings(url, failure, field),
           })
         }
-        const next = cooling ? undefined : until !== undefined ? 'retry' :
+        const next = scheduled ? undefined : until !== undefined ? 'retry' :
           failure.passwordRequired ? 'password' : wechatShare ? 'wechat' : failure.loginSettings ? 'login' :
             failure.networkSettings ? 'network' : creator ? 'open' : actions.some(action => action.key === 'support') ? 'support' : 'retry'
         const primaryIndex = actions.findIndex(action => action.key === next && !action.disabled)
@@ -88,7 +103,8 @@ export function AnalysisFailures({ failures, urls, disabled, retrying, onRetry, 
         return <li key={failure.position}>
           <div className="analysis-failure-source">
             <strong>{urls.length > 1 ? `第 ${failure.position} 条链接` : '链接暂未解析'}</strong>
-            {until !== undefined && <strong className="analysis-failure-status">{cooling ? '网站限流' : '可以重试'}</strong>}
+            {scheduled && <strong className="analysis-failure-status">已安排重试</strong>}
+            {!scheduled && until !== undefined && <strong className="analysis-failure-status">{cooling ? '网站限流' : '可以重试'}</strong>}
             {douyinVideo && <strong className="analysis-failure-status">已识别抖音精选视频</strong>}
             {wechat && <strong className="analysis-failure-status">微信视频号</strong>}
             {source && <span title={source.host + source.pathname}>{source.host}{source.pathname === '/' ? '' : source.pathname}</span>}

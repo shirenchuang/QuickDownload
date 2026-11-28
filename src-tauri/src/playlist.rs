@@ -184,6 +184,8 @@ pub struct LinkFailure {
     pub resolved_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rate_limited_until: Option<u64>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub site_probe_deferred: bool,
 }
 
 impl LinkFailure {
@@ -207,6 +209,7 @@ impl LinkFailure {
             message,
             resolved_url: None,
             rate_limited_until,
+            site_probe_deferred: false,
         }
     }
 }
