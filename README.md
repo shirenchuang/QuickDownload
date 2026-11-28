@@ -232,6 +232,15 @@ NSIS 安装程序位于 `src-tauri/target/x86_64-pc-windows-msvc/release/bundle/
 
 `node --test tests/browser-extension.mjs` 校验浏览器扩展的菜单、链接编码与批量发送边界。
 
+GitHub 的 `Pull request checks` 在 Apple Silicon、Intel Mac 和 Windows x64 上构建前端并运行浏览器扩展、Rust 和真实媒体回归。媒体回归使用固定版本的 yt-dlp 与 FFmpeg，以及本地生成的音视频。也可在本机使用独立目录运行同一组媒体测试。
+
+```sh
+python3 scripts/stage-tools.py --media-only --output .test-media/tools
+python3 tests/run_media_smoke.py .test-media
+```
+
+Windows 使用 `python`。测试会自动启动和关闭本地 HTTP 服务。
+
 `npm run build` 构建生产界面，`cargo test --manifest-path src-tauri/Cargo.toml` 运行单元测试。以下以 macOS 为例。分别启动 `python3 tests/media_fixture.py` 和 `python3 tests/transfer_fixture.py`，再执行真实媒体回归。
 
 ```sh

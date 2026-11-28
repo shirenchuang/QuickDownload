@@ -6,4 +6,6 @@
 /src-tauri/gen/schemas/
 /src-tauri/--yes-playlist/
 /artifacts/
+/.test-media/
+__pycache__/
 .DS_Store

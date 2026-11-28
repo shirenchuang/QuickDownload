@@ -58,23 +58,7 @@ jobs:
           python scripts/verify-macos-bundle.py "${{ matrix.app }}" --target "${{ matrix.platform }}" --version "$version"
       - name: Exercise packaged media tools on Intel
         if: matrix.platform == 'macos-x64'
-        shell: bash
-        run: |
-          set -euo pipefail
-          qd_resources="$PWD/${{ matrix.app }}/Contents/Resources"
-          export PATH="$qd_resources/tools:$PATH"
-          python tests/media_fixture.py --port 44581 > "$RUNNER_TEMP/quickdownload-media.log" 2>&1 &
-          qd_fixture=$!
-          trap 'kill "$qd_fixture" 2>/dev/null || true' EXIT
-          for attempt in {1..30}; do
-            if curl -fsSI http://127.0.0.1:44581/fixture.mp4 >/dev/null 2>&1; then break; fi
-            kill -0 "$qd_fixture" || { cat "$RUNNER_TEMP/quickdownload-media.log"; exit 1; }
-            sleep 1
-          done
-          curl -fsSI http://127.0.0.1:44581/fixture.mp4 > /dev/null
-          QD_TEST_BASE_URL=http://127.0.0.1:44581 QD_TEST_RESOURCES="$qd_resources" \
-            cargo test --manifest-path src-tauri/Cargo.toml --target "${{ matrix.target }}" --locked \
-              smoke::real_media_queue_and_reopen -- --ignored --exact
+        run: python tests/run_media_smoke.py "${{ matrix.app }}/Contents/Resources"
 
       - uses: actions/upload-artifact@v4
         with:
