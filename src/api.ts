@@ -215,6 +215,7 @@ export type Task = {
   mediaFiles?: string[]
   audioFiles?: string[]
   subtitleFiles?: string[]
+  subtitleTranslations?: Record<string, string>
   transcriptionFiles?: string[]
   automaticTranscription?: AutomaticTranscriptionState
   automaticTranscriptionProgress?: BatchTranscriptionProgress
@@ -387,6 +388,7 @@ export type OutputFile = {
   sourceTrack?: boolean
   transcription?: boolean
   transcriptionOrigin?: { name: string; verified: boolean }
+  translationSource?: string
   review?: 'media' | 'subtitle' | 'source' | 'description' | 'replayChat'
 }
 export type TaskOutputs = { directory: string; files: OutputFile[]; missingPrimary: boolean }
@@ -841,6 +843,8 @@ export const api = {
     invoke<QueuedTranscriptionResult>('set_queued_transcription', { targets, options }),
   resumeAutomaticTranscription: (id: string) => invoke<void>('resume_automatic_transcription', { id }),
   saveDeepSeekTranslationKey: (apiKey: string | null) => invoke<boolean>('save_deepseek_translation_key', { apiKey }),
+  translateHistorySubtitle: (taskId: string, name: string, jobId: string, update: (percent: number) => void) =>
+    invoke<string | null>('translate_history_subtitle', { taskId, name, jobId, onProgress: new Channel(update) }),
   transcribeHistoryBatch: (sources: BatchMediaSource[], output: BatchTranscriptionOutput,
     jobId: string, update: (progress: BatchTranscriptionProgress) => void) =>
     invoke<BatchTranscriptionReceipt | null>('transcribe_history_batch', {

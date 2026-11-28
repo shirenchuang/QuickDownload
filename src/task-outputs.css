@@ -201,3 +201,10 @@ button.replay-chat-time { color: var(--accent); padding: 0; }
 .history-clip-chapters .chapter-list { max-height: 150px; overflow: auto; }
 .history-clip-results { display: grid; gap: 6px; max-height: 180px; overflow: auto; list-style: none; margin: 6px 0 0; padding: 0; }
 .history-clip-results li { padding: 5px 6px; border: 1px solid var(--line); border-radius: 5px; overflow-wrap: anywhere; font-size: 12px; }
+.output-translation {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  margin-block: 12px;
+}
+.output-translation .dialog-actions { width: 100%; }

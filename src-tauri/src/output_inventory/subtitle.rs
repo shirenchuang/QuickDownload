@@ -23,6 +23,31 @@ pub(super) fn cues(source: &str, extension: &str, truncated: bool) -> Vec<Cue> {
     }
 }
 
+pub(crate) fn timed_text_as_srt(source: &str, extension: &str) -> Option<String> {
+    use std::fmt::Write;
+    let mut srt = String::new();
+    for (index, cue) in cues(source, extension, false).into_iter().enumerate() {
+        let end = cue.end_millis?;
+        // Keep paragraph breaks inside a cue from becoming SRT block delimiters.
+        let text = cue
+            .text
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let _ = writeln!(
+            srt,
+            "{}\n{} --> {}\n{}\n",
+            index + 1,
+            stamp(cue.start_millis, ','),
+            stamp(end, ','),
+            text
+        );
+    }
+    (!srt.is_empty()).then_some(srt)
+}
+
 fn complete_lines(source: &str, truncated: bool) -> &str {
     if truncated {
         source.rsplit_once('\n').map_or("", |(body, _)| body)

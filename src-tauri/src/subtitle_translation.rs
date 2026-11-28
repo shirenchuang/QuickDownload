@@ -8,12 +8,14 @@ use std::{
     time::Duration,
 };
 use tauri::State;
-use tokio::{fs, sync::watch};
+use tokio::{fs, io::AsyncReadExt, sync::watch};
 
 const ENDPOINT: &str = "https://api.deepseek.com/chat/completions";
 const INVALID_RESPONSE: &str = "DeepSeek 返回的译文不完整，请重试。";
 const NETWORK_ERROR: &str = "无法连接 DeepSeek，请检查网络后重试。";
 const MAX_REPLY: usize = 256 * 1024;
+const MAX_SUBTITLE_BYTES: usize = 2 * 1024 * 1024;
+const MAX_CUE_BYTES: usize = 8 * 1024;
 
 const KEY_LIMIT: u64 = 256;
 const READ_KEY: &str = "无法从客户端数据目录读取 DeepSeek API 密钥。";
@@ -167,6 +169,44 @@ pub(crate) async fn plain_text(srt: &Path) -> Result<String, String> {
     Ok(plain)
 }
 
+pub(crate) async fn history_subtitle(
+    path: &Path,
+) -> Result<(String, crate::automatic_transcription::SourceStamp), String> {
+    use crate::{automatic_transcription::SourceStamp, output_inventory};
+    let extension = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if !matches!(extension.as_str(), "srt" | "vtt" | "ass" | "ssa") {
+        return Err("请选择 SRT、VTT、ASS 或 SSA 字幕。".into());
+    }
+    let file = fs::File::open(path).await.map_err(|_| "无法读取原字幕。")?;
+    let metadata = file.metadata().await.map_err(|_| "无法读取原字幕。")?;
+    let stamp = SourceStamp::from_metadata(&metadata).ok_or("无法核对原字幕。")?;
+    let mut bytes = Vec::new();
+    file.take((MAX_SUBTITLE_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .await
+        .map_err(|_| "无法读取原字幕。")?;
+    if bytes.len() > MAX_SUBTITLE_BYTES {
+        return Err("字幕文件超过 2 MiB，请拆分后再翻译。".into());
+    }
+    let current = fs::symlink_metadata(path)
+        .await
+        .ok()
+        .filter(|info| info.is_file())
+        .and_then(|info| SourceStamp::from_metadata(&info));
+    if current != Some(stamp) {
+        return Err("原字幕已移动或变更，请刷新清单后重试。".into());
+    }
+    let text = output_inventory::decode_subtitle_text(&bytes, false)
+        .ok_or("无法识别原字幕编码。请使用 UTF-8 或带 BOM 的 UTF-16 字幕。")?;
+    let srt = output_inventory::timed_text_as_srt(&text, &extension)
+        .ok_or("原字幕中没有有效的带时间文字。")?;
+    Ok((srt, stamp))
+}
+
 pub(crate) struct Translator {
     client: Client,
     key: String,
@@ -212,11 +252,36 @@ impl Translator {
         let raw = fs::read_to_string(srt)
             .await
             .map_err(|_| "无法读取转写字幕。")?;
-        let cues = parse_srt(&raw)?;
+        let output = self.translate_srt(&raw, cancel, update).await?;
+        crate::history_merge::check_cancel(cancel)?;
+        fs::write(destination, output)
+            .await
+            .map_err(|_| "无法保存中文译文。".into())
+    }
+
+    pub(crate) async fn translate_srt(
+        &self,
+        raw: &str,
+        cancel: &mut watch::Receiver<bool>,
+        update: impl Fn(u8),
+    ) -> Result<String, String> {
+        let cues = parse_srt(raw)?;
+        if cues.iter().any(|cue| cue.line.text.len() > MAX_CUE_BYTES) {
+            return Err("原字幕中有过长的一条字幕，请拆分这条字幕后再翻译。".into());
+        }
         let mut output = String::with_capacity(raw.len());
-        let chunks = cues.chunks(36);
-        let total = chunks.len();
-        for (index, chunk) in chunks.enumerate() {
+        let mut translated = 0;
+        while translated < cues.len() {
+            let mut bytes = 0;
+            let count = cues[translated..]
+                .iter()
+                .take(36)
+                .take_while(|cue| {
+                    bytes += cue.line.text.len();
+                    bytes <= MAX_CUE_BYTES
+                })
+                .count();
+            let chunk = &cues[translated..translated + count];
             crate::history_merge::check_cancel(cancel)?;
             let lines = tokio::select! {
                 biased;
@@ -227,12 +292,11 @@ impl Translator {
             for (cue, text) in chunk.iter().zip(lines) {
                 let _ = writeln!(output, "{}\n{}\n{}\n", cue.line.id, cue.timing, text);
             }
-            update(((index + 1) * 100 / total) as u8);
+            translated += count;
+            update((translated * 100 / cues.len()) as u8);
         }
         crate::history_merge::check_cancel(cancel)?;
-        fs::write(destination, output)
-            .await
-            .map_err(|_| "无法保存中文译文。".into())
+        Ok(output)
     }
 
     async fn translate_chunk(&self, cues: &[Cue]) -> Result<Vec<String>, String> {
@@ -342,6 +406,96 @@ fn translated_lines(data: &[u8], cues: &[Cue]) -> Result<Vec<String>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn translates_text_only_and_preserves_timing() {
+        use std::io::{BufRead, BufReader};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}/chat/completions", listener.local_addr().unwrap());
+        let fixture = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut request = BufReader::new(&mut stream);
+            let mut length = None;
+            loop {
+                let mut line = String::new();
+                assert_ne!(request.read_line(&mut line).unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some((key, value)) = line.split_once(':') {
+                    if key.eq_ignore_ascii_case("content-length") {
+                        length = Some(value.trim().parse::<usize>().unwrap());
+                    }
+                }
+            }
+            let mut payload = vec![0; length.unwrap()];
+            request.read_exact(&mut payload).unwrap();
+            let completion = json!({ "items": [
+                { "id": 2, "text": "谢谢。" },
+                { "id": 1, "text": "你好。" }
+            ]});
+            let body = json!({ "choices": [{
+                "finish_reason": "stop", "message": { "content": completion.to_string() }
+            }]})
+            .to_string();
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+            serde_json::from_slice::<serde_json::Value>(&payload).unwrap()
+        });
+        let translator = Translator::for_test(endpoint);
+        let source = "1\n00:00:01,150 --> 00:00:02,500\nHello.\n\n2\n00:00:02,200 --> 00:00:03,000\nThanks.\n";
+        let (stop, mut cancel) = watch::channel(false);
+        let output = translator
+            .translate_srt(source, &mut cancel, |_| {})
+            .await
+            .unwrap();
+        assert_eq!(output, "1\n00:00:01,150 --> 00:00:02,500\n你好。\n\n2\n00:00:02,200 --> 00:00:03,000\n谢谢。\n\n");
+        let request = fixture.join().unwrap();
+        let content = request["messages"][1]["content"].as_str().unwrap();
+        assert!(content.contains("Hello."));
+        assert!(!content.contains("00:00:01"));
+        stop.send_replace(true);
+        assert!(translator
+            .translate_srt(source, &mut cancel, |_| {})
+            .await
+            .is_err());
+    }
+
+    #[tokio::test]
+    async fn history_subtitle_keeps_webvtt_timing_and_reads_utf16() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("example.vtt");
+        let vtt = "WEBVTT\r\n\r\nNOTE test\r\nIgnored.\r\n\r\ncue-a\r\n00:01.250 --> 00:03.625 align:start\r\n<v Host>Hello &amp; <i>welcome</i>.\r\n\r\n00:03.125 --> 00:05.000\r\nSecond line."
+            .encode_utf16().flat_map(u16::to_le_bytes);
+        disk::write(
+            &path,
+            [0xff, 0xfe].into_iter().chain(vtt).collect::<Vec<_>>(),
+        )
+        .unwrap();
+        let (srt, stamp) = history_subtitle(&path).await.unwrap();
+        assert_eq!(srt, "1\n00:00:01,250 --> 00:00:03,625\nHello & welcome.\n\n2\n00:00:03,125 --> 00:00:05,000\nSecond line.\n\n");
+        assert_eq!(
+            Some(stamp),
+            crate::automatic_transcription::SourceStamp::from_metadata(
+                &disk::metadata(&path).unwrap()
+            )
+        );
+        disk::write(&path, b"WEBVTT\n\nNo timing").unwrap();
+        assert!(history_subtitle(&path).await.is_err());
+        disk::File::create(&path)
+            .unwrap()
+            .set_len((MAX_SUBTITLE_BYTES + 1) as u64)
+            .unwrap();
+        assert!(history_subtitle(&path).await.unwrap_err().contains("2 MiB"));
+    }
 
     #[test]
     fn client_key_persists_between_instances_and_can_be_replaced_or_removed() {

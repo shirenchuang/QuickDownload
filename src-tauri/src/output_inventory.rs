@@ -2,6 +2,7 @@ mod source;
 mod subtitle;
 pub(crate) use source::source_page;
 pub(crate) use subtitle::retime_lyrics_as_srt;
+pub(crate) use subtitle::timed_text_as_srt;
 
 use crate::{
     automatic_transcription::SourceStamp, engine::published_dir, history_merge, model::Task,
@@ -80,6 +81,8 @@ pub(crate) struct OutputFile {
     #[serde(skip_serializing_if = "Option::is_none")]
     transcription_origin: Option<TranscriptionOrigin>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    translation_source: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     review: Option<ReviewKind>,
 }
 
@@ -129,7 +132,7 @@ struct Location {
     primary: Option<String>,
     managed: bool,
     subdirectories: Vec<(String, PathBuf)>,
-    transcription_files: Vec<String>,
+    associated_files: Vec<String>,
 }
 
 pub(crate) fn managed_directory(task: &Task) -> PathBuf {
@@ -217,14 +220,19 @@ impl Location {
             primary,
             managed,
             subdirectories,
-            transcription_files: task.transcription_files.clone(),
+            associated_files: task
+                .transcription_files
+                .iter()
+                .chain(task.subtitle_translations.keys())
+                .cloned()
+                .collect(),
         })
     }
 
     fn file(&self, name: &str) -> Option<(PathBuf, fs::Metadata)> {
         if !self.managed
             && self.primary.as_deref() != Some(name)
-            && !self.transcription_files.iter().any(|file| file == name)
+            && !self.associated_files.iter().any(|file| file == name)
         {
             return None;
         }
@@ -509,7 +517,7 @@ pub fn inventory(task: &Task) -> Result<Inventory, String> {
         location
             .primary
             .iter()
-            .chain(&task.transcription_files)
+            .chain(&location.associated_files)
             .cloned()
             .collect()
     };
@@ -528,6 +536,7 @@ pub fn inventory(task: &Task) -> Result<Inventory, String> {
         .filter_map(|name| {
             let (_, metadata) = location.file(&name)?;
             let transcription = task.transcription_files.contains(&name);
+            let translation_source = task.subtitle_translations.get(&name).cloned();
             let transcription_origin = transcription
                 .then(|| transcription_origin(task, &name))
                 .flatten()
@@ -536,6 +545,7 @@ pub fn inventory(task: &Task) -> Result<Inventory, String> {
                     verified: verified_transcription_origin(&location, name, stamp).is_some(),
                 });
             let primary = !transcription
+                && translation_source.is_none()
                 && (location.primary.as_deref() == Some(&name)
                     || task.media_files.contains(&name)
                     || task.audio_files.contains(&name)
@@ -555,6 +565,7 @@ pub fn inventory(task: &Task) -> Result<Inventory, String> {
                 source_track: !transcription && source_track_kind(task, &name).is_some(),
                 transcription,
                 transcription_origin,
+                translation_source,
                 name,
                 bytes: metadata.len(),
                 modified_at: metadata
