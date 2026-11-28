@@ -1,9 +1,10 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
 use reqwest::{header::REFERER, redirect::Policy, Client};
-use std::{sync::OnceLock, time::Duration};
+use std::{collections::HashSet, sync::OnceLock, time::Duration};
 use url::Url;
 
 const MAX_IMAGE_BYTES: usize = 3 * 1024 * 1024;
+const MAX_PREVIEW_URLS: usize = 4;
 
 fn is_bilibili_cdn(host: &str) -> bool {
     let Some((node, domain)) = host.split_once('.') else {
@@ -12,14 +13,29 @@ fn is_bilibili_cdn(host: &str) -> bool {
     matches!(domain, "hdslb.com" | "biliimg.com") && matches!(node.as_bytes(), [b'i', b'0'..=b'9'])
 }
 
-pub(crate) fn thumbnail_url(raw: &str) -> Option<Url> {
+fn thumbnail_url(raw: &str) -> Option<Url> {
     let raw = raw.trim();
+    if raw.len() > 8192 {
+        return None;
+    }
     let absolute = raw.starts_with("//").then(|| format!("https:{raw}"));
     let mut url = crate::model::web_url(absolute.as_deref().unwrap_or(raw))?;
     if url.scheme() == "http" && url.host_str().is_some_and(is_bilibili_cdn) {
         url.set_scheme("https").ok()?;
     }
     Some(url)
+}
+
+pub(crate) fn thumbnail_candidates<'a>(urls: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    urls.filter_map(thumbnail_url)
+        .map(|mut url| {
+            url.set_fragment(None);
+            String::from(url)
+        })
+        .filter(|url| url.len() <= 8192 && seen.insert(url.clone()))
+        .take(MAX_PREVIEW_URLS)
+        .collect()
 }
 
 fn bilibili_preview_url(raw: &str) -> Option<Url> {
@@ -111,5 +127,30 @@ mod tests {
         }
         assert_eq!(image_type(b"RIFF1234WEBP123"), Some("image/webp"));
         assert_eq!(image_type(b"<svg>"), None);
+    }
+
+    #[test]
+    fn source_candidates_keep_priority_and_skip_unusable_duplicates() {
+        let oversized = format!("https://cdn.example/{}", "x".repeat(8192));
+        let urls = [
+            "//i1.hdslb.com/bfs/archive/cover.jpg#first",
+            "http://i1.hdslb.com/bfs/archive/cover.jpg",
+            "file:///tmp/cover.jpg",
+            "https://name:secret@cdn.example/cover.jpg",
+            oversized.as_str(),
+            "https://cdn.example/cover.webp?style=wide",
+            "https://cdn.example/cover.webp?style=square",
+            "https://cdn.example/cover.png",
+            "https://cdn.example/cover-small.jpg",
+        ];
+        assert_eq!(
+            thumbnail_candidates(urls.into_iter()),
+            [
+                "https://i1.hdslb.com/bfs/archive/cover.jpg",
+                "https://cdn.example/cover.webp?style=wide",
+                "https://cdn.example/cover.webp?style=square",
+                "https://cdn.example/cover.png",
+            ]
+        );
     }
 }

@@ -302,6 +302,7 @@ mod tests {
                 comment_count: None,
                 license: None,
                 thumbnail: None,
+                thumbnail_alternatives: Vec::new(),
                 heights: Vec::new(),
                 orientation: None,
                 subtitles: Vec::new(),

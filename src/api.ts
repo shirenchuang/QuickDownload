@@ -59,6 +59,7 @@ export type MediaItem = {
   license?: string
   publishedOn?: string | null
   thumbnail: string | null
+  thumbnailAlternatives?: string[]
   heights: number[]
   orientation?: VideoOrientation
   subtitles: Subtitle[]
