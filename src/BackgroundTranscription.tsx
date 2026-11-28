@@ -1,15 +1,14 @@
 import { createContext, useContext, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { api, message } from './api'
-import type { BatchMediaSource, BatchTranscriptionOutput, BatchTranscriptionProgress, BatchTranscriptionReceipt, Task } from './api'
+import type { BatchMediaSource, BatchTranscriptionOutput, BatchTranscriptionProgress, BatchTranscriptionReceipt, HistorySubtitle, Task } from './api'
 import { historyJobId } from './history-operation'
 import { Icon, Modal } from './ui'
 import './batch-media.css'
 
-type HistorySubtitle = { taskId: string; name: string }
 type Work =
   | { kind: 'transcription'; output: BatchTranscriptionOutput }
-  | { kind: 'translation'; source: HistorySubtitle }
+  | { kind: 'translation'; skipExisting: boolean }
 
 type Job = {
   id: string
@@ -27,7 +26,7 @@ type Job = {
 type Background = {
   active: boolean
   start: (sources: BatchMediaSource[], output: BatchTranscriptionOutput) => void
-  translate: (source: HistorySubtitle) => void
+  translate: (sources: HistorySubtitle[], skipExisting: boolean) => void
   show: () => void
   showAutomatic: (id: string) => void
   jobs: Job[]
@@ -85,8 +84,8 @@ export function BackgroundTranscriptionProvider({ children, tasks }: { children:
     launch(sources, { kind: 'transcription', output })
   }
 
-  function translate(source: HistorySubtitle) {
-    launch([source], { kind: 'translation', source })
+  function translate(sources: HistorySubtitle[], skipExisting: boolean) {
+    launch(sources, { kind: 'translation', skipExisting })
   }
 
   function launch(sources: BatchMediaSource[], work: Work) {
@@ -102,13 +101,8 @@ export function BackgroundTranscriptionProvider({ children, tasks }: { children:
       }))
     }
     const operation = work.kind === 'transcription' ? api.transcribeHistoryBatch(sources, work.output, id, updateProgress) :
-      api.translateHistorySubtitle(work.source.taskId, work.source.name, id, percent => updateProgress({
-        stage: percent === 100 ? 'save' : 'translate', current: name, finished: 0, total: 1, percent,
-      })).then(output => ({
-        directory: null,
-        results: output ? [{ ...work.source, output, outputIndex: 0, error: null }] : [],
-        cancelled: !output,
-      }))
+      api.translateHistorySubtitles(sources.filter((source): source is HistorySubtitle => 'taskId' in source),
+        work.skipExisting, id, updateProgress)
     void operation.then(receipt => {
       if (receipt) update(id, { state: 'finished', receipt })
       else setJobs(items => items.filter(job => job.id !== id))
@@ -214,7 +208,7 @@ export function BackgroundTranscriptionProvider({ children, tasks }: { children:
               <CurrentProgress progress={progress} stopping={job.state === 'stopping'} />}
             {job.state === 'running' && <button type="button" className="media-link-button" onClick={() => void stop(job)}>停止{verb}</button>}
             {job.receipt && <>
-              <p role="status">{job.receipt.cancelled ? '已停止' : '已结束'} · 已生成 {outputs.length} 个文件{failures.length > 0 && ` · ${failures.length} 项失败`}</p>
+              <p role="status">{job.receipt.cancelled ? '已停止' : '已结束'} · {translating ? '已保存' : '已生成'} {outputs.length} 个文件{failures.length > 0 && ` · ${failures.length} 项失败`}</p>
               {outputs.length > 0 && <details>
                 <summary>查看生成的文件</summary>
                 <ul>{outputs.map((file, index) => <li key={index}>
@@ -228,7 +222,8 @@ export function BackgroundTranscriptionProvider({ children, tasks }: { children:
             {job.error && <p className="dialog-error" role="alert">{job.error}</p>}
             {!job.retryStarted && (remaining.length > 0 || (translating && job.state === 'failed')) &&
               <button type="button" className="secondary-button" disabled={active}
-                onClick={() => retry(job, translating ? job.sources : remaining)}>{translating ? '重新翻译' :
+                onClick={() => retry(job, job.state === 'failed' ? job.sources : remaining)}>{translating ?
+                  (job.sources.length === 1 ? '重新翻译' : '继续未完成字幕') :
                   job.receipt?.cancelled ? '继续剩余文件' : '重试未完成文件'}</button>}
           </article>
         })}

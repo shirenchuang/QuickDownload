@@ -20,15 +20,15 @@ mod recovery;
 #[derive(Serialize)]
 pub(crate) struct Outcome {
     #[serde(flatten)]
-    source: Source,
-    output: Option<String>,
+    pub(crate) source: Source,
+    pub(crate) output: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    transcript: Option<String>,
+    pub(crate) transcript: Option<String>,
     #[serde(rename = "outputIndex", skip_serializing_if = "Option::is_none")]
-    output_index: Option<usize>,
+    pub(crate) output_index: Option<usize>,
     #[serde(rename = "transcriptIndex", skip_serializing_if = "Option::is_none")]
-    transcript_index: Option<usize>,
-    error: Option<String>,
+    pub(crate) transcript_index: Option<usize>,
+    pub(crate) error: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -36,8 +36,8 @@ pub(crate) struct Receipt {
     pub(crate) directory: Option<String>,
     #[serde(skip)]
     pub(crate) files: Vec<PathBuf>,
-    results: Vec<Outcome>,
-    cancelled: bool,
+    pub(crate) results: Vec<Outcome>,
+    pub(crate) cancelled: bool,
 }
 
 impl Receipt {
@@ -95,11 +95,11 @@ pub(crate) enum Stage {
 #[derive(Clone, Debug, Serialize)]
 pub struct Progress {
     pub(crate) finished: usize,
-    total: usize,
-    current: String,
+    pub(crate) total: usize,
+    pub(crate) current: String,
     pub(crate) stage: Stage,
     #[serde(skip_serializing_if = "Option::is_none")]
-    percent: Option<u8>,
+    pub(crate) percent: Option<u8>,
 }
 
 pub(crate) async fn export(

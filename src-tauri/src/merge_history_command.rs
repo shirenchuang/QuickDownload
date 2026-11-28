@@ -1661,59 +1661,51 @@ pub async fn convert_history_video_batch(
 }
 
 #[tauri::command]
-pub async fn translate_history_subtitle(
+pub async fn prepare_history_subtitles(
+    queue: State<'_, Queue>,
+    ids: Vec<String>,
+) -> Result<batch_media::Discovery, String> {
+    let queue = queue.inner().clone();
+    tokio::task::spawn_blocking(move || batch_media::discover_subtitles(&queue, ids))
+        .await
+        .map_err(|_| "无法读取历史字幕。")?
+}
+
+#[tauri::command]
+pub async fn translate_history_subtitles(
     queue: State<'_, Queue>,
     jobs: State<'_, HistoryJobs>,
     key_store: State<'_, crate::subtitle_translation::KeyStore>,
-    task_id: String,
-    name: String,
+    sources: Vec<batch_media::Source>,
+    skip_existing: bool,
     job_id: Uuid,
-    on_progress: Channel<u8>,
-) -> Result<Option<String>, String> {
-    use crate::subtitle_translation::{self, Translator};
+    on_progress: Channel<batch_transcription::Progress>,
+) -> Result<batch_transcription::Receipt, String> {
+    use crate::subtitle_translation::{history, Translator};
 
-    let (_reservation, mut cancel) = jobs.reserve(job_id, true)?;
-    let task = queue.finished_task(&task_id)?;
-    let (source, kind) = output_inventory::review_file(&task, &name)?;
-    if kind != output_inventory::ReviewKind::Subtitle
-        || task.subtitle_translations.contains_key(&name)
-    {
-        return Err("请选择成品清单中的原字幕。".into());
-    }
+    history::validate_sources(&sources)?;
+    let (_reservation, cancel) = jobs.reserve(job_id, true)?;
     let store = key_store.inner().clone();
     let key = tokio::task::spawn_blocking(move || store.read())
         .await
         .map_err(|_| "无法读取 DeepSeek 配置。")??
         .ok_or("请先配置 DeepSeek API 密钥。")?;
-    let (srt, stamp) = subtitle_translation::history_subtitle(&source).await?;
     let translator = Translator::new(key)?;
-    let _ = on_progress.send(0);
-    let translate = translator
-        .translate_srt(&srt, &mut cancel, |percent| {
-            let _ = on_progress.send(percent);
-        })
-        .await;
-    if *cancel.borrow() {
-        return Ok(None);
+    let mut receipt = history::export(
+        queue.inner(),
+        sources,
+        skip_existing,
+        &translator,
+        cancel,
+        |progress| {
+            let _ = on_progress.send(progress);
+        },
+    )
+    .await;
+    if !receipt.files.is_empty() {
+        jobs.complete_outputs(job_id, std::mem::take(&mut receipt.files));
     }
-    let translation = translate?;
-    let queue = queue.inner().clone();
-    let path = tokio::task::spawn_blocking(move || {
-        if *cancel.borrow() {
-            return Ok(None);
-        }
-        queue
-            .save_subtitle_translation(&task_id, &name, &source, stamp, &translation)
-            .map(Some)
-    })
-    .await
-    .map_err(|_| "无法保存中文译文。")??;
-    let Some(path) = path else {
-        return Ok(None);
-    };
-    let output = transcription::output_name(&path);
-    jobs.complete(job_id, path);
-    Ok(Some(output))
+    Ok(receipt)
 }
 
 #[tauri::command]

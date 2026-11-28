@@ -10,6 +10,8 @@ use std::{
 use tauri::State;
 use tokio::{fs, io::AsyncReadExt, sync::watch};
 
+pub(crate) mod history;
+
 const ENDPOINT: &str = "https://api.deepseek.com/chat/completions";
 const INVALID_RESPONSE: &str = "DeepSeek 返回的译文不完整，请重试。";
 const NETWORK_ERROR: &str = "无法连接 DeepSeek，请检查网络后重试。";
@@ -169,18 +171,28 @@ pub(crate) async fn plain_text(srt: &Path) -> Result<String, String> {
     Ok(plain)
 }
 
-pub(crate) async fn history_subtitle(
+pub(crate) fn supports_history_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            ["srt", "vtt", "ass", "ssa"]
+                .iter()
+                .any(|format| extension.eq_ignore_ascii_case(format))
+        })
+}
+
+async fn history_subtitle(
     path: &Path,
 ) -> Result<(String, crate::automatic_transcription::SourceStamp), String> {
     use crate::{automatic_transcription::SourceStamp, output_inventory};
+    if !supports_history_file(path) {
+        return Err("请选择 SRT、VTT、ASS 或 SSA 字幕。".into());
+    }
     let extension = path
         .extension()
         .and_then(|extension| extension.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase();
-    if !matches!(extension.as_str(), "srt" | "vtt" | "ass" | "ssa") {
-        return Err("请选择 SRT、VTT、ASS 或 SSA 字幕。".into());
-    }
     let file = fs::File::open(path).await.map_err(|_| "无法读取原字幕。")?;
     let metadata = file.metadata().await.map_err(|_| "无法读取原字幕。")?;
     let stamp = SourceStamp::from_metadata(&metadata).ok_or("无法核对原字幕。")?;
@@ -211,6 +223,20 @@ pub(crate) struct Translator {
     client: Client,
     key: String,
     endpoint: String,
+}
+
+#[derive(Debug)]
+enum TranslateError {
+    File(String),
+    Service(String),
+}
+
+impl From<TranslateError> for String {
+    fn from(error: TranslateError) -> Self {
+        match error {
+            TranslateError::File(message) | TranslateError::Service(message) => message,
+        }
+    }
 }
 
 impl Translator {
@@ -259,15 +285,17 @@ impl Translator {
             .map_err(|_| "无法保存中文译文。".into())
     }
 
-    pub(crate) async fn translate_srt(
+    async fn translate_srt(
         &self,
         raw: &str,
         cancel: &mut watch::Receiver<bool>,
         update: impl Fn(u8),
-    ) -> Result<String, String> {
-        let cues = parse_srt(raw)?;
+    ) -> Result<String, TranslateError> {
+        let cues = parse_srt(raw).map_err(TranslateError::File)?;
         if cues.iter().any(|cue| cue.line.text.len() > MAX_CUE_BYTES) {
-            return Err("原字幕中有过长的一条字幕，请拆分这条字幕后再翻译。".into());
+            return Err(TranslateError::File(
+                "原字幕中有过长的一条字幕，请拆分这条字幕后再翻译。".into(),
+            ));
         }
         let mut output = String::with_capacity(raw.len());
         let mut translated = 0;
@@ -282,11 +310,11 @@ impl Translator {
                 })
                 .count();
             let chunk = &cues[translated..translated + count];
-            crate::history_merge::check_cancel(cancel)?;
+            crate::history_merge::check_cancel(cancel).map_err(TranslateError::File)?;
             let lines = tokio::select! {
                 biased;
-                _ = cancel.changed() => return Err("已停止转写。".into()),
-                result = self.translate_chunk(chunk) => result?,
+                _ = cancel.changed() => return Err(TranslateError::File("已停止翻译。".into())),
+                result = self.translate_chunk(chunk) => result.map_err(TranslateError::Service)?,
             };
             use std::fmt::Write;
             for (cue, text) in chunk.iter().zip(lines) {
@@ -295,7 +323,7 @@ impl Translator {
             translated += count;
             update((translated * 100 / cues.len()) as u8);
         }
-        crate::history_merge::check_cancel(cancel)?;
+        crate::history_merge::check_cancel(cancel).map_err(TranslateError::File)?;
         Ok(output)
     }
 

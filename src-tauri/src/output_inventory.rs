@@ -631,6 +631,36 @@ pub(crate) fn playback_file(task: &Task) -> Result<Option<PathBuf>, String> {
     file(task, &candidate.name).map(Some)
 }
 
+pub(crate) fn untranslated_subtitles(task: &Task) -> Result<Vec<String>, String> {
+    let files = inventory(task)?.files;
+    let existing: std::collections::HashSet<&str> = files
+        .iter()
+        .filter_map(|file| file.translation_source.as_deref())
+        .collect();
+    Ok(files
+        .iter()
+        .filter(|file| {
+            file.review == Some(ReviewKind::Subtitle)
+                && file.translation_source.is_none()
+                && !existing.contains(file.name.as_str())
+                && crate::subtitle_translation::supports_history_file(Path::new(&file.name))
+        })
+        .map(|file| file.name.clone())
+        .collect())
+}
+
+pub(crate) fn available_subtitle_translation(task: &Task, source: &str) -> Option<PathBuf> {
+    let location = Location::of(task).ok()?;
+    task.subtitle_translations
+        .iter()
+        .find_map(|(name, original)| {
+            (source == original)
+                .then(|| location.file(name))
+                .flatten()
+                .map(|(path, _)| path)
+        })
+}
+
 pub(crate) fn primary_av_files(task: &Task) -> Result<(Vec<String>, bool), String> {
     let preferred = if task.options.wants_video() {
         FileKind::Video

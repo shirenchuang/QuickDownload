@@ -5521,6 +5521,129 @@ mod tests {
     }
 
     #[test]
+    fn subtitle_batch_skips_existing_files_and_stops_when_service_is_unavailable() {
+        use crate::{
+            automatic_transcription::SourceStamp,
+            batch_media::{self, Source},
+            batch_transcription::Stage,
+            output_inventory,
+            subtitle_translation::{history, Translator},
+        };
+
+        let root = tempfile::tempdir().unwrap();
+        let queue = paused_queue(root.path());
+        queue
+            .enqueue(vec![media(1), media(2)], options(Mode::Subs))
+            .unwrap();
+        let task = queue.snapshot().tasks[0].clone();
+        let other = queue.snapshot().tasks[1].clone();
+        let folder = published_dir(&task);
+        let other_folder = published_dir(&other);
+        let existing = "existing.en.srt";
+        let malformed = "broken.en.srt";
+        let service_error = "service.en.vtt";
+        let pending = "waiting.en.ass";
+        let text = "1\n00:00:00,500 --> 00:00:01,000\nHello.\n";
+        let translation = "1\n00:00:00,500 --> 00:00:01,000\n你好。\n";
+        let vtt = "WEBVTT\n\n00:00.500 --> 00:01.000\nHello.\n";
+        fs::create_dir_all(&folder).unwrap();
+        fs::create_dir_all(&other_folder).unwrap();
+        fs::write(folder.join(existing), text).unwrap();
+        fs::write(folder.join(malformed), "no timings").unwrap();
+        fs::write(folder.join(service_error), vtt).unwrap();
+        fs::write(folder.join(pending), "fixture for an untouched entry").unwrap();
+        fs::write(folder.join("transcript.txt"), "Not timed").unwrap();
+        fs::write(other_folder.join("other.en.srt"), text).unwrap();
+        {
+            let mut runtime = queue.state.lock().unwrap();
+            let mut next = runtime.snapshot.clone();
+            for (entry, destination) in next.tasks.iter_mut().zip([&folder, &other_folder]) {
+                entry.status = Status::Done;
+                entry.output_path = Some(destination.to_string_lossy().into_owned());
+            }
+            runtime.commit(next).unwrap();
+        }
+        let original = folder.join(existing);
+        let stamp = SourceStamp::from_metadata(&original.metadata().unwrap()).unwrap();
+        let saved = queue
+            .save_subtitle_translation(&task.id, existing, &original, stamp, translation)
+            .unwrap();
+        let discover = || batch_media::discover_subtitles(&queue, vec![task.id.clone()]).unwrap();
+        let names = discover()
+            .files
+            .into_iter()
+            .map(|entry| entry.source.name().to_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(names, [malformed, service_error, pending]);
+        let source = |name: &str| Source::History {
+            task_id: task.id.clone(),
+            name: name.into(),
+        };
+        let translator = Translator::for_test("http://127.0.0.1:0/chat/completions".into());
+        let (_stop, cancel) = tokio::sync::watch::channel(false);
+        let receipt = tauri::async_runtime::block_on(history::export(
+            &queue,
+            [malformed, existing, service_error, pending]
+                .into_iter()
+                .map(source)
+                .collect(),
+            true,
+            &translator,
+            cancel,
+            |_| {},
+        ));
+        assert_eq!(
+            receipt
+                .results
+                .iter()
+                .map(|row| row.source.name())
+                .collect::<Vec<_>>(),
+            [malformed, existing, service_error]
+        );
+        assert!(receipt.results[0]
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("带时间"));
+        assert!(receipt.results[1].error.is_none());
+        assert!(receipt.results[2]
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("DeepSeek"));
+        assert_eq!(receipt.files, [saved.clone()]);
+        assert!(!receipt.cancelled);
+        assert_eq!(fs::read_to_string(&saved).unwrap(), translation);
+
+        let (stop, cancel) = tokio::sync::watch::channel(false);
+        let stopped = tauri::async_runtime::block_on(history::export(
+            &queue,
+            vec![source(existing), source(service_error)],
+            true,
+            &translator,
+            cancel,
+            |progress| {
+                if progress.stage == Stage::Inspect && progress.finished == 1 {
+                    stop.send_replace(true);
+                }
+            },
+        ));
+        assert!(stopped.cancelled);
+        assert_eq!(stopped.results.len(), 1);
+        assert_eq!(stopped.files, [saved.clone()]);
+        let task = queue.finished_task(&task.id).unwrap();
+        assert_eq!(
+            output_inventory::untranslated_subtitles(&task).unwrap(),
+            [malformed, service_error, pending]
+        );
+        fs::remove_file(saved).unwrap();
+        assert_eq!(
+            output_inventory::untranslated_subtitles(&task).unwrap(),
+            [malformed, existing, service_error, pending]
+        );
+    }
+
+    #[test]
     fn translated_subtitles_survive_reopening_and_never_overwrite_a_file() {
         use crate::{automatic_transcription::SourceStamp, output_inventory};
 

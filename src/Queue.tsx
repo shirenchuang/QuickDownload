@@ -24,6 +24,7 @@ import type { DownloadPreset } from './Presets'
 
 const HistoryMerge = lazy(() => import('./HistoryMerge').then(module => ({ default: module.HistoryMerge })))
 const BatchTranscriptionDialog = lazy(() => import('./BatchTranscriptionDialog'))
+const BatchSubtitleTranslation = lazy(() => import('./BatchSubtitleTranslation'))
 const BatchVideoConversion = lazy(() => import('./BatchVideoConversion'))
 const BatchTrackExport = lazy(() => import('./BatchTrackExport'))
 const BatchMediaTags = lazy(() => import('./BatchMediaTags'))
@@ -397,7 +398,8 @@ function useCompletionActions(props: Props, options: CompletionProps, media: Tas
       (task.options.mode === 'pack' && task.options.packVideo) ? () => void play(task) : undefined}
     onTranscribe={transcriptionAvailable && isTranscribableTask(task) ? () => setTranscribing({ task }) : undefined}
     transcriptionStatus={affected.has(task.id) ? activeTask && 'taskId' in activeTask && activeTask.taskId === task.id ?
-      (job?.work.kind === 'translation' ? '正在翻译字幕' : '正在转写') : '本批转写中' : automaticTranscriptionLabel(task)}
+      (job?.work.kind === 'translation' ? '正在翻译字幕' : '正在转写') :
+      (job?.work.kind === 'translation' ? '本批翻译中' : '本批转写中') : automaticTranscriptionLabel(task)}
     onTranscriptionProgress={affected.has(task.id) ? background.show : () => background.showAutomatic(task.id)}
     onVersions={task.transcriptionFiles?.length ? () => setInspecting({ task, transcriptionOnly: true }) : undefined}
     opening={opening === task.id} playDisabled={opening !== null} />
@@ -695,6 +697,7 @@ export function History({ query, onQuery, searchRef, onExported, onPlayError, tr
 }) {
   const [convertingBatch, setConvertingBatch] = useState(false)
   const [exportingTracks, setExportingTracks] = useState(false)
+  const [translatingSubtitles, setTranslatingSubtitles] = useState(false)
   const [editingTags, setEditingTags] = useState(false)
   const [delivering, setDelivering] = useState(false)
   const [editingPlaylist, setEditingPlaylist] = useState(false)
@@ -725,6 +728,8 @@ export function History({ query, onQuery, searchRef, onExported, onPlayError, tr
               onClick={() => setConvertingBatch(true)}><Icon name="retry" />批量转换</button>
             <button className="secondary-button" type="button" disabled={!transcriptionAvailable}
               onClick={() => setExportingTracks(true)}><Icon name="audio" />批量导出轨道</button>
+            <button className="secondary-button" type="button" disabled={!transcriptionAvailable || !complete.length}
+              onClick={() => setTranslatingSubtitles(true)}><Icon name="subs" />批量翻译字幕</button>
             <button className="secondary-button" type="button" disabled={!transcriptionAvailable}
               onClick={() => setEditingTags(true)}><Icon name="list" />批量编辑标签</button>
             <button className="secondary-button" type="button" disabled={!transcriptionAvailable || !media.length}
@@ -749,6 +754,9 @@ export function History({ query, onQuery, searchRef, onExported, onPlayError, tr
       </Suspense>}
       {exportingTracks && <Suspense fallback={<p className="sr-only" role="status">正在打开轨道导出工具…</p>}>
         <BatchTrackExport tasks={media} onClose={() => setExportingTracks(false)} />
+      </Suspense>}
+      {translatingSubtitles && <Suspense fallback={<p className="sr-only" role="status">正在查找历史字幕…</p>}>
+        <BatchSubtitleTranslation tasks={complete} onClose={() => setTranslatingSubtitles(false)} />
       </Suspense>}
       {editingTags && <Suspense fallback={<p className="sr-only" role="status">正在打开标签编辑器…</p>}>
         <BatchMediaTags tasks={media} onClose={() => setEditingTags(false)} />
