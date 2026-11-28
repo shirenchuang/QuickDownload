@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import type { FormEvent } from 'react'
 import type { LibraryMatch, LibraryMediaKind, LibraryTaskMatch, MediaDetailsReport, MediaItem } from './api'
 import { api, mediaIdentity, message } from './api'
-import { emptyMediaFilters, mediaFilterMatch } from './batch-metadata'
+import { emptyMediaFilters, mediaFilterMatch, sourceResolution } from './batch-metadata'
 import { compareMedia, knownDuration, mediaSorts } from './batch-order'
 import type { MediaSort } from './batch-order'
 import { LiveBadge } from './MediaDetails'
@@ -64,6 +64,7 @@ export function BatchSelection({ items, unchecked, sort, libraryKind, onOpenLibr
   const [draft, setDraft] = useState(emptyRanges)
   const [includeUnknown, setIncludeUnknown] = useState(false)
   const [mediaFilters, setMediaFilters] = useState(emptyMediaFilters)
+  const resolutionHint = useId()
   const [lookingUp, setLookingUp] = useState(false)
   const [lookedUp, setLookedUp] = useState<ReadonlySet<string>>(() => new Set())
   const [detailMessage, setDetailMessage] = useState('')
@@ -254,7 +255,7 @@ export function BatchSelection({ items, unchecked, sort, libraryKind, onOpenLibr
     <details className="batch-ranges">
       <summary>筛选画面、字幕和直播{hasMediaFilters && <span>已应用</span>}</summary>
       <div className="batch-range-form batch-media-filters">
-        <label>最低分辨率<select value={mediaFilters.quality} onChange={event => setMediaFilters({ ...mediaFilters, quality: event.currentTarget.value })}>
+        <label>最低来源分辨率<select aria-describedby={resolutionHint} value={mediaFilters.quality} onChange={event => setMediaFilters({ ...mediaFilters, quality: event.currentTarget.value })}>
           <option value="">不限</option><option value="480">480p</option><option value="720">720p</option>
           <option value="1080">1080p</option><option value="1440">1440p</option><option value="2160">4K</option>
         </select></label>
@@ -267,6 +268,7 @@ export function BatchSelection({ items, unchecked, sort, libraryKind, onOpenLibr
           <option value="">不限</option><option value="ondemand">点播或回放</option>
           <option value="live">直播中或待开播</option><option value="recorded">直播回放</option>
         </select></label>
+        <p className="field-hint batch-resolution-hint" id={resolutionHint}>按画面较短的一边筛选。1080×1920 的竖屏视频计为 1080p。</p>
         {hasMediaFilters && <button className="secondary-button" type="button" onClick={() => setMediaFilters(emptyMediaFilters)}>清除媒体筛选</button>}
       </div>
     </details>
@@ -297,6 +299,7 @@ export function BatchSelection({ items, unchecked, sort, libraryKind, onOpenLibr
       {visible.map(({ item, key, checked, record }) => {
         const duration = knownDuration(item)
         const orientation = hasMediaFilters ? videoOrientation(item) : undefined
+        const dimensions = hasMediaFilters ? sourceResolution(item).dimensions : undefined
         const until = rateLimits.get(key)
         const action = record?.status === 'saved' ? '查看成品' : '查看任务'
         return <div className="batch-item-row" key={key}>
@@ -311,7 +314,7 @@ export function BatchSelection({ items, unchecked, sort, libraryKind, onOpenLibr
             <LiveBadge status={item.liveStatus} />
             {(record || duration !== null || item.viewCount != null || item.likeCount != null || item.commentCount != null || item.license || item.publishedOn || hasMediaFilters || (until !== undefined && until > now)) && <span className="batch-item-meta">
               {record && <span className="batch-item-record">{recordLabels[record.status]}</span>}
-              {hasMediaFilters && item.heights.length > 0 && <span>{Math.max(...item.heights)}p</span>}
+              {dimensions && <span>{dimensions.join('×')}</span>}
               {orientation && <span>{orientationLabels[orientation]}</span>}
               {hasMediaFilters && item.subtitles.length > 0 && <span>{item.subtitles.length} 条字幕</span>}
               {mediaCountLabels(item).map(label => <span key={label} className="batch-item-views">{label}</span>)}

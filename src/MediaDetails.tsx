@@ -1,5 +1,6 @@
 import { useId, useState } from 'react'
 import type { Chapter, ClipRange, MediaFormat, MediaItem } from './api'
+import { mediaFormatLimit } from './api'
 import { ChapterExport } from './ChapterExport'
 import { MAX_CLIP_RANGES } from './clips'
 import { formatDuration, Icon, qualityLabel } from './ui'
@@ -82,7 +83,7 @@ export function videoDownloadSummary(item: MediaItem, { quality, selector, multi
     }
   }
   // The probe lists at most 140 tracks. At that limit, smaller formats or audio may have been omitted.
-  const complete = !item.isFlat && formats.length > 0 && formats.length < 140 &&
+  const complete = !item.isFlat && formats.length > 0 && formats.length < mediaFormatLimit &&
     tracks.every(track => track.kind !== 'unknown' && !track.conflictingId)
   const hasAudio = tracks.some(track => track.kind === 'audio')
   const eligible = tracks.filter(track => track.kind !== 'audio' &&

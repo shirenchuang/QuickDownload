@@ -121,6 +121,8 @@ pub struct MediaItem {
     pub thumbnail_alternatives: Vec<String>,
     pub heights: Vec<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_resolution: Option<video_picture::SourceResolution>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orientation: Option<video_picture::Orientation>,
     pub subtitles: Vec<Subtitle>,
     pub is_flat: bool,

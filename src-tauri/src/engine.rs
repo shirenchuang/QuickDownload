@@ -3408,6 +3408,7 @@ fn media_with_url(
         thumbnail: thumbnails.next(),
         thumbnail_alternatives: thumbnails.collect(),
         heights: heights.into_iter().rev().collect(),
+        source_resolution: source_resolution(document),
         orientation,
         subtitles: subtitle_tracks(document),
         is_flat,
@@ -3475,6 +3476,43 @@ fn dimension(document: &Value, key: &str) -> Option<u32> {
         .get(key)?
         .as_u64()
         .and_then(|value| u32::try_from(value).ok())
+}
+
+fn source_resolution(document: &Value) -> Option<video_picture::SourceResolution> {
+    let dimensions = |format: &Value| {
+        let pixels = |key| dimension(format, key).filter(|&value| value > 0);
+        (pixels("width"), pixels("height"))
+    };
+    let has_video = |format: &Value| {
+        format.is_object() && !is_storyboard(format) && field(format, "vcodec") != Some("none")
+    };
+    let (width, height) = dimensions(document);
+    if let Some(formats) = document["formats"]
+        .as_array()
+        .filter(|formats| formats.iter().any(Value::is_object))
+    {
+        let mut result = video_picture::SourceResolution {
+            dimensions: None,
+            short_edge_upper_bound: Some(0),
+        };
+        for format in formats.iter().filter(|format| has_video(format)) {
+            let (width, height) = dimensions(format);
+            result.include(width, height);
+        }
+        if has_video(document) && width.is_some() && height.is_some() {
+            result.include(width, height);
+        }
+        return Some(result);
+    }
+    if has_video(document) && (width.is_some() || height.is_some()) {
+        let mut result = video_picture::SourceResolution {
+            dimensions: None,
+            short_edge_upper_bound: None,
+        };
+        result.include(width, height);
+        return Some(result);
+    }
+    None
 }
 
 fn raw_format(document: &Value) -> Option<Format> {
@@ -4671,6 +4709,69 @@ esac
         );
         assert_eq!(result.items[0].url, "http://www.bilibili.com/video/av11");
         assert!(result.items.iter().all(|item| item.is_flat));
+    }
+
+    #[test]
+    fn source_resolution_uses_all_formats_and_preserves_uncertain_dimensions() {
+        let mut formats = vec![json!({"format_id":"wide","width":2560,"height":1440})];
+        formats.extend((0..140).map(|index| {
+            json!({"format_id":index.to_string(),"width":1080,"height":1920,"vcodec":"avc1"})
+        }));
+        formats.extend([
+            json!({"format_id":"audio","vcodec":"none"}),
+            json!({"format_id":"storyboard","width":7680,"height":4320,"ext":"mhtml"}),
+        ]);
+        let mut document = json!({"formats":formats});
+        let read_item = |document: &Value| {
+            media_with_url(
+                document,
+                "https://example.test/video".into(),
+                None,
+                true,
+                None,
+            )
+        };
+        let item = read_item(&document);
+        assert!(!item.formats.iter().any(|format| format.id == "wide"));
+        let mut serialized = serde_json::to_value(item).unwrap();
+        assert_eq!(
+            serialized["sourceResolution"],
+            json!({"dimensions":[2560,1440],"shortEdgeUpperBound":1440})
+        );
+        serialized
+            .as_object_mut()
+            .unwrap()
+            .remove("sourceResolution");
+        let legacy: MediaItem = serde_json::from_value(serialized).unwrap();
+        assert!(legacy.source_resolution.is_none());
+
+        let formats = document["formats"].as_array_mut().unwrap();
+        formats.push(json!({"format_id":"partial","height":1920}));
+        assert_eq!(
+            source_resolution(&document).unwrap().short_edge_upper_bound,
+            Some(1920)
+        );
+        document["formats"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"format_id":"unknown"}));
+        assert_eq!(
+            source_resolution(&document).unwrap().short_edge_upper_bound,
+            None
+        );
+        let flat = read_item(&json!({"width":1080,"height":1920}));
+        assert!(flat.is_flat);
+        assert_eq!(
+            flat.source_resolution.unwrap().dimensions,
+            Some([1080, 1920])
+        );
+        assert_eq!(flat.source_resolution.unwrap().short_edge_upper_bound, None);
+        assert_eq!(
+            source_resolution(&json!({"formats":[{"format_id":"audio","vcodec":"none"}]}))
+                .unwrap()
+                .short_edge_upper_bound,
+            Some(0)
+        );
     }
 
     #[test]

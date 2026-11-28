@@ -304,6 +304,7 @@ mod tests {
                 thumbnail: None,
                 thumbnail_alternatives: Vec::new(),
                 heights: Vec::new(),
+                source_resolution: None,
                 orientation: None,
                 subtitles: Vec::new(),
                 is_flat: false,
