@@ -143,6 +143,7 @@ export function App() {
   const [focusLink, setFocusLink] = useState(false)
   const [focusSearch, setFocusSearch] = useState(false)
   const [focusSettings, setFocusSettings] = useState<'login' | 'extension' | 'wechat'>()
+  const [extensionCreatorUrl, setExtensionCreatorUrl] = useState<string>()
   const [extractorCatalog, setExtractorCatalog] = useState<{ url?: string; failure?: LinkFailure }>()
   const [loginSite, setLoginSite] = useState<string>()
   const [wechatSetup, setWeChatSetup] = useState<{ url: string; failure: LinkFailure; revision: number }>()
@@ -269,6 +270,7 @@ export function App() {
       setReturnToQueueAfterSettings(false)
       setLoginSite(undefined)
       setWeChatSetup(undefined)
+      setExtensionCreatorUrl(undefined)
     }
   }, [view])
 
@@ -1445,7 +1447,7 @@ export function App() {
                   target: 'link', url, field, label: analysisInputs.length === 1 ? '当前链接' : `第 ${failure.position} 条链接`,
                   revision: analysisRevision.current, position: failure.position,
                 })}
-                onExtension={() => { setFocusSettings('extension'); setView('settings') }}
+                onExtension={url => { setExtensionCreatorUrl(url); setFocusSettings('extension'); setView('settings') }}
                 onCheckSite={(url, failure) => setExtractorCatalog({ url, failure })}
                 onVideoPassword={(url, failure) => {
                   const revision = analysisRevision.current
@@ -1520,6 +1522,7 @@ export function App() {
           {view === 'settings' && <section>
             <div className="heading"><h1>设置</h1></div>
             {snapshot && <Settings initial={snapshot.settings} tools={tools} toolsError={toolsError} checkingTools={checkingTools}
+              extensionCreatorUrl={extensionCreatorUrl}
               aria2InstallState={aria2InstallState}
               taskNotifications={Boolean(snapshot.taskNotifications)}
               onTaskNotifications={async enabled => { await api.setTaskNotifications(enabled); await refresh() }}

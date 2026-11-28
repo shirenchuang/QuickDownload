@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { open } from '@tauri-apps/plugin-dialog'
 import { api, message } from './api'
-import type { Settings as SettingsValue, Tools } from './api'
+import type { ExtensionBrowser, Settings as SettingsValue, Tools } from './api'
 import { Icon } from './ui'
 import { ConnectionSettings } from './ConnectionSettings'
 import { defaultConnection, isValidExtractorRetry } from './connection'
@@ -28,6 +28,7 @@ type Props = {
   returnToQueue?: boolean
   initialLoginSite?: string
   initialWeChatLink?: string
+  extensionCreatorUrl?: string
   presets: DownloadPreset[]
   defaultPresetId: string
   onDefaultPreset: (id: string) => void
@@ -41,8 +42,10 @@ type Props = {
 
 const browserBookmark = "javascript:if(/^https?:$/.test(location.protocol))location.assign('quickdownload://add?url='+encodeURIComponent(location.href))"
 const aria2Sources = { bundled: '随应用提供', downloaded: '已下载安装', system: '系统已安装', custom: '本机自定义' } as const
+const extensionBrowserNames: Record<ExtensionBrowser, string> = { chrome: 'Chrome', edge: 'Edge', chromium: 'Chromium' }
+const extensionAddresses: Record<ExtensionBrowser, string> = { chrome: 'chrome://extensions', edge: 'edge://extensions', chromium: 'chrome://extensions' }
 
-export function Settings({ initial, tools, toolsError, checkingTools, aria2InstallState, taskNotifications, onTaskNotifications, returnToQueue, initialLoginSite, initialWeChatLink, presets, defaultPresetId, onDefaultPreset, onCheckTools, onOpenFolder, onOpenExtractorCatalog, onSave, onTranscriptionInstalled, onOpenTranscription }: Props) {
+export function Settings({ initial, tools, toolsError, checkingTools, aria2InstallState, taskNotifications, onTaskNotifications, returnToQueue, initialLoginSite, initialWeChatLink, extensionCreatorUrl, presets, defaultPresetId, onDefaultPreset, onCheckTools, onOpenFolder, onOpenExtractorCatalog, onSave, onTranscriptionInstalled, onOpenTranscription }: Props) {
   const [destination, setDestination] = useState(initial.destination)
   const [concurrency, setConcurrency] = useState(initial.concurrency)
   const [connection, setConnection] = useState(initial.connection ?? defaultConnection)
@@ -56,8 +59,10 @@ export function Settings({ initial, tools, toolsError, checkingTools, aria2Insta
   const [bookmarkStatus, setBookmarkStatus] = useState('')
   const [extensionStatus, setExtensionStatus] = useState('')
   const [extensionError, setExtensionError] = useState('')
-  const [extensionFolder, setExtensionFolder] = useState<string>()
-  const [extensionAction, setExtensionAction] = useState<'prepare' | 'open' | 'zip'>()
+  const [extensionSetup, setExtensionSetup] = useState<{ folder: string; browsers: ExtensionBrowser[] }>()
+  const [extensionAction, setExtensionAction] = useState<'prepare' | 'open' | 'zip' | 'creator' | ExtensionBrowser>()
+  const [setupBrowser, setSetupBrowser] = useState<ExtensionBrowser>()
+  const extensionFolder = extensionSetup?.folder
   const [aria2Busy, setAria2Busy] = useState(false)
   const [aria2Error, setAria2Error] = useState('')
   const [notificationBusy, setNotificationBusy] = useState(false)
@@ -104,7 +109,7 @@ export function Settings({ initial, tools, toolsError, checkingTools, aria2Insta
     }
   }
 
-  async function prepareExtension(action: 'prepare' | 'open' | 'zip') {
+  async function prepareExtension(action: NonNullable<typeof extensionAction>) {
     if (extensionAction) return
     setExtensionStatus('')
     setExtensionError('')
@@ -112,9 +117,14 @@ export function Settings({ initial, tools, toolsError, checkingTools, aria2Insta
     try {
       if (action === 'zip') {
         if (await api.exportBrowserExtension()) setExtensionStatus('ZIP 已导出。可复制到另一台电脑解压并安装。')
-      } else {
-        setExtensionFolder(await api.prepareBrowserExtension(action === 'open'))
+      } else if (action === 'prepare' || action === 'open') {
+        setExtensionSetup(await api.prepareBrowserExtension(action === 'open'))
         if (action === 'prepare') setExtensionStatus('扩展文件夹已准备好。')
+      } else if (action === 'creator') {
+        if (extensionCreatorUrl && setupBrowser) await api.openSourcePage(extensionCreatorUrl, setupBrowser)
+      } else {
+        await api.openBrowserExtensionGuide(action)
+        setSetupBrowser(action)
       }
     } catch (failure) {
       setExtensionError(message(failure))
@@ -123,15 +133,14 @@ export function Settings({ initial, tools, toolsError, checkingTools, aria2Insta
     }
   }
 
-  async function copyExtensionFolder() {
-    if (!extensionFolder) return
+  async function copyExtensionValue(value: string, label: string) {
     setExtensionStatus('')
     setExtensionError('')
     try {
-      await navigator.clipboard.writeText(extensionFolder)
-      setExtensionStatus('已复制扩展文件夹路径。')
+      await navigator.clipboard.writeText(value)
+      setExtensionStatus(`已复制${label}。`)
     } catch {
-      setExtensionError('无法访问剪贴板。可选中文件夹路径手动复制。')
+      setExtensionError(`无法访问剪贴板。可选中${label}手动复制。`)
     }
   }
 
@@ -309,17 +318,39 @@ export function Settings({ initial, tools, toolsError, checkingTools, aria2Insta
           <Icon name="folder" />{extensionAction === 'prepare' ? '正在准备…' : extensionFolder ? '打开扩展文件夹' : '准备 Chrome / Edge 扩展'}
         </button>
       </div>
-      <p className="field-hint">在 Chrome 打开 <code>chrome://extensions</code>，或在 Edge 打开 <code>edge://extensions</code>。开启「开发者模式」，点「加载已解压的扩展程序」，选择准备好的文件夹。</p>
+      {extensionSetup && <p className="field-hint">打开浏览器的扩展管理页，开启「开发者模式」，点「加载已解压的扩展程序」，选择下面的文件夹。</p>}
       {extensionFolder && <input className="cli-reference" aria-label="扩展文件夹路径" readOnly value={extensionFolder}
         onFocus={event => event.currentTarget.select()} />}
       <div className="settings-actions">
-        {extensionFolder && <button className="secondary-button" type="button" onClick={() => void copyExtensionFolder()}>
+        {extensionSetup?.browsers.map(browser => <button key={browser} className="secondary-button" type="button"
+          disabled={Boolean(extensionAction)} onClick={() => void prepareExtension(browser)}>
+          <Icon name="link" />在 {extensionBrowserNames[browser]} 查看安装步骤
+        </button>)}
+        {extensionFolder && <button className="secondary-button" type="button"
+          onClick={() => void copyExtensionValue(extensionFolder, '扩展文件夹路径')}>
           <Icon name="clipboard" />复制文件夹路径
         </button>}
         <button className="media-link-button" type="button" disabled={Boolean(extensionAction)} onClick={() => void prepareExtension('zip')}>
           {extensionAction === 'zip' ? '正在导出…' : '导出 ZIP'}
         </button>
       </div>
+      {setupBrowser && <div>
+        <p className="field-hint">将下方地址粘贴到 {extensionBrowserNames[setupBrowser]} 的地址栏。</p>
+        <input className="cli-reference" aria-label="扩展管理地址" readOnly value={extensionAddresses[setupBrowser]}
+          onFocus={event => event.currentTarget.select()} />
+        <button className="media-link-button" type="button"
+          onClick={() => void copyExtensionValue(extensionAddresses[setupBrowser], '扩展管理地址')}>
+          <Icon name="clipboard" />复制扩展管理地址
+        </button>
+      </div>}
+      {extensionCreatorUrl && setupBrowser && <button className="media-link-button" type="button"
+        disabled={Boolean(extensionAction)} onClick={() => void prepareExtension('creator')}>
+        <Icon name="link" />在 {extensionBrowserNames[setupBrowser]} 打开博主作品
+      </button>}
+      {extensionSetup && !setupBrowser && <details className="advanced">
+        <summary>手动打开扩展管理</summary>
+        <p className="field-hint">在 Chrome 或 Chromium 地址栏输入 <code>chrome://extensions</code>，在 Edge 输入 <code>edge://extensions</code>。</p>
+      </details>}
       <p className="field-hint">安装后可用工具栏发送当前网页，或右键发送链接、媒体地址及选中的链接。收到的链接可在 QuickDownload 中核对。</p>
       <p className="field-hint">在 B 站投稿页或抖音博主主页，打开扩展即可勾选已显示的视频。用同一标签页翻页或滚动，再打开扩展可继续收集，每批可发送 100 项。</p>
       {extensionStatus && <p className="field-hint" role="status">{extensionStatus}</p>}

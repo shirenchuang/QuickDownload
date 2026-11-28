@@ -713,6 +713,8 @@ export type SubscriptionFile = {
 export type SubscriptionFileResult = { added: number; skipped: number }
 export type AppRelease = { version: string; prerelease: boolean; newer: boolean }
 
+export type ExtensionBrowser = 'chrome' | 'edge' | 'chromium'
+
 export const api = {
   snapshot: (revision?: number) => invoke<SnapshotUpdate>('get_snapshot', { revision }),
   getExternalLinks: () => invoke<ExternalLink[]>('get_external_links'),
@@ -732,7 +734,7 @@ export const api = {
   analyze: (urls: string[], positions?: number[]) => invoke<LinkAnalysis>('analyze_links', { urls, positions }),
   resolveLoginSite: (url: string) => invoke<string>('resolve_login_site', { url }),
   saveWebsiteSetting: (site: string, setting: WebsiteSetting) => invoke<void>('save_website_setting', { site, setting }),
-  openSourcePage: (url: string) => invoke<void>('open_source_page', { url }),
+  openSourcePage: (url: string, browser?: ExtensionBrowser) => invoke<void>('open_source_page', { url, browser }),
   checkAppRelease: () => invoke<AppRelease>('check_app_release'),
   batchMediaDetails: (items: MediaItem[]) =>
     invoke<MediaDetailsReport>('batch_media_details', { items }),
@@ -919,7 +921,9 @@ export const api = {
   exportArchive: () => invoke<number | null>('export_download_archive'),
   openFolder: () => invoke<void>('open_download_folder'),
   exportBrowserExtension: () => invoke<boolean>('export_browser_extension'),
-  prepareBrowserExtension: (openFolder = false) => invoke<string>('prepare_browser_extension', { openFolder }),
+  prepareBrowserExtension: (openFolder = false) =>
+    invoke<{ folder: string; browsers: ExtensionBrowser[] }>('prepare_browser_extension', { openFolder }),
+  openBrowserExtensionGuide: (browser: ExtensionBrowser) => invoke<void>('open_browser_extension_guide', { browser }),
   tools: () => invoke<Tools>('get_tools'),
   setAria2Path: (path: string | null) => invoke<Tools>('set_aria2_path', { path }),
   installAria2: (update: (progress: Aria2InstallProgress) => void) =>

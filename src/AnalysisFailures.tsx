@@ -15,7 +15,7 @@ type Props = {
   onCancelScheduled: (position: number) => void
   onOpen: (url: string) => void
   onSettings: (url: string, failure: LinkFailure, field: WebsiteSetting['kind']) => void
-  onExtension: () => void
+  onExtension: (url: string) => void
   onWeChat: (url: string, failure: LinkFailure) => void
   onCheckSite: (url: string, failure: LinkFailure) => void
   onVideoPassword: (url: string, failure: LinkFailure) => void
@@ -87,7 +87,7 @@ export function AnalysisFailures({ failures, urls, disabled, retrying, onRetry, 
             key: 'password', label: '输入作品密码', run: () => onVideoPassword(url, failure), disabled: disabled || cooling,
           })
         }
-        if (creator) actions.push({ key: 'extension', icon: 'settings', label: '浏览器扩展设置', run: onExtension })
+        if (creator) actions.push({ key: 'extension', icon: 'settings', label: '浏览器扩展设置', run: () => onExtension(creator.url) })
         if (url && (failure.loginSettings || failure.networkSettings)) {
           const field = failure.loginSettings ? 'login' : 'network'
           actions.push({ key: field, icon: 'settings', disabled,
