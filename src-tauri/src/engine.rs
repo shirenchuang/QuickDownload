@@ -2371,10 +2371,25 @@ fn download_media_arguments(
         let format = options.advanced.format_selector().map_or_else(
             || {
                 let filters = video_preference_filters(options);
+                let quality_first = options
+                    .advanced
+                    .format_sort
+                    .as_deref()
+                    .is_none_or(|sort| sort.trim().is_empty());
+                if quality_first {
+                    let sort = match container {
+                        "mp4" if !options.advanced.prefer_free_formats => "height,ext:mp4:m4a",
+                        "webm" => "height,ext:webm:webm",
+                        _ => "height",
+                    };
+                    command.arg(format!("--format-sort={sort}"));
+                }
                 let choose = |language: Option<&str>| {
                     filters
                         .iter()
-                        .map(|filter| video_format_options(container, &height, language, filter))
+                        .map(|filter| {
+                            video_format_options(options, &height, language, filter, quality_first)
+                        })
                         .collect::<Vec<_>>()
                         .join("/")
                 };
@@ -2483,23 +2498,37 @@ fn video_preference_filters(options: &DownloadOptions) -> Vec<String> {
 }
 
 fn video_format_options(
-    container: &str,
+    options: &DownloadOptions,
     height: &str,
     language: Option<&str>,
     filters: &str,
+    quality_first: bool,
 ) -> String {
     // A muxed video selected by bv* would keep its existing audio and discard
     // the preferred detached track. Pair a video-only format with a language match.
     let video = if language.is_some() { "bv" } else { "bv*" };
     let language = language.unwrap_or_default();
-    let generic = format!("{video}{height}{filters}+ba{language}/b{height}{filters}{language}");
+    let generic = |guard: &str| {
+        format!("{video}{height}{filters}{guard}+ba{language}/b{height}{filters}{guard}{language}")
+    };
+    let container = options.container.as_str();
+    if quality_first {
+        if container == "mp4" && !options.edit_compatible_mp4 {
+            // Common VP8 and Theora sources cannot be copied into MP4. Keep the
+            // unfiltered choice as a fallback for existing sources and explicit preferences.
+            let copy_candidates = generic("[vcodec!~=?'(?i)^(vp0?8x?|theora)([.]|$)']");
+            return format!("{copy_candidates}/{}", generic(""));
+        }
+        return generic("");
+    }
     let audio_extension = match container {
         "mp4" => "m4a",
         "webm" => "webm",
-        _ => return generic,
+        _ => return generic(""),
     };
     format!(
-        "{video}{height}{filters}[ext={container}]+ba[ext={audio_extension}]{language}/b{height}{filters}[ext={container}]{language}/{generic}"
+        "{video}{height}{filters}[ext={container}]+ba[ext={audio_extension}]{language}/b{height}{filters}[ext={container}]{language}/{}",
+        generic(""),
     )
 }
 

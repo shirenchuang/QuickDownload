@@ -26,6 +26,30 @@ def smoke_media_files(root: Path, port: int, ffmpeg_program="ffmpeg") -> None:
         "-t", "12", "-c:v", "libx264", "-preset", "fast", "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-movflags", "+faststart", "fixture.mp4",
     )
+    for codec, size in (("vp9", "1280:720"), ("vp8", "1920:1080")):
+        audio = ("-an",) if codec == "vp9" else ("-c:a", "libopus")
+        ffmpeg("-i", "fixture.mp4", "-t", "1", "-vf", f"scale={size},fps=5",
+               "-c:v", "libvpx-vp9" if codec == "vp9" else "libvpx",
+               "-deadline", "realtime", "-cpu-used", "7", *audio, f"quality-{codec}.webm")
+    ffmpeg("-i", "fixture.mp4", "-t", "1", "-vn", "-c:a", "libopus", "quality-audio.webm")
+    variants = ''.join(
+        f'<AdaptationSet mimeType="video/{container}">'
+        f'<Representation id="quality-{id_}" bandwidth="{bandwidth}" width="{width}" height="{height}" '
+        f'codecs="{codecs}"><BaseURL>{file}</BaseURL></Representation></AdaptationSet>'
+        for id_, container, bandwidth, width, height, codecs, file in (
+            ("mp4", "mp4", 700000, 640, 360, "avc1.64001e,mp4a.40.2", "fixture.mp4"),
+            ("vp9", "webm", 900000, 1280, 720, "vp09.00.30.08", "quality-vp9.webm"),
+            ("vp8", "webm", 1200000, 1920, 1080, "vp8,opus", "quality-vp8.webm"),
+        )
+    )
+    (root / "quality-choices.mpd").write_text(
+        '<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" '
+        'profiles="urn:mpeg:dash:profile:isoff-on-demand:2011" minBufferTime="PT1S" '
+        f'mediaPresentationDuration="PT12S"><Period>{variants}'
+        '<AdaptationSet mimeType="audio/webm"><Representation id="quality-audio" '
+        'bandwidth="100000" codecs="opus"><BaseURL>quality-audio.webm</BaseURL>'
+        '</Representation></AdaptationSet></Period></MPD>\n', encoding="utf-8",
+    )
     for stream, disable in (("video", "-an"), ("audio", "-vn")):
         ffmpeg("-i", "fixture.mp4", disable, "-c", "copy",
                "-f", "hls", "-hls_playlist_type", "vod", "-hls_time", "2", f"{stream}.m3u8")
