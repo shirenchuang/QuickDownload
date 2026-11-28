@@ -1168,8 +1168,8 @@ mod tests {
         };
         let selection = Selection {
             channel: ReleaseChannel::Stable,
-            version: "2026.10.26".into(),
-            sha256: "fd51b212cf8380c7a52ee08c0d6be7f3c59b2f2c832eaf7b45acfae6eab57419".into(),
+            version: "2026.11.23".into(),
+            sha256: "824860984b96ca01de09f98f7bfd74ed7bbdce72a3340b51af8b9dc5ee037a5f".into(),
             instance: None,
         };
         let destination = data.path().join(selection.directory_name());
@@ -1177,7 +1177,7 @@ mod tests {
             Path::new(&archive),
             &destination,
             &selection,
-            23_885_596,
+            23_918_721,
             target,
         )
         .unwrap();
