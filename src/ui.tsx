@@ -174,8 +174,17 @@ export function formatSpeed(bytes: number) {
   return Math.round(Math.max(0, bytes)) + ' B/s'
 }
 
-export function qualityLabel(height: number | null) {
+export function qualityLabel(height: number | null, item?: MediaItem) {
   if (height === null) return '最高可用'
+  const widths = new Set((item?.formats ?? []).flatMap(format =>
+    format.height === height && format.videoCodec?.trim().toLowerCase() !== 'none' && format.width ? [format.width] : []))
+  if (widths.size === 1) {
+    const [width] = widths
+    if (width < height) return `${width}×${height}（竖屏）`
+    if (width === height) return `${width}×${height}（方形）`
+  }
+  if ([...widths].some(width => width <= height) ||
+    (!widths.size && (item?.orientation === 'portrait' || item?.orientation === 'square'))) return `${height} 像素高`
   if (height === 2160) return '4K'
   return height + 'p'
 }

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
+import type { ReactNode, Ref } from 'react'
 import { open } from '@tauri-apps/plugin-dialog'
 import type { BatchMergeRequest, DownloadOptions, DownloadStorage, EnqueuePreferences, HlsSection, LibraryTaskMatch, LinkTime, MediaItem, Settings, SourceCover } from './api'
 import { api, mediaIdentity, message } from './api'
@@ -93,14 +93,15 @@ function knownAudioOnly(item: MediaItem) {
     formats.every(format => format.videoCodec === 'none')
 }
 
-function SelectField({ label, value, onChange, children, disabled }: {
+function SelectField({ label, value, onChange, children, disabled, selectRef }: {
   label: string
   value: string | number
   onChange: (value: string) => void
   children: ReactNode
   disabled?: boolean
+  selectRef?: Ref<HTMLSelectElement>
 }) {
-  return <label>{label}<select aria-label={label} value={value} disabled={disabled} onChange={event => onChange(event.target.value)}>{children}</select><Icon name="chevron" tiny /></label>
+  return <label>{label}<select ref={selectRef} aria-label={label} value={value} disabled={disabled} onChange={event => onChange(event.target.value)}>{children}</select><Icon name="chevron" tiny /></label>
 }
 
 function Check({ label, checked, onChange, disabled }: {
@@ -354,6 +355,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
     hasOtherPackContents || packSubtitles
   )
   const cap = options.quality
+  const qualityControl = useRef<HTMLSelectElement>(null)
   const exceedsQualityCap = choosingVideo && !options.advanced?.formatSelector?.trim() && cap !== null && knownHeights.length > 0 &&
     knownHeights.every(height => height > cap)
   const validTransfer = isValidDownloadTransfer(options.transfer)
@@ -448,6 +450,10 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
   const mediaAudioPreference = target.kind === 'sidecars' ? undefined : audioPreference
   const mediaVideoPreference = choosingVideo ? videoCodecPreference : undefined
   const manualVideo = Boolean(advanced?.formatSelector?.trim())
+  const videoSummary: ReturnType<typeof videoDownloadSummary> = single && !hlsSections.length
+    ? videoDownloadSummary(items[0], { quality: cap, selector: advanced?.formatSelector?.trim(), multistreams: advanced?.audioMultistreams })
+    : { sound: manualVideo ? '已指定下载格式' : '自动保留可用声音' }
+  const higherSoundHeight = videoSummary.higherSoundHeight
   const dynamicRange = options.videoPicturePreference?.dynamicRange
   const frameRate = useMemo(() => parseFrameRateDraft(frameRates), [frameRates])
   const videoPicture = useMemo(() => choosingVideo ? normalizedVideoPicturePreference({
@@ -505,6 +511,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
   const orderLabel = batchOrder === 'listed' ? mediaSorts.find(([key]) => key === mediaSort)?.[1] : batchOrderLabels[batchOrder]
   const canEnqueue = candidates.length > 0 && !enqueueing && !choosingDestination && !refreshingDetails &&
     (target.kind === 'sidecars' || !options.afterDownloadTranscription || transcriptionReady) &&
+    (!choosingVideo || (!videoSummary.audioOnly && higherSoundHeight === undefined)) &&
     !packIsEmpty && !exceedsQualityCap && validTransfer && validFilename && validSizeLimits && validSelection && validMediaTags && !subtitleClipError && !removalError && !pictureError &&
     !selectedHlsInBatch && !hlsUnavailable && hlsConflicts.length === 0 && (!batchMerge || !batchMergeUnavailable) && !invalidBatchSuccess && !liveLimitError &&
     (!needsHlsRange || confirmedHlsRange)
@@ -545,6 +552,11 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
     }))
     setActivePreset('')
     setError('')
+  }
+
+  function useQuality(value: number | null) {
+    assign('quality', value)
+    qualityControl.current?.focus()
   }
 
   function chooseSourceCover(item: MediaItem, cover?: SourceCover) {
@@ -793,13 +805,11 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
     handledQuick.current = true
     onQuickHandled?.()
     const draft = prepareDraft()
-    if (draft) void submit(draft)
+    if (draft && choosingVideo && videoSummary.silent) setError('此视频将以无声形式保存，请确认后下载。')
+    else if (draft) void submit(draft)
     else if (!canEnqueue) setError('请核对下载内容和画质，或展开更多设置。')
   })
 
-  const videoSummary = single
-    ? videoDownloadSummary(items[0], advanced?.formatSelector?.trim(), advanced?.audioMultistreams)
-    : { sound: manualVideo ? '已指定下载格式' : '自动保留可用声音' }
   const previewButton = !recovery && !planEdit && <button className="secondary-button" type="button" disabled={!canEnqueue} onClick={() => {
     const draft = prepareDraft()
     if (draft) setPreview(draft)
@@ -911,14 +921,14 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
             <Check label="简介" checked={options.packDescription} onChange={value => assign('packDescription', value)} />
           </div>}
 
-          {choosingVideo && <div className="fields primary-download-fields">
+          {choosingVideo && <div className="fields primary-download-fields primary-video-fields">
             {manualVideo ? <dl className="selected-quality">
               <dt>所选画质</dt>
               <dd>{videoSummary.resolution ?? '按指定格式'}</dd>
-            </dl> : <SelectField label="画质" value={options.quality ?? ''}
+            </dl> : <SelectField label="画质" value={options.quality ?? ''} selectRef={qualityControl}
               disabled={enqueueing} onChange={value => assign('quality', value ? Number(value) : null)}>
               <option value="">最高可用</option>
-              {[...sourceHeights].sort((a, b) => b - a).map(height => <option key={height} value={height}>最高 {qualityLabel(height)}{height === initialQuality(items) ? '（推荐）' : ''}</option>)}
+              {[...sourceHeights].sort((a, b) => b - a).map(height => <option key={height} value={height}>最高 {qualityLabel(height, single ? items[0] : undefined)}</option>)}
             </SelectField>}
             <SelectField label="文件格式" value={options.container} onChange={value => assign('container', value as DownloadOptions['container'])}>
               <option value="mp4">MP4</option><option value="mkv">MKV</option><option value="webm">WebM</option>
@@ -954,10 +964,16 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
             <Icon name={videoSummary.warning ? 'alert' : 'audio'} tiny />
             <span>{videoSummary.sound}</span>
             {manualVideo && <button type="button" className="media-link-button" onClick={restoreAutomaticTracks}>改用自动选轨</button>}
-            {!manualVideo && single && knownAudioOnly(items[0]) &&
+            {higherSoundHeight !== undefined && <button type="button" className="media-link-button" disabled={enqueueing}
+              onClick={() => useQuality(higherSoundHeight)}>改用 {qualityLabel(higherSoundHeight, items[0])}</button>}
+            {videoSummary.audioOnly &&
               <button type="button" className="media-link-button" onClick={() => assign('mode', 'audio')}>改为下载音频</button>}
           </p>}
-          {exceedsQualityCap && <p className="output-note" role="status">来源没有 {qualityLabel(options.quality)} 或更低的画质。请选更高画质。</p>}
+          {exceedsQualityCap && <p className="output-note" role="status" data-warning="true">
+            <Icon name="alert" tiny />来源没有符合上限的画质。
+            <button type="button" className="media-link-button" disabled={enqueueing}
+              onClick={() => useQuality(null)}>改用最高可用</button>
+          </p>}
         </section>
 
         <details className="download-more" open={moreSettingsOpen} onToggle={event => setMoreSettingsOpen(event.currentTarget.open)}>
@@ -1299,6 +1315,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
             ? enqueueing ? '正在重新排队…' : recovery.replacingSource ? '更换链接并重试' : '保存并重试'
             : analyzing ? '正在解析…' : enqueueing ? '正在加入…' : batchMerge ? '安排合并 · ' + candidates.length + ' 项' :
               schedule ? '预约下载' : candidates.length > 1 ? '下载 ' + candidates.length + (coverOnly ? ' 项封面' : ' 项') : allCandidatesLive && choosingVideo ? '录制直播' :
+                options.mode === 'video' && videoSummary.silent ? '下载无声视频' :
                 '下载' + (modes.find(mode => mode.id === options.mode)?.label ?? '')}</button>
         </div>}
       </div>

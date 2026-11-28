@@ -141,7 +141,7 @@ function outputExtensions(files?: string[]) {
   }))].join(' / ')
 }
 
-function fileSpec(task: Pick<Task, 'options' | 'batchMerge' | 'mediaFiles' | 'audioFiles' | 'subtitleFiles'>) {
+function fileSpec(task: Pick<Task, 'options' | 'batchMerge' | 'mediaFiles' | 'audioFiles' | 'subtitleFiles'> & { item?: Task['item'] }) {
   if (task.batchMerge) return '合并视频 · ' + mergeModes[task.batchMerge.mode].format
   const options = task.options
   const actualFormats = outputExtensions(task.mediaFiles)
@@ -169,7 +169,8 @@ function fileSpec(task: Pick<Task, 'options' | 'batchMerge' | 'mediaFiles' | 'au
     if (options.audioFormat === 'best') return (actualFormats ? '自动选择 · ' + actualFormats : '自动选择') + hlsSuffix
     return [audioFormats[options.audioFormat].label, rate].filter(Boolean).join(' · ') + hlsSuffix
   }
-  const spec = `${qualityLabel(options.quality)} · ${options.container === 'original' ? actualFormats || '随来源' : options.container.toUpperCase()}`
+  const quality = options.advanced?.formatSelector ? '手动选轨' : qualityLabel(options.quality, task.item)
+  const spec = `${quality} · ${options.container === 'original' ? actualFormats || '随来源' : options.container.toUpperCase()}`
   return spec + clipSuffix + hlsSuffix + nativeSubtitles
 }
 
