@@ -22,6 +22,8 @@ type Props = {
   toolsError: string
   checkingTools: boolean
   aria2InstallState?: Aria2InstallState
+  taskNotifications: boolean
+  onTaskNotifications: (enabled: boolean) => Promise<void>
   returnToQueue?: boolean
   initialLoginSite?: string
   initialWeChatLink?: string
@@ -39,7 +41,7 @@ type Props = {
 const browserBookmark = "javascript:if(/^https?:$/.test(location.protocol))location.assign('quickdownload://add?url='+encodeURIComponent(location.href))"
 const aria2Sources = { bundled: '随应用提供', downloaded: '已下载安装', system: '系统已安装', custom: '本机自定义' } as const
 
-export function Settings({ initial, tools, toolsError, checkingTools, aria2InstallState, returnToQueue, initialLoginSite, initialWeChatLink, presets, defaultPresetId, onDefaultPreset, onCheckTools, onOpenFolder, onOpenExtractorCatalog, onSave, onTranscriptionInstalled, onOpenTranscription }: Props) {
+export function Settings({ initial, tools, toolsError, checkingTools, aria2InstallState, taskNotifications, onTaskNotifications, returnToQueue, initialLoginSite, initialWeChatLink, presets, defaultPresetId, onDefaultPreset, onCheckTools, onOpenFolder, onOpenExtractorCatalog, onSave, onTranscriptionInstalled, onOpenTranscription }: Props) {
   const [destination, setDestination] = useState(initial.destination)
   const [concurrency, setConcurrency] = useState(initial.concurrency)
   const [connection, setConnection] = useState(initial.connection ?? defaultConnection)
@@ -55,6 +57,28 @@ export function Settings({ initial, tools, toolsError, checkingTools, aria2Insta
   const [exportingExtension, setExportingExtension] = useState(false)
   const [aria2Busy, setAria2Busy] = useState(false)
   const [aria2Error, setAria2Error] = useState('')
+  const [notificationBusy, setNotificationBusy] = useState(false)
+  const [notificationError, setNotificationError] = useState('')
+  const [notificationNotice, setNotificationNotice] = useState('')
+
+  async function configureNotification(enabled?: boolean) {
+    if (notificationBusy) return
+    setNotificationBusy(true)
+    setNotificationError('')
+    setNotificationNotice('')
+    try {
+      if (enabled !== undefined) {
+        await onTaskNotifications(enabled)
+      } else {
+        await api.testTaskNotification()
+        setNotificationNotice('已请求发送测试提醒。若未看到，请查看系统通知设置。')
+      }
+    } catch (failure) {
+      setNotificationError(message(failure))
+    } finally {
+      setNotificationBusy(false)
+    }
+  }
 
   async function configureAria2(action: 'select' | 'reset' | 'docs') {
     setAria2Error('')
@@ -186,6 +210,22 @@ export function Settings({ initial, tools, toolsError, checkingTools, aria2Insta
         <button className="secondary-button" type="button" onClick={onOpenFolder}>打开当前保存位置</button>
       </div>
     </form>
+    <section className="tool-panel" aria-labelledby="task-notifications-heading">
+      <div className="tool-heading">
+        <h2 id="task-notifications-heading">后台任务提醒</h2>
+        <button type="button" className="secondary-button" disabled={notificationBusy}
+          onClick={() => void configureNotification()}>发送测试提醒</button>
+      </div>
+      <label className="checkline">
+        <input type="checkbox" checked={taskNotifications} disabled={notificationBusy}
+          aria-describedby="task-notifications-help"
+          onChange={event => void configureNotification(event.currentTarget.checked)} />
+        <span>在系统通知中显示任务结果</span>
+      </label>
+      <p id="task-notifications-help" className="field-hint">窗口在后台时，合并提醒下载、转写和字幕翻译的结果。</p>
+      {notificationNotice && <p className="field-hint" role="status">{notificationNotice}</p>}
+      {notificationError && <p className="dialog-error" role="alert">{notificationError}</p>}
+    </section>
     <section className="tool-panel" aria-labelledby="tool-heading">
       <div className="tool-heading">
         <h2 id="tool-heading">下载工具</h2>

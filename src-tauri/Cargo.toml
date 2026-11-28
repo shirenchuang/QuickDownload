@@ -1,6 +1,6 @@
 [package]
 name = "quickdownload"
-version = "0.191.0"
+version = "0.192.0"
 description = "Desktop media downloader"
 edition = "2021"
 
@@ -33,6 +33,7 @@ zip = { version = "=9.8.1", default-features = false, features = ["deflate"] }
 calamine = { version = "0.36.1", default-features = false }
 # Stream .webloc entries so we can bound parsing of nested metadata.
 plist = { version = "=1.10.4", features = ["enable_unstable_features_that_may_break_with_minor_version_bumps"] }
+tauri-plugin-notification = "2.8.1"
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 keyring = { version = "=3.6.3", default-features = false, features = ["apple-native", "windows-native"] }

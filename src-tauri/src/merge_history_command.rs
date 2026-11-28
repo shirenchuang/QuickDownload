@@ -5,7 +5,7 @@ use crate::{
     history_clips, history_delivery, history_frames, history_merge, history_playlist,
     output_inventory,
     queue::{PendingMove, PendingMovePlan, PendingMoveProgress, PendingMoveReceipt, Queue},
-    subtitle_attach, subtitle_export, track_export, transcription,
+    subtitle_attach, subtitle_export, task_notifications, track_export, transcription,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -1705,6 +1705,7 @@ pub async fn translate_history_subtitles(
     if !receipt.files.is_empty() {
         jobs.complete_outputs(job_id, std::mem::take(&mut receipt.files));
     }
+    task_notifications::report_receipt(&queue, task_notifications::Work::Translation, &receipt);
     Ok(receipt)
 }
 
@@ -1798,15 +1799,25 @@ pub async fn transcribe_history_batch(
         ffprobe,
         local: &local,
     };
-    let receipt = batch_transcription::export(queue.inner(), sources, options, cancel, |update| {
+    let result = batch_transcription::export(queue.inner(), sources, options, cancel.clone(), |update| {
         let _ = on_progress.send(update);
     })
-    .await?;
+    .await;
+    let receipt = match result {
+        Ok(receipt) => receipt,
+        Err(error) => {
+            if !*cancel.borrow() {
+                queue.report_task_outcome(task_notifications::Work::Transcription, false);
+            }
+            return Err(error);
+        }
+    };
     if let Some(folder) = &receipt.directory {
         jobs.complete(job_id, PathBuf::from(folder));
     } else if !receipt.files.is_empty() {
         jobs.complete_outputs(job_id, receipt.files.clone());
     }
+    task_notifications::report_receipt(&queue, task_notifications::Work::Transcription, &receipt);
     Ok(Some(receipt))
 }
 

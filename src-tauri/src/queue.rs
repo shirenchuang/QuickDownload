@@ -18,6 +18,7 @@ use crate::{
         now_seconds, NewSubscription, Subscription, SubscriptionRules, SubscriptionScan,
         SubscriptionScanEnd, SubscriptionView,
     },
+    task_notifications::{self, Summary as NotificationSummary, Work},
 };
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -29,7 +30,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tokio::sync::watch;
+use tokio::sync::{watch, Notify};
 use uuid::Uuid;
 
 const MAX_SCHEDULED_AT: u64 = 253_402_300_799;
@@ -45,6 +46,8 @@ mod guided_retry;
 pub(crate) mod library_matches;
 #[cfg(test)]
 mod network_retry_tests;
+#[cfg(test)]
+mod notification_tests;
 mod pending_move;
 pub(crate) mod pending_preset;
 #[cfg(test)]
@@ -317,6 +320,8 @@ struct Runtime {
     scheduled_wake: Option<(u64, tauri::async_runtime::JoinHandle<()>)>,
     stopping: bool,
     sleep_request: crate::power::SleepRequest,
+    task_notifications: NotificationSummary,
+    task_notification_signal: Arc<Notify>,
 }
 
 #[derive(serde::Serialize)]
@@ -342,6 +347,17 @@ struct Worker {
 }
 
 impl Runtime {
+    fn record_task_notifications(&mut self, summary: NotificationSummary) {
+        if self.stopping || !self.snapshot.task_notifications || summary.is_empty() {
+            return;
+        }
+        let wake = self.task_notifications.is_empty();
+        self.task_notifications.accumulate(summary);
+        if wake {
+            self.task_notification_signal.notify_one();
+        }
+    }
+
     fn prioritize_selection(&mut self, selected: &HashSet<&str>) -> Result<usize, String> {
         let snapshot = &self.snapshot;
         let Some(first_waiting) = snapshot
@@ -456,8 +472,18 @@ impl Runtime {
             transaction.commit()
         })()
         .map_err(|error| format!("无法保存队列。{error}"))?;
+        let changes = if self.snapshot.task_notifications && next.task_notifications && !self.stopping
+        {
+            task_notifications::changes(&self.snapshot.tasks, &next.tasks)
+        } else {
+            NotificationSummary::default()
+        };
+        if !next.task_notifications {
+            self.task_notifications = NotificationSummary::default();
+        }
         self.snapshot = next;
         self.revision += 1;
+        self.record_task_notifications(changes);
         Ok(())
     }
 }
@@ -499,6 +525,7 @@ impl Queue {
                 settings,
                 paused: false,
                 prevent_idle_sleep: false,
+                task_notifications: false,
                 sleep_request: None,
             },
         };
@@ -553,6 +580,8 @@ impl Queue {
             scheduled_wake: None,
             stopping: false,
             sleep_request: Default::default(),
+            task_notifications: Default::default(),
+            task_notification_signal: Default::default(),
         };
         let recovered: Vec<_> = recovered.iter().map(|id| (id.as_str(), true)).collect();
         runtime.commit_archive(snapshot, &recovered)?;
@@ -612,6 +641,7 @@ impl Queue {
                 settings: runtime.snapshot.settings.clone(),
                 paused: runtime.snapshot.paused,
                 prevent_idle_sleep: runtime.snapshot.prevent_idle_sleep,
+                task_notifications: runtime.snapshot.task_notifications,
                 sleep_request: runtime.sleep_request.status(),
             };
             let caps = &snapshot.settings.connection.site_download_limits;
@@ -1091,6 +1121,37 @@ impl Queue {
             runtime.update_sleep_request(now_seconds());
         }
         Ok(())
+    }
+
+    pub(crate) fn set_task_notifications(&self, enabled: bool) -> Result<(), String> {
+        let mut runtime = self.state.lock().expect("queue lock");
+        if runtime.snapshot.task_notifications != enabled {
+            let mut next = runtime.snapshot.clone();
+            next.task_notifications = enabled;
+            runtime.commit(next)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn task_notification_signal(&self) -> Arc<Notify> {
+        let runtime = self.state.lock().expect("queue lock");
+        runtime.task_notification_signal.clone()
+    }
+
+    pub(crate) fn take_task_notifications(&self) -> NotificationSummary {
+        let mut runtime = self.state.lock().expect("queue lock");
+        let summary = std::mem::take(&mut runtime.task_notifications);
+        if runtime.stopping {
+            return NotificationSummary::default();
+        }
+        summary
+    }
+
+    pub(crate) fn report_task_outcome(&self, work: Work, finished: bool) {
+        let mut summary = NotificationSummary::default();
+        summary.record(work, finished);
+        let mut runtime = self.state.lock().expect("queue lock");
+        runtime.record_task_notifications(summary);
     }
 
     pub fn action(&self, id: &str, action: &str) -> Result<(), String> {

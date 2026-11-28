@@ -5387,6 +5387,7 @@ fn real_media_queue_and_reopen() {
 
         let queue = Queue::open(&database, settings.clone(), tools.clone()).unwrap();
         queue.set_paused(true).unwrap();
+        queue.set_task_notifications(true).unwrap();
         queue
             .enqueue(vec![hls.clone()], options(Mode::Video))
             .unwrap();
@@ -5429,6 +5430,8 @@ fn real_media_queue_and_reopen() {
 
         let reopened = Queue::open(&database, settings.clone(), tools.clone()).unwrap();
         assert!(reopened.snapshot().paused);
+        assert!(reopened.snapshot().task_notifications);
+        assert!(reopened.take_task_notifications().is_empty());
         assert_eq!(reopened.snapshot().tasks.len(), 7);
         reopened.set_paused(false).unwrap();
         let results = wait_for_finished(&reopened).await;
@@ -5443,6 +5446,11 @@ fn real_media_queue_and_reopen() {
             );
             outputs.push(reopened.output_path(&task.id).unwrap());
         }
+        let mut expected = crate::task_notifications::Summary::default();
+        for _ in &results {
+            expected.record(crate::task_notifications::Work::Download, true);
+        }
+        assert_eq!(reopened.take_task_notifications(), expected);
         assert_eq!(
             outputs[0].extension().and_then(|ext| ext.to_str()),
             Some("mp4")
