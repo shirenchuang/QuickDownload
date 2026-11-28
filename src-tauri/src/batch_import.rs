@@ -1,13 +1,12 @@
 use crate::{
     engine::{format_label, INPUT_LIMIT},
     model::web_url,
+    portable_file::read_file_bytes,
 };
 use regex::Regex;
 use serde::Serialize;
 use std::{
     collections::{HashMap, HashSet},
-    fs::OpenOptions,
-    io::Read,
     path::{Path, PathBuf},
     sync::LazyLock,
 };
@@ -281,32 +280,6 @@ fn extension(path: &Path) -> String {
         .and_then(|ext| ext.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase()
-}
-
-fn read_file_bytes(path: &Path, max_bytes: u64, label: &str) -> Result<Vec<u8>, String> {
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NONBLOCK);
-    }
-    let file = options
-        .open(path)
-        .map_err(|error| format!("无法读取{label}。{error}"))?;
-    let metadata = file
-        .metadata()
-        .map_err(|error| format!("无法读取{label}。{error}"))?;
-    if !metadata.is_file() {
-        return Err(format!("请选择普通{label}"));
-    }
-    crate::portable_file::check_size(metadata.len(), label, max_bytes)?;
-    let mut bytes = Vec::new();
-    file.take(max_bytes + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|error| format!("无法读取{label}。{error}"))?;
-    crate::portable_file::check_size(bytes.len() as u64, label, max_bytes)?;
-    Ok(bytes)
 }
 
 fn file_name(path: &Path) -> String {

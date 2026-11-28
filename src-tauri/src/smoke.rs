@@ -4362,7 +4362,9 @@ fn simulation_names_subtitles_thumbnails_and_metadata_like_the_finished_files() 
 #[test]
 #[ignore = "requires bundled tools and tests/media_fixture.py"]
 fn portable_source_shortcuts_match_the_download_plan_and_open_the_original_source() {
+    use crate::advanced::FilenameStyle;
     use crate::advanced::SourceLinkFormat::{Desktop, Url, Webloc};
+    use crate::playlist::PlaylistRange;
     use std::collections::BTreeSet;
 
     tauri::async_runtime::block_on(async {
@@ -4380,16 +4382,36 @@ fn portable_source_shortcuts_match_the_download_plan_and_open_the_original_sourc
             transcription: Default::default(),
             folder_by: Default::default(),
         };
+        let page_source = format!("{base}/page.html?a=1&b=%2B");
         let analyzed = tools
-            .analyze(
-                vec![format!("{base}/page.html"), format!("{base}/fixture.mp4")],
+            .analyze(vec![page_source.clone()], &settings.connection)
+            .await
+            .unwrap();
+        let [page] = analyzed.items.as_slice() else {
+            panic!("{:?}", analyzed.warnings)
+        };
+        assert_eq!(page.url, page_source);
+        let playlist = tools
+            .analyze_playlist_page(
+                &format!("{base}/shortcut-playlist.xml"),
+                PlaylistRange::new(1, 2).unwrap(),
                 &settings.connection,
             )
             .await
-            .unwrap();
-        let [page, direct] = analyzed.items.as_slice() else {
-            panic!("{:?}", analyzed.warnings)
-        };
+            .unwrap()
+            .result
+            .items;
+        assert_eq!(
+            playlist
+                .iter()
+                .map(|item| item.url.as_str())
+                .collect::<Vec<_>>(),
+            [
+                format!("{base}/playlist-first.mp4?a=1&b=%2b"),
+                format!("{base}/playlist-second.mp4?a=1&amp;literal=%25"),
+            ]
+        );
+        assert!(playlist.iter().all(|item| item.playlist_title.is_some()));
         let queue = Queue::open(
             &root.path().join("queue.sqlite3"),
             settings.clone(),
@@ -4402,55 +4424,57 @@ fn portable_source_shortcuts_match_the_download_plan_and_open_the_original_sourc
         recipe.pack_description = false;
         recipe.pack_subtitles = false;
         recipe.advanced.write_link = true;
-        let mut expected = Vec::new();
-        for (source, with_video, formats) in [
-            (page, true, vec![Url, Webloc, Desktop]),
-            (direct, false, vec![Url, Webloc]),
+        recipe.advanced.filename_style = Some(FilenameStyle::Custom);
+        recipe.advanced.filename_template = Some("{playlist}-{index}-{title}".into());
+        let mut expected = std::collections::BTreeMap::new();
+        for (sources, with_video, formats) in [
+            (vec![page.clone()], true, vec![Url, Webloc, Desktop]),
+            (playlist, false, vec![Url, Webloc]),
         ] {
             recipe.pack_video = with_video;
             recipe.advanced.link_formats = formats.iter().copied().collect();
             let plan = tools
                 .simulate_download_plan(
-                    vec![source.clone()],
+                    sources.clone(),
                     recipe.clone(),
                     settings.connection.clone(),
                     None,
                 )
                 .await
                 .unwrap();
-            let row = &serde_json::to_value(plan).unwrap()["rows"][0];
-            let sidecars = row["sidecars"]
-                .as_array()
-                .unwrap_or_else(|| panic!("{row}"));
-            assert_eq!(sidecars.len(), formats.len(), "{row}");
-            let names = sidecars
-                .iter()
-                .map(|item| {
-                    assert_eq!(item["kind"], "link", "{row}");
-                    item["name"].as_str().unwrap().to_owned()
-                })
-                .collect::<BTreeSet<_>>();
-            for format in formats {
-                assert!(
-                    names
-                        .iter()
-                        .any(|name| name.ends_with(&format!(".{}", format.extension()))),
-                    "{names:?}"
-                );
+            let plan = serde_json::to_value(plan).unwrap();
+            let rows = plan["rows"].as_array().unwrap();
+            assert_eq!(rows.len(), sources.len(), "{plan}");
+            for (source, row) in sources.iter().zip(rows) {
+                let sidecars = row["sidecars"]
+                    .as_array()
+                    .unwrap_or_else(|| panic!("{row}"));
+                assert_eq!(sidecars.len(), formats.len(), "{row}");
+                let names = sidecars
+                    .iter()
+                    .map(|item| {
+                        assert_eq!(item["kind"], "link", "{row}");
+                        item["name"].as_str().unwrap().to_owned()
+                    })
+                    .collect::<BTreeSet<_>>();
+                for format in &formats {
+                    assert!(
+                        names
+                            .iter()
+                            .any(|name| name.ends_with(&format!(".{}", format.extension()))),
+                        "{names:?}"
+                    );
+                }
+                expected.insert(source.url.clone(), names);
             }
-            expected.push(names);
-            assert_eq!(
-                queue
-                    .enqueue(vec![source.clone()], recipe.clone())
-                    .unwrap()
-                    .added,
-                1
-            );
+            let count = sources.len();
+            assert_eq!(queue.enqueue(sources, recipe.clone()).unwrap().added, count);
         }
         queue.set_paused(false).unwrap();
         let tasks = wait_for_finished(&queue).await;
         assert_eq!(tasks.len(), expected.len());
-        for (task, expected) in tasks.iter().zip(expected) {
+        for task in &tasks {
+            let expected = expected.remove(&task.item.url).unwrap();
             assert_eq!(task.status, Status::Done, "{:?}", task.error);
             let directory = crate::engine::published_dir(task);
             let files = fs::read_dir(&directory)
@@ -4460,10 +4484,32 @@ fn portable_source_shortcuts_match_the_download_plan_and_open_the_original_sourc
             let outputs = expected.len() + usize::from(task.options.pack_video);
             assert_eq!(files.len(), outputs, "{files:?}");
             assert!(expected.is_subset(&files), "{files:?}");
+            let mut shortcuts = Vec::new();
             for name in expected {
-                let contents = fs::read_to_string(directory.join(&name)).unwrap();
-                assert!(contents.contains(&task.item.url), "{name}: {contents}");
+                let path = directory.join(&name);
+                if name.ends_with(".webloc") {
+                    let plist = plist::Value::from_file(&path).unwrap();
+                    assert_eq!(
+                        plist
+                            .as_dictionary()
+                            .and_then(|dict| dict.get("URL"))
+                            .and_then(plist::Value::as_string),
+                        Some(task.item.url.as_str())
+                    );
+                    #[cfg(target_os = "macos")]
+                    assert!(Command::new("/usr/bin/plutil")
+                        .arg("-lint")
+                        .arg(&path)
+                        .status()
+                        .unwrap()
+                        .success());
+                }
+                shortcuts.push(path);
             }
+            let imported = crate::batch_import::read_imports(&shortcuts).unwrap();
+            assert_eq!(imported.links.urls, [task.item.url.as_str()]);
+            assert_eq!(imported.links.duplicates + 1, shortcuts.len());
+            assert_eq!(imported.links.invalid, 0);
         }
     });
 }

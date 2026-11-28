@@ -1581,6 +1581,18 @@ impl Tools {
                 "--no-simulate",
             ]);
         }
+        let save_webloc = options
+            .advanced
+            .source_link_formats()
+            .any(|format| format == crate::advanced::SourceLinkFormat::Webloc);
+        if save_webloc {
+            command.args([
+                "--print",
+                crate::source_shortcut::PRINT_URL,
+                "--no-quiet",
+                "--no-simulate",
+            ]);
+        }
         command.args([
             "--continue", "--no-overwrites",
             "--windows-filenames", "--newline", "--progress",
@@ -1766,6 +1778,7 @@ impl Tools {
         let mut last_recorded = 0.0;
         let mut publication_metadata = None;
         let mut chapter_metadata = None;
+        let mut webloc_sources = HashSet::new();
         let mut removal_duration = None;
         let mut reported_removal_durations = Vec::new();
         let mut removal_rejected = false;
@@ -1859,6 +1872,12 @@ impl Tools {
                         if clipping {
                             if let Ok(output) = serde_json::from_str(report) {
                                 reported_clips.push(output);
+                            }
+                        }
+                    } else if let Some(report) = line.strip_prefix(crate::source_shortcut::REPORT_PREFIX) {
+                        if save_webloc {
+                            if let Some(url) = serde_json::from_str::<String>(report).ok().as_deref().and_then(web_url) {
+                                webloc_sources.insert(url);
                             }
                         }
                     } else if let Some(path) = line.strip_prefix("QD_MEDIA ") {
@@ -1985,6 +2004,14 @@ impl Tools {
         }
         if source_tracks.is_some() {
             crate::source_tracks::finish(&staging)?;
+        }
+        if save_webloc {
+            for path in output_files(&staging)?.into_iter().filter(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("webloc"))
+            }) {
+                crate::source_shortcut::repair_webloc(&path, &webloc_sources)?;
+            }
         }
         if removing {
             if removal_rejected {

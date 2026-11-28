@@ -8,6 +8,10 @@ pub(crate) fn read_json(path: &Path, label: &str, max_bytes: u64) -> Result<Vec<
     if !is_json(path) {
         return Err(format!("请选择 .json {label}"));
     }
+    read_file_bytes(path, max_bytes, label)
+}
+
+pub(crate) fn read_file_bytes(path: &Path, max_bytes: u64, label: &str) -> Result<Vec<u8>, String> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -17,12 +21,12 @@ pub(crate) fn read_json(path: &Path, label: &str, max_bytes: u64) -> Result<Vec<
     }
     let file = options
         .open(path)
-        .map_err(|error| format!("无法打开{label}。{error}"))?;
+        .map_err(|error| format!("无法读取{label}。{error}"))?;
     let metadata = file
         .metadata()
         .map_err(|error| format!("无法读取{label}。{error}"))?;
     if !metadata.is_file() {
-        return Err("请选择普通 JSON 文件".into());
+        return Err(format!("请选择普通{label}"));
     }
     check_size(metadata.len(), label, max_bytes)?;
     let mut bytes = Vec::new();
@@ -46,6 +50,10 @@ pub(crate) fn write_zip(path: &Path, content: &[u8], label: &str) -> Result<(), 
 
 pub(crate) fn write_csv(path: &Path, content: &[u8], label: &str) -> Result<(), String> {
     write_with_extension(path, content, label, "csv")
+}
+
+pub(crate) fn write_webloc(path: &Path, content: &[u8]) -> Result<(), String> {
+    write_with_extension(path, content, "macOS 来源快捷方式", "webloc")
 }
 
 fn write_with_extension(

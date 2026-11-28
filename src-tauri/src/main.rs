@@ -65,6 +65,7 @@ mod smoke;
 mod source_comments;
 mod source_cover;
 mod source_fragments;
+mod source_shortcut;
 mod source_tracks;
 mod subscription_file;
 mod subscriptions;

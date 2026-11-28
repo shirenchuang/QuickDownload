@@ -57,6 +57,18 @@ def smoke_media_files(root: Path, port: int, ffmpeg_program="ffmpeg") -> None:
         '<track kind="subtitles" label="French" src="/fixture-fr.vtt" srclang="fr"></video>',
         encoding="utf-8",
     )
+    copyfile(root / "fixture.mp4", root / "playlist-first.mp4")
+    copyfile(root / "fixture.mp4", root / "playlist-second.mp4")
+    (root / "shortcut-playlist.xml").write_text(
+        '<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel>'
+        '<title>Shortcut playlist</title>'
+        '<item><title>First</title>'
+        f'<enclosure url="http://127.0.0.1:{port}/playlist-first.mp4?a=1&amp;b=%2b" type="video/mp4"/>'
+        '</item><item><title>Second</title>'
+        f'<enclosure url="http://127.0.0.1:{port}/playlist-second.mp4?a=1&amp;amp;literal=%25" type="video/mp4"/>'
+        '</item></channel></rss>',
+        encoding="utf-8",
+    )
 
 
 def media_files(root: Path, port: int) -> None:

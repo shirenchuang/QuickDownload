@@ -1,5 +1,4 @@
-use plist::stream::{Event, Reader};
-use std::{borrow::Cow, io::Cursor};
+use std::borrow::Cow;
 
 pub(super) fn supports(extension: &str) -> bool {
     matches!(extension, "url" | "webloc" | "desktop")
@@ -8,7 +7,7 @@ pub(super) fn supports(extension: &str) -> bool {
 pub(super) fn read(extension: &str, bytes: &[u8]) -> Option<String> {
     match extension {
         "url" => read_entry(&windows_text(bytes)?, false).map(str::to_owned),
-        "webloc" => read_webloc(bytes).or_else(|| read_webloc_with_bare_ampersands(bytes)),
+        "webloc" => crate::source_shortcut::read_webloc(bytes),
         "desktop" => read_entry(std::str::from_utf8(bytes).ok()?, true).map(str::to_owned),
         _ => None,
     }
@@ -64,64 +63,4 @@ fn read_entry(text: &str, desktop: bool) -> Option<&str> {
         return None;
     }
     url
-}
-
-fn read_webloc(bytes: &[u8]) -> Option<String> {
-    // Bound expanded events as a binary plist can reference the same collection many times.
-    let mut events = Reader::new(Cursor::new(bytes)).take(256);
-    if !matches!(events.next()?.ok()?, Event::StartDictionary(_)) {
-        return None;
-    }
-    let mut url = None;
-    loop {
-        let key = match events.next()?.ok()? {
-            Event::String(key) => key,
-            Event::EndCollection => break,
-            _ => return None,
-        };
-        let value = events.next()?.ok()?;
-        if key == "URL" {
-            let Event::String(value) = value else {
-                return None;
-            };
-            if url.replace(value.into_owned()).is_some() {
-                return None;
-            }
-        } else if matches!(value, Event::StartArray(_) | Event::StartDictionary(_)) {
-            let mut depth = 1;
-            while depth > 0 {
-                match events.next()?.ok()? {
-                    Event::StartArray(_) | Event::StartDictionary(_) => depth += 1,
-                    Event::EndCollection => depth -= 1,
-                    _ => {}
-                }
-            }
-        } else if matches!(value, Event::EndCollection) {
-            return None;
-        }
-    }
-    url
-}
-
-fn read_webloc_with_bare_ampersands(bytes: &[u8]) -> Option<String> {
-    // Some yt-dlp versions insert the source URL verbatim into a single-string plist.
-    let text = std::str::from_utf8(bytes).ok()?;
-    let mut lines = text
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .skip_while(|line| line.starts_with("<?xml ") || line.starts_with("<!DOCTYPE plist "));
-    for expected in ["<plist version=\"1.0\">", "<dict>", "<key>URL</key>"] {
-        if lines.next() != Some(expected) {
-            return None;
-        }
-    }
-    let url = lines
-        .next()?
-        .strip_prefix("<string>")?
-        .strip_suffix("</string>")?;
-    if url.contains('&') && !url.contains(['<', '>']) && lines.eq(["</dict>", "</plist>"]) {
-        return Some(url.to_owned());
-    }
-    None
 }
