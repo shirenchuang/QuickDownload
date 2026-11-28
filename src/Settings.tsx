@@ -55,7 +55,9 @@ export function Settings({ initial, tools, toolsError, checkingTools, aria2Insta
   const [cliStatus, setCliStatus] = useState('')
   const [bookmarkStatus, setBookmarkStatus] = useState('')
   const [extensionStatus, setExtensionStatus] = useState('')
-  const [exportingExtension, setExportingExtension] = useState(false)
+  const [extensionError, setExtensionError] = useState('')
+  const [extensionFolder, setExtensionFolder] = useState<string>()
+  const [extensionAction, setExtensionAction] = useState<'prepare' | 'open' | 'zip'>()
   const [aria2Busy, setAria2Busy] = useState(false)
   const [aria2Error, setAria2Error] = useState('')
   const [notificationBusy, setNotificationBusy] = useState(false)
@@ -102,15 +104,34 @@ export function Settings({ initial, tools, toolsError, checkingTools, aria2Insta
     }
   }
 
-  async function exportBrowserExtension() {
+  async function prepareExtension(action: 'prepare' | 'open' | 'zip') {
+    if (extensionAction) return
     setExtensionStatus('')
-    setExportingExtension(true)
+    setExtensionError('')
+    setExtensionAction(action)
     try {
-      if (await api.exportBrowserExtension()) setExtensionStatus('扩展已导出。解压后可在浏览器里加载。')
+      if (action === 'zip') {
+        if (await api.exportBrowserExtension()) setExtensionStatus('ZIP 已导出。可复制到另一台电脑解压并安装。')
+      } else {
+        setExtensionFolder(await api.prepareBrowserExtension(action === 'open'))
+        if (action === 'prepare') setExtensionStatus('扩展文件夹已准备好。')
+      }
     } catch (failure) {
-      setExtensionStatus(message(failure))
+      setExtensionError(message(failure))
     } finally {
-      setExportingExtension(false)
+      setExtensionAction(undefined)
+    }
+  }
+
+  async function copyExtensionFolder() {
+    if (!extensionFolder) return
+    setExtensionStatus('')
+    setExtensionError('')
+    try {
+      await navigator.clipboard.writeText(extensionFolder)
+      setExtensionStatus('已复制扩展文件夹路径。')
+    } catch {
+      setExtensionError('无法访问剪贴板。可选中文件夹路径手动复制。')
     }
   }
 
@@ -283,14 +304,26 @@ export function Settings({ initial, tools, toolsError, checkingTools, aria2Insta
     <section className="tool-panel" aria-labelledby="browser-integration-heading">
       <div className="tool-heading">
         <h2 id="browser-integration-heading">从浏览器发送链接</h2>
-        <button id="export-browser-extension" className="secondary-button" type="button" disabled={exportingExtension} onClick={() => void exportBrowserExtension()}>
-          <Icon name="tray" />{exportingExtension ? '正在导出…' : '导出 Chrome / Edge 扩展'}
+        <button id="export-browser-extension" className="secondary-button" type="button" disabled={Boolean(extensionAction)}
+          onClick={() => void prepareExtension(extensionFolder ? 'open' : 'prepare')}>
+          <Icon name="folder" />{extensionAction === 'prepare' ? '正在准备…' : extensionFolder ? '打开扩展文件夹' : '准备 Chrome / Edge 扩展'}
         </button>
       </div>
-      <p className="field-hint">解压扩展后，在 Chrome 或 Edge 的扩展管理页面打开「开发者模式」，点「加载已解压的扩展程序」，选择包含 manifest.json 的文件夹。</p>
+      <p className="field-hint">在 Chrome 打开 <code>chrome://extensions</code>，或在 Edge 打开 <code>edge://extensions</code>。开启「开发者模式」，点「加载已解压的扩展程序」，选择准备好的文件夹。</p>
+      {extensionFolder && <input className="cli-reference" aria-label="扩展文件夹路径" readOnly value={extensionFolder}
+        onFocus={event => event.currentTarget.select()} />}
+      <div className="settings-actions">
+        {extensionFolder && <button className="secondary-button" type="button" onClick={() => void copyExtensionFolder()}>
+          <Icon name="clipboard" />复制文件夹路径
+        </button>}
+        <button className="media-link-button" type="button" disabled={Boolean(extensionAction)} onClick={() => void prepareExtension('zip')}>
+          {extensionAction === 'zip' ? '正在导出…' : '导出 ZIP'}
+        </button>
+      </div>
       <p className="field-hint">安装后可用工具栏发送当前网页，或右键发送链接、媒体地址及选中的链接。收到的链接可在 QuickDownload 中核对。</p>
       <p className="field-hint">在 B 站投稿页或抖音博主主页，打开扩展即可勾选已显示的视频。用同一标签页翻页或滚动，再打开扩展可继续收集，每批可发送 100 项。</p>
       {extensionStatus && <p className="field-hint" role="status">{extensionStatus}</p>}
+      {extensionError && <p className="dialog-error" role="alert">{extensionError}</p>}
       <details className="advanced">
         <summary>使用浏览器书签</summary>
         <p className="field-hint">在浏览器新建书签，把代码填入网址。打开网页后点击书签发送当前链接。</p>

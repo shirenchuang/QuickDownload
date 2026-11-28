@@ -919,6 +919,7 @@ export const api = {
   exportArchive: () => invoke<number | null>('export_download_archive'),
   openFolder: () => invoke<void>('open_download_folder'),
   exportBrowserExtension: () => invoke<boolean>('export_browser_extension'),
+  prepareBrowserExtension: (openFolder = false) => invoke<string>('prepare_browser_extension', { openFolder }),
   tools: () => invoke<Tools>('get_tools'),
   setAria2Path: (path: string | null) => invoke<Tools>('set_aria2_path', { path }),
   installAria2: (update: (progress: Aria2InstallProgress) => void) =>
