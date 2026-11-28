@@ -55,6 +55,7 @@
 - 在下载选项的「随下载附带章节」选 TXT、CSV 或 SRT，可为单条、批量或合集的每个来源各保存一份章节文件，也可存进预设。截取片段时仍保留来源完整时间表。下载计划会列出预计文件或缺少章节的提示。选择素材包并仅保留该选项时只保存章节文件。 [yt-dlp 输出模板](https://github.com/yt-dlp/yt-dlp/blob/2026.10.26/README.md#output-template)
 - 粘贴支持的带时间分享链接后，可从「链接中的时间」将区间加入截取片段。选用后可修改起止时间。同一视频的多个分享区间可以合并到一条任务中，分别保存成品。只分享了开始时间时，使用已知视频时长作为结束时间，时长未知时由用户填写。 [yt-dlp 链接时间](https://github.com/yt-dlp/yt-dlp/blob/2026.10.26/README.md#download-options) · [W3C 媒体片段](https://www.w3.org/TR/media-frags/#npttimedef)
 - 视频可选「随来源」，单文件保留源容器，分开的音视频轨道由引擎合并到兼容容器。音频可选「原始音轨」，独立音频原样保存，音视频混合文件用流复制提取音轨。
+- 默认自动选轨在画质上限内优先更高分辨率。普通 MP4 会优先避开无法直接换封装的 VP8 等轨道。下载计划可查看视频实际选中的分辨率。手选轨道与自定义格式排序采用各自设置。 [yt-dlp 格式排序](https://github.com/yt-dlp/yt-dlp/blob/2026.10.26/README.md#sorting-formats)
 - 音频可选「自动选择」，也可指定 AAC、Apple 无损 ALAC（M4A）、Vorbis（OGG）和 AIFF，以及 MP3、AAC（M4A）、Opus、FLAC 和 WAV。支持调节码率或嵌入封面的格式会显示对应选项。
 - 下载音频、导出素材包音轨或在历史记录单独及批量导出音轨时，MP3、M4A（AAC）、AAC 和 Vorbis 可通过「音频编码目标」指定码率，或选择 VBR 0–10。0 为最高质量，5 为均衡，10 偏向较小体积。VBR 按音频内容调整码率，成品大小以实际导出为准。下载计划与预设会保留所选档位，下载提取遇到已兼容的源音轨时会保留源编码。 [yt-dlp 音频质量选项](https://github.com/yt-dlp/yt-dlp/blob/2026.10.26/README.md#post-processing-options)
 - 素材包可在导出视频的同时保存独立音轨，或使用「视频 + WAV 音轨」预设。音频由同一次下载的最终视频在本地生成。多条音轨各保存一个文件，按时间截取的每个片段各自配套音轨，自动拆分章节时音轨随主视频交付。成品大小限制计入独立音轨与章节文件。「原始音轨」保留编码，指定格式可用于剪辑或音频交付。 [FFmpeg 流选择与复制](https://ffmpeg.org/ffmpeg.html#Stream-selection)

@@ -5347,6 +5347,113 @@ fn real_multilingual_subtitles_and_embedding() {
 
 #[test]
 #[ignore = "requires yt-dlp, FFmpeg, and a running tests/media_fixture.py"]
+fn automatic_video_selection_keeps_quality_when_remuxing_to_mp4() {
+    tauri::async_runtime::block_on(async {
+        let root = tempfile::tempdir().unwrap();
+        let resources = PathBuf::from(std::env::var_os("QD_TEST_RESOURCES").unwrap());
+        let tools = Tools::discover(&resources, root.path().join("cache"));
+        let base = std::env::var("QD_TEST_BASE_URL").unwrap();
+        let settings = Settings {
+            destination: root.path().join("Downloads").to_string_lossy().into_owned(),
+            concurrency: 2,
+            connection: Default::default(),
+            transcription: Default::default(),
+            folder_by: Default::default(),
+        };
+        let item = tools
+            .analyze(
+                vec![format!("{base}/quality-choices.mpd")],
+                &settings.connection,
+            )
+            .await
+            .unwrap()
+            .items
+            .remove(0);
+        assert_eq!(item.heights, [1080, 720, 360]);
+        let mut mp4 = options(Mode::Video);
+        mp4.quality = Some(720);
+        let mut highest = mp4.clone();
+        highest.quality = None;
+        let mut limited = mp4.clone();
+        limited.quality = Some(360);
+        let mut webm = highest.clone();
+        webm.container = "webm".into();
+        let mut manual = highest.clone();
+        manual.advanced.format_selector = Some("quality-mp4".into());
+        let mut custom = highest.clone();
+        custom.advanced.format_sort = Some("+height".into());
+        for (recipe, id, width, height) in [
+            (&mp4, "quality-vp9", 1280, 720),
+            (&highest, "quality-vp9", 1280, 720),
+            (&limited, "quality-mp4", 640, 360),
+            (&webm, "quality-vp8", 1920, 1080),
+            (&manual, "quality-mp4", 640, 360),
+            (&custom, "quality-mp4", 640, 360),
+        ] {
+            let plan = tools
+                .simulate_download_plan(
+                    vec![item.clone()],
+                    recipe.clone(),
+                    settings.connection.clone(),
+                    None,
+                )
+                .await
+                .unwrap();
+            let result = serde_json::to_value(plan).unwrap();
+            let row = &result["rows"][0];
+            assert_eq!(row["formatIds"][0], id, "{row}");
+            if id == "quality-vp9" {
+                assert_eq!(row["formatIds"][1], "quality-audio", "{row}");
+                assert_eq!(row["tracks"][1]["kind"], "audio", "{row}");
+            }
+            assert_eq!(row["tracks"][0]["width"], width, "{row}");
+            assert_eq!(row["tracks"][0]["height"], height, "{row}");
+        }
+
+        let queue = Queue::open(&root.path().join("queue.sqlite3"), settings, tools.clone()).unwrap();
+        queue.enqueue(vec![item.clone()], mp4).unwrap();
+        queue.enqueue(vec![item], limited).unwrap();
+        let results = wait_for_finished(&queue).await;
+        let (_, ffprobe) = tools.ffmpeg_tools().unwrap();
+        assert_eq!(results.len(), 2);
+        for (task, (height, codec, audio)) in
+            results.iter().zip([(720, "vp9", "opus"), (360, "h264", "aac")])
+        {
+            assert_eq!(task.status, Status::Done, "{:?}", task.error);
+            let path = queue.output_path(&task.id).unwrap();
+            assert_eq!(path.extension().and_then(|ext| ext.to_str()), Some("mp4"));
+            let output = std::process::Command::new(&ffprobe)
+                .args([
+                    "-v",
+                    "error",
+                    "-show_entries",
+                    "format=format_name:stream=codec_name,height",
+                    "-of",
+                    "json",
+                ])
+                .arg(path)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr),
+            );
+            let measured: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert!(measured["format"]["format_name"]
+                .as_str()
+                .unwrap()
+                .split(',')
+                .any(|name| name == "mp4"));
+            assert_eq!(measured["streams"][0]["height"], height);
+            assert_eq!(measured["streams"][0]["codec_name"], codec);
+            assert_eq!(measured["streams"][1]["codec_name"], audio);
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires yt-dlp, FFmpeg, and a running tests/media_fixture.py"]
 fn real_media_queue_and_reopen() {
     tauri::async_runtime::block_on(async {
         let base =

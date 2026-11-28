@@ -918,7 +918,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
             </dl> : <SelectField label="画质" value={options.quality ?? ''}
               disabled={enqueueing} onChange={value => assign('quality', value ? Number(value) : null)}>
               <option value="">最高可用</option>
-              {[...sourceHeights].sort((a, b) => b - a).map(height => <option key={height} value={height}>{qualityLabel(height)}{height === initialQuality(items) ? '（推荐）' : ''}</option>)}
+              {[...sourceHeights].sort((a, b) => b - a).map(height => <option key={height} value={height}>最高 {qualityLabel(height)}{height === initialQuality(items) ? '（推荐）' : ''}</option>)}
             </SelectField>}
             <SelectField label="文件格式" value={options.container} onChange={value => assign('container', value as DownloadOptions['container'])}>
               <option value="mp4">MP4</option><option value="mkv">MKV</option><option value="webm">WebM</option>

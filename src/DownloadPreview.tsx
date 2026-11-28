@@ -76,7 +76,8 @@ function normalizeSearch(text: string) {
 }
 
 function trackDescription(track: NonNullable<SimulatedPlanRow['tracks']>[number]) {
-  return [planTrackLabel[track.kind], track.dynamicRange, fpsLabel(track.fps), track.videoCodec,
+  const resolution = track.height ? (track.width ? `${track.width}×${track.height}` : `${track.height}p`) : undefined
+  return [planTrackLabel[track.kind], resolution, track.dynamicRange, fpsLabel(track.fps), track.videoCodec,
     track.audioCodec, track.note, track.language, track.id].filter(Boolean).join(' · ')
 }
 

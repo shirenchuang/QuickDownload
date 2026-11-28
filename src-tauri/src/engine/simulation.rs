@@ -116,6 +116,10 @@ struct PlannedTrack {
     #[serde(skip_serializing_if = "Option::is_none")]
     audio_codec: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    width: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    height: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     fps: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     dynamic_range: Option<&'static str>,
@@ -186,9 +190,16 @@ impl SourceTrack {
         } else {
             "unknown"
         };
+        let dimension = |size: Option<&Number>| {
+            size.filter(|_| has_video)
+                .and_then(Number::as_u64)
+                .filter(|value| *value > 0)
+        };
         PlannedTrack {
             id: id.to_owned(),
             kind,
+            width: dimension(self.width.as_ref()),
+            height: dimension(self.height.as_ref()),
             fps: self.fps().filter(|_| has_video),
             dynamic_range: self
                 .dynamic_range

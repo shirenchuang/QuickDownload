@@ -327,6 +327,7 @@ export type SimulatedPlanRow = {
   formatIds: string[]
   tracks?: {
     id: string; kind: 'video' | 'audio' | 'muxed' | 'unknown'
+    width?: number; height?: number
     language?: string; note?: string; videoCodec?: string; audioCodec?: string; fps?: number; dynamicRange?: string
   }[]
   subtitleFormats?: string[]
