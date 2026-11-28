@@ -143,7 +143,7 @@ export type SubtitlePreference = AudioPreference & { manualOnly?: boolean; mode?
 export type VideoContainer = 'mp4' | 'mkv' | 'webm' | 'mov' | 'original'
 
 export type DownloadOptions = {
-  mode: 'video' | 'audio' | 'subs' | 'pack' | 'chat'
+  mode: 'video' | 'audio' | 'subs' | 'cover' | 'pack' | 'chat'
   quality: number | null
   container: VideoContainer
   audioFormat: AudioFormat

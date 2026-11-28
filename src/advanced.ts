@@ -83,6 +83,7 @@ export type AdvancedTarget = {
   clipping: boolean
 } | {
   kind: 'sidecars'
+  coverOnly?: boolean
 }
 
 export const sourceLinkFormats = [
@@ -209,13 +210,19 @@ export function advancedCapabilities(value: AdvancedOptions, target: AdvancedTar
 export function advancedOptionsForTarget(value: Partial<AdvancedOptions> | undefined, target: AdvancedTarget): AdvancedOptions {
   const options = { ...advancedDefaults, ...value }
   const allowed = advancedCapabilities(options, target)
+  const coverOnly = target.kind === 'sidecars' && target.coverOnly
   const formatSort = allowed.media ? options.formatSort?.trim() || null : null
   return {
     ...options,
     filenameTemplate: options.filenameStyle === 'custom' ? options.filenameTemplate : null,
     thumbnailFormat: options.thumbnailSelection ? options.thumbnailFormat : null,
     thumbnailChoice: options.thumbnailSelection === 'best' ? options.thumbnailChoice : undefined,
-    linkFormats: options.writeLink && options.linkFormats?.length ? options.linkFormats : undefined,
+    writeInfoJson: !coverOnly && options.writeInfoJson,
+    writeComments: !coverOnly && options.writeComments,
+    writeDescription: !coverOnly && options.writeDescription,
+    writeLink: !coverOnly && options.writeLink,
+    chapterSidecar: coverOnly ? null : options.chapterSidecar,
+    linkFormats: !coverOnly && options.writeLink && options.linkFormats?.length ? options.linkFormats : undefined,
     formatSelector: allowed.media ? options.formatSelector?.trim() || null : null,
     formatSort,
     formatSortForce: Boolean(formatSort) && options.formatSortForce === true,

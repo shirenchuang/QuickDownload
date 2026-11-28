@@ -30,6 +30,7 @@ def smoke_media_files(root: Path, port: int, ffmpeg_program="ffmpeg") -> None:
         ffmpeg("-i", "fixture.mp4", disable, "-c", "copy",
                "-f", "hls", "-hls_playlist_type", "vod", "-hls_time", "2", f"{stream}.m3u8")
     ffmpeg("-i", "fixture.mp4", "-frames:v", "1", "cover.jpg")
+    ffmpeg("-i", "fixture.mp4", "-vf", "scale=320:180", "-frames:v", "1", "cover-sm.png")
     (root / "master.m3u8").write_text(
         '#EXTM3U\n#EXT-X-VERSION:3\n'
         '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="Main",DEFAULT=YES,AUTOSELECT=YES,URI="audio.m3u8"\n'
@@ -103,7 +104,6 @@ def media_files(root: Path, port: int) -> None:
     ffmpeg("-i", "fixture.mp4", "-c:v", "libx264", "-preset", "ultrafast", "-g", "50",
            "-sc_threshold", "0", "-c:a", "copy", "-f", "hls", "-hls_time", "2",
            "-hls_list_size", "0", "-hls_segment_filename", "live-stream%d.ts", "live-vod.m3u8")
-    ffmpeg("-i", "fixture.mp4", "-vf", "scale=320:180", "-frames:v", "1", "cover-sm.png")
     ffmpeg("-i", "fixture.mp4", "-map", "0:v:0", "-map", "0:a:0", "-c", "copy",
            "-f", "dash", "-seg_duration", "2", "-use_template", "1", "-use_timeline", "1",
            "-init_seg_name", "source-dash-$RepresentationID$-init.m4s",

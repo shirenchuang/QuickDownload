@@ -11,6 +11,7 @@ use tokio::process::Command;
 
 pub(crate) const UNAVAILABLE: &str = "所选来源封面已不可用。请重新解析并选择封面。";
 pub(crate) const WRITE_FAILED: &str = "所选来源封面未写入文件。请检查来源图片后重试。";
+pub(crate) const MISSING: &str = "来源没有可保存的封面。";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

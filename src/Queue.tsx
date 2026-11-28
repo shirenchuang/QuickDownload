@@ -4,6 +4,7 @@ import { api, message } from './api'
 import { useBackgroundTranscription } from './BackgroundTranscription'
 import type { DownloadBatch, GuidedRetryRequest, GuidedRetryResult, LibraryTaskMatch, QueueSelectionAction, Task, TaskAction } from './api'
 import { formatSize } from './size-limits'
+import { describeContent } from './download-content'
 import { HistoryExport } from './HistoryExport'
 import { displaySchedule, EditSchedule } from './SchedulePicker'
 import { TaskOutputs } from './TaskOutputs'
@@ -150,6 +151,7 @@ function fileSpec(task: Pick<Task, 'options' | 'batchMerge' | 'mediaFiles' | 'au
     return '素材包' + clipSuffix + hlsSuffix + audio + nativeSubtitles
   }
   if (options.mode === 'chat') return '回放聊天 · JSON'
+  if (options.mode === 'cover') return describeContent(options)
   if (options.mode === 'subs') return subtitleOutputLabel(options.subtitleFormat, task.subtitleFiles)
   if (options.mode === 'audio') {
     if (options.audioFormat === 'original') return (actualFormats ? '原始音轨 · ' + actualFormats : '原始音轨') + hlsSuffix

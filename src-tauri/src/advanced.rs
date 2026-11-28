@@ -285,12 +285,15 @@ impl AdvancedOptions {
     }
 
     pub fn writes_standalone_sidecars(&self) -> bool {
+        self.writes_noncover_sidecars() || self.thumbnail_selection.is_some()
+    }
+
+    pub(crate) fn writes_noncover_sidecars(&self) -> bool {
         self.write_info_json
             || self.write_comments
             || self.write_description
             || self.write_link
             || self.chapter_sidecar.is_some()
-            || self.thumbnail_selection.is_some()
     }
 
     pub fn converts_thumbnails(&self) -> bool {
@@ -333,7 +336,7 @@ impl AdvancedOptions {
         })
     }
 
-    fn matches_thumbnail(&self, filename: &str) -> bool {
+    pub(crate) fn matches_thumbnail(&self, filename: &str) -> bool {
         let Some((_, extension)) = filename.rsplit_once('.') else {
             return false;
         };

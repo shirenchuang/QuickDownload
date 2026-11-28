@@ -1,10 +1,10 @@
 import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { open } from '@tauri-apps/plugin-dialog'
-import type { BatchMergeRequest, DownloadOptions, DownloadStorage, EnqueuePreferences, HlsSection, LibraryTaskMatch, LinkTime, MediaItem, Settings } from './api'
+import type { BatchMergeRequest, DownloadOptions, DownloadStorage, EnqueuePreferences, HlsSection, LibraryTaskMatch, LinkTime, MediaItem, Settings, SourceCover } from './api'
 import { api, mediaIdentity, message } from './api'
 import { AdvancedOptionsPanel } from './AdvancedOptions'
-import { advancedDefaults, advancedOptionsForTarget, chapterSidecarFormats, writesAdvancedSidecars } from './advanced'
+import { advancedDefaults, advancedOptionsForTarget, chapterSidecarFormats, thumbnailFormats, thumbnailSelections, writesAdvancedSidecars } from './advanced'
 import type { AdvancedTarget } from './advanced'
 import { defaultOptions, PresetControls } from './Presets'
 import type { DownloadPreset } from './Presets'
@@ -67,6 +67,7 @@ const modes = [
   { id: 'video', label: '视频', icon: 'video' },
   { id: 'audio', label: '音频', icon: 'audio' },
   { id: 'subs', label: '字幕', icon: 'subs' },
+  { id: 'cover', label: '封面', icon: 'video' },
   { id: 'pack', label: '素材包', icon: 'pack' },
   { id: 'chat', label: '回放聊天', icon: 'list' },
 ] as const
@@ -297,15 +298,16 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
     onDraftChange(draftEditor, items)
   }, [onDraftChange, draftEditor, items])
   const selected = items.filter(item => !unchecked.has(mediaIdentity(item)))
-  const hlsCandidate = selected.length === 1 ? selected[0] : null
+  const coverOnly = options.mode === 'cover'
+  const hlsCandidate = !coverOnly && selected.length === 1 ? selected[0] : null
   const hlsCandidateId = hlsCandidate && mediaIdentity(hlsCandidate)
   const hlsItem = hlsCandidate && (isHlsItem(hlsCandidate) || (hlsCandidateId && hlsChoices.has(hlsCandidateId)))
     ? hlsCandidate : null
   const hlsId = hlsItem && mediaIdentity(hlsItem)
   const hlsSections = hlsId ? hlsChoices.get(hlsId) ?? [] : []
-  const needsHlsRange = recovery?.verifyHlsRange && !hlsSections.length
+  const needsHlsRange = !coverOnly && recovery?.verifyHlsRange && !hlsSections.length
   const hlsInventory = hlsId ? identifiedHls.get(hlsId) : undefined
-  const selectedHlsInBatch = selected.length > 1 && selected.some(item => hlsChoices.has(mediaIdentity(item)))
+  const selectedHlsInBatch = !coverOnly && selected.length > 1 && selected.some(item => hlsChoices.has(mediaIdentity(item)))
   const single = items.length === 1
   const singleKey = single ? mediaIdentity(items[0]) : undefined
   const reviewSingle = singleKey !== undefined && (unchecked.has(singleKey) || recoveredUnchecked?.has(singleKey))
@@ -364,7 +366,8 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
   const subtitleFileExtension = subtitleExtension(options.subtitleFormat,
     transcribeFallback && withoutSubtitles > 0 && withoutSubtitles === selected.length)
   const requestedExtension = choosingVideo ? options.container : options.mode === 'audio' ? audioExport.extension :
-    replayOnly ? 'live_chat.json' : options.mode === 'subs' || packSubtitles ? subtitleFileExtension : options.packCover || options.advanced?.thumbnailSelection
+    coverOnly ? options.advanced?.thumbnailFormat ?? 'original' : replayOnly ? 'live_chat.json' :
+    options.mode === 'subs' || packSubtitles ? subtitleFileExtension : options.packCover || options.advanced?.thumbnailSelection
       ? options.advanced?.thumbnailFormat ?? 'jpg' : 'description'
   const filenameExtension = requestedExtension && requestedExtension !== 'original' ? requestedExtension : '{ext}'
   const destination = destinationOverride ?? defaultDestination
@@ -405,13 +408,15 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
   } : options.mode === 'audio' ? {
     kind: 'audio', format: options.audioFormat, clipping: hasClip,
   } : {
-    kind: 'sidecars',
-  }, [choosingVideo, options.container, options.subtitleFormat, options.mode, options.audioFormat, hasClip])
+    kind: 'sidecars', coverOnly,
+  }, [choosingVideo, options.container, options.subtitleFormat, options.mode, options.audioFormat, hasClip, coverOnly])
+  const coverTarget = selected.length === 1 ? mediaIdentity(selected[0]) : undefined
   const advanced = useMemo(() => {
     if (!options.advanced) return undefined
     const projected = advancedOptionsForTarget(options.advanced, target)
-    return { ...projected, embedSubtitles: projected.embedSubtitles && hasSubtitles }
-  }, [options.advanced, target, hasSubtitles])
+    return { ...projected, embedSubtitles: projected.embedSubtitles && hasSubtitles,
+      thumbnailChoice: coverOnly && projected.thumbnailChoice?.mediaKey !== coverTarget ? undefined : projected.thumbnailChoice }
+  }, [options.advanced, target, hasSubtitles, coverOnly, coverTarget])
   const libraryKind = !recovery && !planEdit && !batchMerge && !hasClip && !hasRemoval &&
     !recordLive && !hlsSections.length && !selectedHlsInBatch && !advanced?.chapterFilter &&
     !advanced?.splitChapters && !advanced?.removeChapters && !advanced?.sponsorRemove.length &&
@@ -511,10 +516,10 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
       videoCodecPreference: mediaVideoPreference,
       videoPicturePreference: videoPicture,
       selection: normalizedSelectionRules(options.selection), subtitleSourceFormats: preferredSourceFormats,
-      sizeLimits: replayOnly && options.sizeLimits ? { ...options.sizeLimits, scope: 'output' } : options.sizeLimits,
+      sizeLimits: (replayOnly || coverOnly) && options.sizeLimits ? { ...options.sizeLimits, scope: 'output' } : options.sizeLimits,
       ...clipSettings, removeRanges: normalizedRemoval?.length ? normalizedRemoval : undefined, recordLive, liveLimitSeconds, editCompatibleMp4, keepEditingSource, keepAudioSource, keepSourceTracks,
     })
-  }, [options, advanced, includeSubtitles, packSubtitles, transcribeFallback, packAudio, audioLoudness, clipSettings, validClip, validTransfer, validFilename, validSizeLimits, validSelection, validMediaTags, subtitleClipError, removalError, normalizedRemoval, pictureError, recordLive, liveLimitSeconds, liveLimitError, editCompatibleMp4, keepEditingSource, keepAudioSource, keepSourceTracks, onOptionsChange, mediaAudioPreference, mediaVideoPreference, videoPicture, preferredSourceFormats, replayOnly])
+  }, [options, advanced, includeSubtitles, packSubtitles, transcribeFallback, packAudio, audioLoudness, clipSettings, validClip, validTransfer, validFilename, validSizeLimits, validSelection, validMediaTags, subtitleClipError, removalError, normalizedRemoval, pictureError, recordLive, liveLimitSeconds, liveLimitError, editCompatibleMp4, keepEditingSource, keepAudioSource, keepSourceTracks, onOptionsChange, mediaAudioPreference, mediaVideoPreference, videoPicture, preferredSourceFormats, replayOnly, coverOnly])
 
   function assign<K extends keyof DownloadOptions>(key: K, value: DownloadOptions[K], patch?: Partial<DownloadOptions>) {
     const track = chosenTrack.current
@@ -542,11 +547,17 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
     setError('')
   }
 
+  function chooseSourceCover(item: MediaItem, cover?: SourceCover) {
+    changeAdvanced({ ...advancedDefaults, ...options.advanced, thumbnailSelection: 'best',
+      thumbnailChoice: cover && { mediaKey: mediaIdentity(item), id: cover.id, signature: cover.signature } })
+  }
+
   function applyPreset(id: string, value: DownloadOptions) {
     chosenTrack.current = null
     setCombineTrackAudio(true)
     setActivePreset(id)
     setOptions(value)
+    if (value.mode === 'cover') setBatchMerge(null)
     setRecordingDuration(value.liveLimitSeconds ? formatDuration(value.liveLimitSeconds) : '')
     setFrameRates(frameRateDraft(value.videoPicturePreference))
     setPictureOpen(Boolean(value.videoPicturePreference))
@@ -571,7 +582,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
       videoCodecPreference: mediaVideoPreference,
       videoPicturePreference: videoPicture,
       subtitleSourceFormats: preferredSourceFormats,
-      sizeLimits: replayOnly && options.sizeLimits ? { ...options.sizeLimits, scope: 'output' } : options.sizeLimits,
+      sizeLimits: (replayOnly || coverOnly) && options.sizeLimits ? { ...options.sizeLimits, scope: 'output' } : options.sizeLimits,
       includeSubtitles: usingOriginalClip && options.mode === 'video' ? includeSubtitles : options.includeSubtitles,
       packSubtitles: usingOriginalClip && options.mode === 'pack' ? packSubtitles : options.packSubtitles,
     }
@@ -847,9 +858,9 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
             setError('')
           }} />
         )}
-        {!replayOnly && selected.length === 1 && <LinkClipSuggestions item={selected[0]} drafts={clipDrafts}
+        {!coverOnly && !replayOnly && selected.length === 1 && <LinkClipSuggestions item={selected[0]} drafts={clipDrafts}
           disabled={enqueueing} onChoose={time => applyClip(time, false)} />}
-        {!replayOnly && selected.length > 1 && selected.some(item => item.linkTimes?.length) &&
+        {!coverOnly && !replayOnly && selected.length > 1 && selected.some(item => item.linkTimes?.length) &&
           <p className="field-hint">只勾选一条视频后，可以把它的分享链接时间加入截取片段。</p>}
         {hlsItem && hlsId && <HlsSections key={hlsId} item={hlsItem} identified={hlsInventory}
           selected={hlsSections} disabled={enqueueing} onIdentified={sections => {
@@ -878,7 +889,10 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
         <section className="download-choice" aria-labelledby={downloadChoiceId}>
           <h3 id={downloadChoiceId}>下载什么</h3>
           <div className="mode-tabs" data-replay={offersReplay} role="group" aria-label="下载内容">
-            {modes.filter(mode => mode.id !== 'chat' || offersReplay).map(mode => <button className="mode-tab" type="button" key={mode.id} aria-pressed={options.mode === mode.id} onClick={() => assign('mode', mode.id)}>
+            {modes.filter(mode => mode.id !== 'chat' || offersReplay).map(mode => <button className="mode-tab" type="button" key={mode.id} aria-pressed={options.mode === mode.id} onClick={() => {
+              if (mode.id === 'cover') setBatchMerge(null)
+              assign('mode', mode.id)
+            }}>
               <Icon name={mode.icon} />{mode.label}
             </button>)}
           </div>
@@ -917,6 +931,25 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
           {options.mode === 'subs' && transcriptionPrompt}
           {options.mode === 'subs' && subtitleOnly && !candidates.length && !transcribeFallback &&
             <p className="output-note" role="status">选中的作品没有可下载的字幕。</p>}
+          {coverOnly && <>
+            <div className="fields primary-download-fields">
+              <SelectField label="保存范围" value={advanced?.thumbnailChoice ? 'chosen' : advanced?.thumbnailSelection ?? 'best'}
+                disabled={enqueueing} onChange={value => changeAdvanced({ ...advancedDefaults, ...options.advanced,
+                  thumbnailSelection: value === 'all' ? 'all' : 'best', thumbnailChoice: undefined })}>
+                {thumbnailSelections.map(choice => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
+                {advanced?.thumbnailChoice && <option value="chosen">已指定一张封面</option>}
+              </SelectField>
+              <SelectField label="图片格式" value={advanced?.thumbnailFormat ?? ''} disabled={enqueueing}
+                onChange={value => changeAdvanced({ ...advancedDefaults, ...options.advanced,
+                  thumbnailSelection: options.advanced?.thumbnailSelection ?? 'best',
+                  thumbnailFormat: thumbnailFormats.find(format => format.id === value)?.id ?? null })}>
+                <option value="">保留原格式</option>
+                {thumbnailFormats.map(format => <option key={format.id} value={format.id}>{format.label}</option>)}
+              </SelectField>
+            </div>
+            {selected.length === 1 && <SourceCoverPicker key={coverTarget} item={selected[0]} disabled={enqueueing}
+              selected={advanced?.thumbnailChoice} onSelect={cover => chooseSourceCover(selected[0], cover)} />}
+          </>}
           {choosingVideo && <p className="output-note" role="status" data-warning={videoSummary.warning}>
             <Icon name={videoSummary.warning ? 'alert' : 'audio'} tiny />
             <span>{videoSummary.sound}</span>
@@ -930,15 +963,15 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
         <details className="download-more" open={moreSettingsOpen} onToggle={event => setMoreSettingsOpen(event.currentTarget.open)}>
           <summary><Icon name="settings" />更多设置<Icon name="chevron" tiny /></summary>
           <div className="inspector-fields">
-            {single && previewButton}
+            {single && !coverOnly && previewButton}
             {single && <>
-              <MediaDetails item={items[0]} activeSelector={advanced?.formatSelector ?? null}
+              {!coverOnly && <MediaDetails item={items[0]} activeSelector={advanced?.formatSelector ?? null}
                 activeMultistreams={advanced?.audioMultistreams === true} activeMode={target.kind}
                 embedMetadata={advanced?.embedMetadata === true}
                 onEmbedMetadata={embedMetadata => assign('advanced', { ...advancedDefaults, ...options.advanced, embedMetadata })}
                 combineAudio={combineTrackAudio}
                 onCombineAudio={changeTrackAudio} onAutomaticTracks={restoreAutomaticTracks} onTrack={chooseMediaTrack}
-                onChapter={(start, end) => applyClip({ start, end }, true)} selectedClips={clips} onManual={openManualTracks} />
+                onChapter={(start, end) => applyClip({ start, end }, true)} selectedClips={clips} onManual={openManualTracks} />}
               {(recovery || planEdit) && <>
                 <button className="secondary-button" type="button" disabled={enqueueing || refreshingDetails || waitingForDetails}
                   onClick={() => void refreshSingleDetails()}><Icon name="retry" />{refreshingDetails ? '正在查询…' : planEdit ? '查询轨道和字幕' : '重新查询轨道和字幕'}</button>
@@ -953,11 +986,9 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
                   {items[0].license && <span title={items[0].license}>来源标注许可 · {items[0].license}</span>}
                 </div>
               </details>
-              {!replayOnly && <SourceCoverPicker key={mediaIdentity(items[0])} item={items[0]} disabled={enqueueing}
+              {!replayOnly && !coverOnly && <SourceCoverPicker key={mediaIdentity(items[0])} item={items[0]} disabled={enqueueing}
                 selected={options.advanced?.thumbnailChoice?.mediaKey === mediaIdentity(items[0]) ? options.advanced.thumbnailChoice : undefined}
-                onSelect={cover => changeAdvanced({ ...advancedDefaults, ...options.advanced, thumbnailSelection: 'best',
-                  thumbnailChoice: cover && { mediaKey: mediaIdentity(items[0]), id: cover.id, signature: cover.signature },
-                })} />}
+                onSelect={cover => chooseSourceCover(items[0], cover)} />}
             </>}
             <div className="download-saved-settings">
               <PresetControls activeId={activePreset} presets={presets} currentOptions={optionsWithClip} saveBlocked={filenameError || subtitleClipError || tagError || pictureError || liveLimitError} onApply={applyPreset} onSaved={setActivePreset}
@@ -1154,15 +1185,15 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
               }} />}
             {hasRemoval && selected.length > 1 && !removalError &&
               <p className="field-hint">当前移除区间会应用于所选的 {selected.length} 条视频。</p>}
-            <div className="fields">
+            {!coverOnly && <div className="fields">
               <SelectField label="随下载附带章节" value={options.advanced?.chapterSidecar ?? ''} disabled={enqueueing}
                 onChange={value => assign('advanced', { ...advancedDefaults, ...options.advanced,
                   chapterSidecar: chapterSidecarFormats.find(choice => choice.id === value)?.id ?? null })}>
                 <option value="">关闭</option>
                 {chapterSidecarFormats.map(choice => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
               </SelectField>
-            </div>
-            {options.advanced?.chapterSidecar && <p className="field-hint">每个条目保存一份来源章节，沿用原视频的时间。{options.advanced.chapterSidecar === 'srt' && '章节时间不完整时，跳过这份字幕。'}</p>}
+            </div>}
+            {!coverOnly && options.advanced?.chapterSidecar && <p className="field-hint">每个条目保存一份来源章节，沿用原视频的时间。{options.advanced.chapterSidecar === 'srt' && '章节时间不完整时，跳过这份字幕。'}</p>}
             <div ref={advancedRef}><AdvancedOptionsPanel value={options.advanced} onChange={changeAdvanced}
               target={target} hasSubtitles={hasSubtitles} disabled={enqueueing}
               onVideoPassword={selected.length === 1 && onVideoPassword ? () => onVideoPassword(selected[0]) : undefined}
@@ -1219,7 +1250,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
                 (options.sizeLimits?.scope !== 'source' || (options.sizeLimits.minKib == null && options.sizeLimits.maxKib == null))}
               canKeepFragments={(choosingVideo || options.mode === 'audio') && !hasClip && !recordLive && !liveLimitSeconds &&
                 !advanced?.liveFromStart && advanced?.waitForVideo == null && !advanced?.chapterFilter} />
-            <SizeLimitsPanel value={options.sizeLimits} onChange={value => assign('sizeLimits', value)} disabled={enqueueing} onlyOutput={replayOnly} />
+            <SizeLimitsPanel value={options.sizeLimits} onChange={value => assign('sizeLimits', value)} disabled={enqueueing} onlyOutput={replayOnly || coverOnly} />
             <SelectionRulesPanel value={options.selection} onChange={value => assign('selection', value)} disabled={enqueueing} />
           </div>
         </details>
@@ -1258,7 +1289,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
             if (draft) planEdit.onApply(draft)
           }}><Icon name="list" />应用并预览</button>
         </div> : <div className="inspector-download-actions">
-          {!single && previewButton}
+          {(!single || coverOnly) && previewButton}
           {recovery && <button className="secondary-button" type="button" disabled={enqueueing}
             onClick={recovery.onCancel}>取消编辑</button>}
           <button className="primary-button" type="button" disabled={!canEnqueue} onClick={() => {
@@ -1267,7 +1298,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
           }}><Icon name={recovery ? 'retry' : 'tray'} />{recovery
             ? enqueueing ? '正在重新排队…' : recovery.replacingSource ? '更换链接并重试' : '保存并重试'
             : analyzing ? '正在解析…' : enqueueing ? '正在加入…' : batchMerge ? '安排合并 · ' + candidates.length + ' 项' :
-              schedule ? '预约下载' : candidates.length > 1 ? '下载 ' + candidates.length + ' 项' : allCandidatesLive && choosingVideo ? '录制直播' :
+              schedule ? '预约下载' : candidates.length > 1 ? '下载 ' + candidates.length + (coverOnly ? ' 项封面' : ' 项') : allCandidatesLive && choosingVideo ? '录制直播' :
                 '下载' + (modes.find(mode => mode.id === options.mode)?.label ?? '')}</button>
         </div>}
       </div>

@@ -1734,7 +1734,7 @@ impl Tools {
                 ]);
             }
         }
-        if options.wants_cover() {
+        if options.wants_cover() && advanced.thumbnail_selection.is_none() {
             command.arg("--write-thumbnail");
         }
         if options.wants_description() {
@@ -2361,6 +2361,8 @@ fn download_media_arguments(
             "json",
             "--abort-on-unavailable-fragments",
         ]);
+    } else if options.mode == Mode::Cover {
+        command.args(["--skip-download", "--ignore-no-formats-error"]);
     } else if options.wants_video() {
         let height = options
             .quality
@@ -3839,6 +3841,22 @@ fn select_output_for_files(
             (Some(path), None) => Ok(path),
             (None, _) => Err(crate::replay_chat::MISSING.into()),
             _ => Err("返回了多份聊天记录，请重新解析并选择单个回放。".into()),
+        };
+    }
+    if options.mode == Mode::Cover {
+        let mut covers = files.into_iter().filter(|file| {
+            file.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| {
+                    options
+                        .advanced
+                        .matches_thumbnail(&name.to_ascii_lowercase())
+                })
+        });
+        return match (covers.next(), covers.next()) {
+            (Some(path), None) => Ok(path),
+            (Some(_), Some(_)) => Ok(directory.to_path_buf()),
+            _ => Err(crate::source_cover::MISSING.into()),
         };
     }
     if options.wants_pack_audio()

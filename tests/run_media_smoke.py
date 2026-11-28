@@ -20,6 +20,8 @@ SMOKE_TESTS = (
     'smoke::portable_source_shortcuts_match_the_download_plan_and_open_the_original_source',
     'smoke::restores_a_failed_link_through_the_updated_site_connection',
 )
+if os.name != 'nt':
+    SMOKE_TESTS += ('smoke::selected_source_cover_is_previewed_and_downloaded_through_the_queue',)
 
 
 def main():

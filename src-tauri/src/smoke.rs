@@ -289,9 +289,11 @@ fn selected_source_cover_is_previewed_and_downloaded_through_the_queue() {
             missing_plan["rows"][0]["warning"],
             crate::source_cover::UNAVAILABLE
         );
-        let queue = Queue::open(&root.join("queue.sqlite3"), settings, tools).unwrap();
+        let database = root.join("queue.sqlite3");
+        let queue = Queue::open(&database, settings.clone(), tools.clone()).unwrap();
+        let selected_picture = options.advanced.thumbnail_choice.clone();
         assert_eq!(queue.enqueue(vec![item.clone()], options).unwrap().added, 1);
-        assert_eq!(queue.enqueue(vec![item], missing).unwrap().added, 1);
+        assert_eq!(queue.enqueue(vec![item.clone()], missing).unwrap().added, 1);
         let tasks = wait_for_finished(&queue).await;
         assert_eq!(tasks[0].status, Status::Done, "{:?}", tasks[0].error);
         assert_eq!(tasks[1].status, Status::Failed, "{:?}", tasks[1].error);
@@ -324,6 +326,86 @@ fn selected_source_cover_is_previewed_and_downloaded_through_the_queue() {
                     && stream["height"] == 180),
             "{streams}"
         );
+
+        let mut metadata: serde_json::Value =
+            serde_json::from_slice(&fs::read(&info).unwrap()).unwrap();
+        metadata["formats"][0]["url"] = format!("{base}/cover-only-forbidden-media.mp4").into();
+        fs::write(&info, serde_json::to_vec(&metadata).unwrap()).unwrap();
+        let mut cover_only = crate::smoke::options(Mode::Cover);
+        cover_only.advanced.thumbnail_selection = Some(crate::advanced::ThumbnailSelection::Best);
+        cover_only.advanced.thumbnail_choice = selected_picture;
+        let plan = serde_json::to_value(simulate(cover_only.clone()).await.unwrap()).unwrap();
+        let sidecars = plan["rows"][0]["sidecars"].as_array().unwrap();
+        assert_eq!(sidecars.len(), 1, "{plan}");
+        assert_eq!(sidecars[0]["kind"], "cover", "{plan}");
+        assert!(
+            sidecars[0]["name"].as_str().unwrap().ends_with(".png"),
+            "{plan}"
+        );
+        assert_eq!(plan["rows"][0]["files"].as_array().unwrap().len(), 0);
+        assert_eq!(
+            queue.enqueue(vec![item.clone()], cover_only).unwrap().added,
+            1
+        );
+        let tasks = wait_for_finished(&queue).await;
+        assert_eq!(tasks[2].status, Status::Done, "{:?}", tasks[2].error);
+        let selected = queue.output_path(&tasks[2].id).unwrap();
+        assert_eq!(fs::read(selected).unwrap().as_slice(), expected.as_ref());
+
+        let mut all = crate::smoke::options(Mode::Cover);
+        all.advanced.thumbnail_selection = Some(crate::advanced::ThumbnailSelection::All);
+        all.advanced.thumbnail_format = Some(crate::advanced::ThumbnailFormat::Webp);
+        let plan = serde_json::to_value(simulate(all.clone()).await.unwrap()).unwrap();
+        let sidecars = plan["rows"][0]["sidecars"].as_array().unwrap();
+        assert_eq!(sidecars.len(), 2, "{plan}");
+        assert!(sidecars.iter().all(
+            |file| file["kind"] == "cover" && file["name"].as_str().unwrap().ends_with(".webp")
+        ));
+        assert_eq!(queue.enqueue(vec![item.clone()], all).unwrap().added, 1);
+        let tasks = wait_for_finished(&queue).await;
+        assert_eq!(tasks[3].status, Status::Done, "{:?}", tasks[3].error);
+        let gallery = queue.output_path(&tasks[3].id).unwrap();
+        assert!(gallery.is_dir());
+        let saved = fs::read_dir(&gallery)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|file| file.path().extension().is_some_and(|ext| ext == "webp"))
+            .map(|file| fs::read(file.path()).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(saved.len(), 2);
+        assert!(saved.iter().all(|bytes| &bytes[8..12] == b"WEBP"));
+        assert_eq!(fs::read_dir(&gallery).unwrap().count(), 2);
+        let gallery_task = tasks[3].id.clone();
+
+        let best = crate::smoke::options(Mode::Cover);
+        assert_eq!(
+            queue
+                .enqueue(vec![item.clone()], best.clone())
+                .unwrap()
+                .added,
+            1
+        );
+        let tasks = wait_for_finished(&queue).await;
+        assert_eq!(tasks[4].status, Status::Done, "{:?}", tasks[4].error);
+        let best_image = queue.output_path(&tasks[4].id).unwrap();
+        assert_eq!(best_image.extension().unwrap(), "jpg");
+
+        metadata["thumbnails"] = serde_json::json!([]);
+        fs::write(&info, serde_json::to_vec(&metadata).unwrap()).unwrap();
+        assert_eq!(queue.enqueue_again(vec![item], best).unwrap().added, 1);
+        let tasks = wait_for_finished(&queue).await;
+        assert_eq!(tasks[5].status, Status::Failed, "{:?}", tasks[5].error);
+        assert_eq!(tasks[5].error.as_deref(), Some("来源没有可保存的封面"));
+        drop(queue);
+        let queue = Queue::open(&database, settings, tools).unwrap();
+        let restored = queue.finished_task(&gallery_task).unwrap();
+        let inventory =
+            serde_json::to_value(crate::output_inventory::inventory(&restored).unwrap()).unwrap();
+        let files = inventory["files"].as_array().unwrap();
+        assert_eq!(files.len(), 2);
+        assert!(files
+            .iter()
+            .all(|file| file["kind"] == "cover" && file["primary"] == true));
     });
 }
 

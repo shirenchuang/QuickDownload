@@ -558,6 +558,8 @@ pub fn inventory(task: &Task) -> Result<Inventory, String> {
                                 .is_some_and(|(_, found)| extension.eq_ignore_ascii_case(found))
                     }));
             let kind = classify(task, &name, primary);
+            let primary = primary
+                || (task.options.mode == crate::model::Mode::Cover && kind == FileKind::Cover);
             Some(OutputFile {
                 review: review_kind(&kind, &name),
                 kind,
@@ -590,7 +592,8 @@ pub fn inventory(task: &Task) -> Result<Inventory, String> {
         .chain(&task.audio_files)
         .chain(task.subtitle_files.iter().filter(|_| subtitle_primary))
         .any(|name| !files.iter().any(|file| file.name == *name))
-        || (video_extension.is_some() && !files.iter().any(|file| file.primary));
+        || ((video_extension.is_some() || task.options.mode == crate::model::Mode::Cover)
+            && !files.iter().any(|file| file.primary));
     Ok(Inventory {
         directory: location.directory.to_string_lossy().into_owned(),
         files,
