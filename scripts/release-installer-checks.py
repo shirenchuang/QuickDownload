@@ -32,10 +32,15 @@ def source(tag, base):
     except subprocess.CalledProcessError:
         raise ValueError(f'{tag} is outside the selected main branch history.') from None
 
+    version = tag[1:]
+    verify_version(commit, version)
+    print(f'commit={commit}\nversion={version}')
+
+
+def verify_version(commit, version):
     def read(path):
         return git('show', f'{commit}:{path}')
 
-    version = tag[1:]
     lock = json.loads(read('package-lock.json'))
     cargo = tomllib.loads(read('src-tauri/Cargo.toml'))
     cargo_lock = tomllib.loads(read('src-tauri/Cargo.lock'))
@@ -52,8 +57,7 @@ def source(tag, base):
     }
     mismatches = [f'{file} has {value}' for file, value in versions.items() if value != version]
     if mismatches:
-        raise ValueError(f'{tag} version mismatch: ' + ', '.join(mismatches))
-    print(f'commit={commit}\nversion={version}')
+        raise ValueError(f'v{version} version mismatch: ' + ', '.join(mismatches))
 
 
 def checksums(version, directory):
@@ -79,6 +83,13 @@ def checksums(version, directory):
     (directory / 'SHA256SUMS.txt').write_text(''.join(hashes), encoding='utf-8')
 
 
+def preview_checksums(version, directory):
+    commit = git('rev-parse', 'HEAD')
+    verify_version(commit, version)
+    checksums(version, directory)
+    (directory / 'SOURCE-COMMIT.txt').write_text(f'{commit}\n', encoding='ascii')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
@@ -88,12 +99,17 @@ def main():
     manifest = commands.add_parser('checksums')
     manifest.add_argument('version')
     manifest.add_argument('directory', type=Path)
+    preview = commands.add_parser('preview')
+    preview.add_argument('version')
+    preview.add_argument('directory', type=Path)
     args = parser.parse_args()
     try:
         if args.command == 'source':
             source(args.tag, args.base)
-        else:
+        elif args.command == 'checksums':
             checksums(args.version, args.directory)
+        else:
+            preview_checksums(args.version, args.directory)
     except (KeyError, OSError, StopIteration, ValueError) as error:
         parser.exit(1, f'{error}\n')
     except subprocess.CalledProcessError:
