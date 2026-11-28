@@ -3,6 +3,7 @@ import type { FormEvent } from 'react'
 import type { LibraryMatch, LibraryMediaKind, LibraryTaskMatch, MediaDetailsReport, MediaItem } from './api'
 import { api, mediaIdentity, message } from './api'
 import { emptyMediaFilters, mediaFilterMatch, sourceResolution } from './batch-metadata'
+import type { MediaFilters } from './batch-metadata'
 import { compareMedia, knownDuration, mediaSorts } from './batch-order'
 import type { MediaSort } from './batch-order'
 import { LiveBadge } from './MediaDetails'
@@ -47,14 +48,16 @@ function rangeMatch(item: MediaItem, { minDuration, maxDuration, after, before }
   return (duration === null && (minDuration || maxDuration)) || (!date && (after || before)) ? 'unknown' : 'match'
 }
 
-export function BatchSelection({ items, unchecked, sort, libraryKind, onOpenLibraryTask, onSort, onChange, onDetails }: {
+export function BatchSelection({ items, unchecked, sort, mediaFilters, libraryKind, onOpenLibraryTask, onSort, onChange, onMediaFiltersChange, onDetails }: {
   items: MediaItem[]
   unchecked: ReadonlySet<string>
   sort: MediaSort
+  mediaFilters: MediaFilters
   libraryKind?: LibraryMediaKind
   onOpenLibraryTask?: (match: LibraryTaskMatch) => void
   onSort: (sort: MediaSort) => void
   onChange: (unchecked: ReadonlySet<string>) => void
+  onMediaFiltersChange: (filters: MediaFilters) => void
   onDetails: (items: MediaItem[]) => Promise<MediaDetailsReport>
 }) {
   const [platform, setPlatform] = useState('')
@@ -63,7 +66,6 @@ export function BatchSelection({ items, unchecked, sort, libraryKind, onOpenLibr
   const [ranges, setRanges] = useState(emptyRanges)
   const [draft, setDraft] = useState(emptyRanges)
   const [includeUnknown, setIncludeUnknown] = useState(false)
-  const [mediaFilters, setMediaFilters] = useState(emptyMediaFilters)
   const resolutionHint = useId()
   const [lookingUp, setLookingUp] = useState(false)
   const [lookedUp, setLookedUp] = useState<ReadonlySet<string>>(() => new Set())
@@ -255,21 +257,21 @@ export function BatchSelection({ items, unchecked, sort, libraryKind, onOpenLibr
     <details className="batch-ranges">
       <summary>筛选画面、字幕和直播{hasMediaFilters && <span>已应用</span>}</summary>
       <div className="batch-range-form batch-media-filters">
-        <label>最低来源分辨率<select aria-describedby={resolutionHint} value={mediaFilters.quality} onChange={event => setMediaFilters({ ...mediaFilters, quality: event.currentTarget.value })}>
+        <label>最低来源分辨率<select aria-describedby={resolutionHint} value={mediaFilters.quality} onChange={event => onMediaFiltersChange({ ...mediaFilters, quality: event.currentTarget.value })}>
           <option value="">不限</option><option value="480">480p</option><option value="720">720p</option>
           <option value="1080">1080p</option><option value="1440">1440p</option><option value="2160">4K</option>
         </select></label>
-        <VideoOrientationField value={mediaFilters.orientation} onChange={orientation => setMediaFilters({ ...mediaFilters, orientation })} />
-        <label>字幕情况<select value={mediaFilters.captions} onChange={event => setMediaFilters({ ...mediaFilters, captions: event.currentTarget.value })}>
+        <VideoOrientationField value={mediaFilters.orientation} onChange={orientation => onMediaFiltersChange({ ...mediaFilters, orientation })} />
+        <label>字幕情况<select value={mediaFilters.captions} onChange={event => onMediaFiltersChange({ ...mediaFilters, captions: event.currentTarget.value })}>
           <option value="">不限</option><option value="any">有字幕</option><option value="manual">有人工字幕</option>
           <option value="automatic">有自动字幕</option><option value="none">无字幕</option>
         </select></label>
-        <label>直播状态<select value={mediaFilters.live} onChange={event => setMediaFilters({ ...mediaFilters, live: event.currentTarget.value })}>
+        <label>直播状态<select value={mediaFilters.live} onChange={event => onMediaFiltersChange({ ...mediaFilters, live: event.currentTarget.value })}>
           <option value="">不限</option><option value="ondemand">点播或回放</option>
           <option value="live">直播中或待开播</option><option value="recorded">直播回放</option>
         </select></label>
         <p className="field-hint batch-resolution-hint" id={resolutionHint}>按画面较短的一边筛选。1080×1920 的竖屏视频计为 1080p。</p>
-        {hasMediaFilters && <button className="secondary-button" type="button" onClick={() => setMediaFilters(emptyMediaFilters)}>清除媒体筛选</button>}
+        {hasMediaFilters && <button className="secondary-button" type="button" onClick={() => onMediaFiltersChange(emptyMediaFilters)}>清除媒体筛选</button>}
       </div>
     </details>
     {(visible.length !== items.length || hasRanges || hasMediaFilters || terms.length > 0) && <div className="batch-match-count">

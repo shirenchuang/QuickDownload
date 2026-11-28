@@ -14,6 +14,7 @@ import { parseSchedule, scheduleInputValue, SchedulePicker } from './SchedulePic
 import { RetryTime, useRetryClock } from './RetryTime'
 import { hasSelectedSubtitles, SubtitlePicker } from './SubtitlePicker'
 import { BatchSelection } from './BatchSelection'
+import { emptyMediaFilters } from './batch-metadata'
 import { assignRandomRanks, batchOrderLabels, mediaSorts, orderBatch } from './batch-order'
 import type { BatchOrder, MediaSort } from './batch-order'
 import { ClipEditor, LinkClipSuggestions } from './ClipEditor'
@@ -220,6 +221,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
     : { ...defaultOptions, mode: items.length === 1 && knownAudioOnly(items[0]) ? 'audio' : 'video', quality: initialQuality(items) })
   const [activePreset, setActivePreset] = useState(() => recovery ? '' : initialPreset?.id ?? '')
   const [unchecked, setUnchecked] = useState<ReadonlySet<string>>(() => new Set(planEdit?.unchecked ?? restoredDraft?.unchecked))
+  const [batchMediaFilters, setBatchMediaFilters] = useState(emptyMediaFilters)
   const [mediaSort, setMediaSort] = useState<MediaSort>(restoredDraft?.mediaSort ?? 'original')
   const [batchOrder, setBatchOrder] = useState<BatchOrder>(restoredDraft?.batchOrder ?? 'original')
   const [randomRanks, setRandomRanks] = useState<ReadonlyMap<string, number>>(() => new Map(restoredDraft?.randomRanks))
@@ -450,6 +452,9 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
   const mediaAudioPreference = target.kind === 'sidecars' ? undefined : audioPreference
   const mediaVideoPreference = choosingVideo ? videoCodecPreference : undefined
   const manualVideo = Boolean(advanced?.formatSelector?.trim())
+  const minimumSourceResolution = Number(batchMediaFilters.quality)
+  const batchQualityCapped = !single && selected.length > 0 && choosingVideo && !manualVideo &&
+    cap !== null && cap < minimumSourceResolution
   const videoSummary: ReturnType<typeof videoDownloadSummary> = single && !hlsSections.length
     ? videoDownloadSummary(items[0], { quality: cap, selector: advanced?.formatSelector?.trim(), multistreams: advanced?.audioMultistreams })
     : { sound: manualVideo ? '已指定下载格式' : '自动保留可用声音' }
@@ -862,6 +867,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
           </label>}
         </> : (
           <BatchSelection items={items} unchecked={unchecked} sort={mediaSort} onSort={setMediaSort} onDetails={loadDetails}
+            mediaFilters={batchMediaFilters} onMediaFiltersChange={setBatchMediaFilters}
             onOpenLibraryTask={onOpenLibraryTask}
             libraryKind={libraryKind === 'sidecars' ? undefined : libraryKind} onChange={next => {
             setUnchecked(next)
@@ -1272,6 +1278,12 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
         </details>
       </div>
       <div className="inspector-footer">
+        {batchQualityCapped && <div className="output-note batch-quality-note" data-warning="true">
+          <Icon name="alert" tiny />
+          <span role="status">来源筛选最低 {qualityLabel(minimumSourceResolution)}，本次下载最高 {qualityLabel(cap)}。</span>
+          <button className="media-link-button" type="button" disabled={enqueueing}
+            onClick={() => useQuality(null)}>改用最高可用</button>
+        </div>}
         {needsHlsRange && <div className="replacement-range">
           <p className="field-hint">原任务选择了 HLS 分段。请重新勾选分段，或确认使用新链接当前的下载范围。</p>
           <Check label="使用新链接当前的下载范围" checked={confirmedHlsRange} disabled={enqueueing} onChange={setConfirmedHlsRange} />
