@@ -358,7 +358,7 @@ h1 { font: 730 32px/1.22 var(--title-font); letter-spacing: -.036em; }
 .task-actions :is(.task-play-button, .task-transcribe-button) { gap: 4px; padding: 5px 8px; white-space: nowrap; }
 .task-actions .task-play-button { color: var(--accent); }
 .task-actions .prioritize-button .icon { transform: rotate(-90deg); }
-.recording-duration, .task-schedule, .task-size-summary, .task-rate-limit { grid-column: 2 / -1; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.recording-duration, .task-schedule, .task-size-summary, .task-rate-limit, .task-held-progress { grid-column: 2 / -1; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .task-rate-limit { display: flex; align-items: center; gap: 5px; color: #76511f; }
 .task-network-retry { flex-wrap: wrap; }
 .task-destination-wait { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 4px 8px; min-width: 0; color: #76511f; font-size: 11px; }

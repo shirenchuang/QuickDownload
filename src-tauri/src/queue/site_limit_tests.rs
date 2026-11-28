@@ -2,6 +2,46 @@ use super::*;
 use crate::smoke::options;
 
 #[test]
+fn queue_reports_expired_site_limit_during_a_recovery_probe() {
+    let root = tempfile::tempdir().unwrap();
+    let queue = tests::paused_queue(root.path());
+    let first = tests::media(1);
+    let site = site_limits::site_for_url(&first.url).unwrap();
+    queue
+        .enqueue(vec![first, tests::media(2)], options(Mode::Video))
+        .unwrap();
+    {
+        let mut runtime = queue.state.lock().unwrap();
+        let mut next = runtime.snapshot.clone();
+        let now = now_seconds();
+        site_limits::record(&mut next.site_limits, &site, now - 130);
+        next.paused = false;
+        for task in &mut next.tasks {
+            // Keep the tasks queued while checking UI state without issuing downloads.
+            task.scheduled_at = Some(now + 3600);
+        }
+        runtime.commit(next).unwrap();
+    }
+
+    let (revision, before, _) = queue.snapshot_update(None);
+    assert!(!before.unwrap().tasks[0].waiting_for_site_recovery);
+    let probe = queue.begin_site_probe(site).unwrap();
+    let (_, checking, _) = queue.snapshot_update(Some(revision));
+    let tasks = checking.unwrap().tasks;
+    assert!(tasks.iter().all(|task| task.waiting_for_site_recovery));
+    queue.action(&tasks[0].id, "pause").unwrap();
+    let (revision, paused, _) = queue.snapshot_update(None);
+    let tasks = paused.unwrap().tasks;
+    assert_eq!(tasks[0].status, Status::Paused);
+    assert!(!tasks[0].waiting_for_site_recovery);
+    assert!(tasks[1].waiting_for_site_recovery);
+
+    drop(probe);
+    let (_, after, _) = queue.snapshot_update(Some(revision));
+    assert!(!after.unwrap().tasks[1].waiting_for_site_recovery);
+}
+
+#[test]
 #[ignore = "requires bundled tools and the local transfer fixture"]
 fn priority_selection_runs_in_queue_order_when_the_site_slot_frees() {
     tauri::async_runtime::block_on(async {

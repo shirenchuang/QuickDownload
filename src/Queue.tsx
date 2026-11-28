@@ -36,10 +36,21 @@ const BatchRetryDialog = lazy(() => import('./BatchRetryDialog'))
 const PendingPresetDialog = lazy(() => import('./PendingPresetDialog'))
 const QueuedTranscriptionDialog = lazy(() => import('./QueuedTranscriptionDialog'))
 
+function activeSiteLimit(task: Task, now: number) {
+  return !task.publishPending && task.rateLimitedUntil != null && task.rateLimitedUntil > now ? task.rateLimitedUntil : undefined
+}
+
+function activeNetworkRetry(task: Task, now: number) {
+  return !task.publishPending && task.status === 'waiting' && task.networkRetry && task.networkRetry.at > now ? task.networkRetry : undefined
+}
+
 const filters = [
   { id: 'all', label: '全部', matches: (_task: Task) => true },
   { id: 'active', label: '进行中', matches: (task: Task) => task.status === 'downloading' || task.status === 'processing' },
   { id: 'waiting', label: '待下载', matches: (task: Task) => task.status === 'waiting' || task.status === 'paused' },
+  { id: 'recovery', label: '等待恢复', matches: (task: Task, now: number) => task.status === 'waiting' && Boolean(
+    task.waitingForDestination || task.waitingForSiteRecovery || activeSiteLimit(task, now) || activeNetworkRetry(task, now),
+  ) },
   { id: 'attention', label: '需处理', matches: needsTaskAttention },
   { id: 'archived', label: '归档跳过', matches: (task: Task) => task.status === 'archived' },
   { id: 'done', label: '已完成', matches: (task: Task) => task.status === 'done' },
@@ -215,7 +226,7 @@ function canConfigureQueuedTranscription(task: Task) {
 
 const networkRetryLabels = { connection: '连接中断', timeout: '连接超时', serviceUnavailable: '服务暂不可用' }
 
-function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, onOutputs, onPlay, onTranscribe, onMove, onChangePreset, onConfigureTranscription, opening, playDisabled, planned, canPrioritize, onEditSchedule, limitedUntil, retry, batchStopped, pendingMergeInputs = 0, selection, transcriptionStatus, onTranscriptionProgress, onVersions }:
+function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, onOutputs, onPlay, onTranscribe, onMove, onChangePreset, onConfigureTranscription, opening, playDisabled, planned, canPrioritize, onEditSchedule, limitedUntil, retry, batchStopped, queuePaused, pendingMergeInputs = 0, selection, transcriptionStatus, onTranscriptionProgress, onVersions }:
   Omit<Props, 'tasks' | 'busy'> & {
     task: Task; busy: boolean; planned?: boolean; canPrioritize?: boolean; onEditSchedule?: () => void;
     onOutputs?: () => void; onPlay?: () => void; onTranscribe?: () => void; opening?: boolean; playDisabled?: boolean; pendingMergeInputs?: number
@@ -224,6 +235,7 @@ function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, onOutput
     limitedUntil?: number; selection?: { checked: boolean; onChange: (checked: boolean) => void }
     retry?: Task['networkRetry']
     batchStopped?: boolean
+    queuePaused?: boolean
   }) {
   const { label, tint } = statuses[task.status]
   const badge = statuses[task.status]
@@ -233,10 +245,14 @@ function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, onOutput
   const merging = task.status === 'processing' && Boolean(task.batchMerge)
   const waitingForSite = task.status === 'waiting' && limitedUntil !== undefined
   const waitingForDestination = task.status === 'waiting' && task.waitingForDestination
-  const waitingForSiteSlot = task.status === 'waiting' && !batchStopped && !planned && !waitingForSite &&
+  const waitingForSiteRecovery = task.status === 'waiting' && !waitingForSite && !waitingForDestination && task.waitingForSiteRecovery
+  const waitingForSiteSlot = task.status === 'waiting' && !batchStopped && !planned && !waitingForSite && !waitingForSiteRecovery &&
     !waitingForDestination && !retry && task.waitingForSiteDownloadLimit
+  const resumeScope = batchStopped && queuePaused ? '队列和批次' : batchStopped ? '批次' : queuePaused ? '队列' : null
   const retryAt = retry && Math.max(retry.at, task.scheduledAt ?? 0)
   const progress = task.progress === null ? null : Math.min(100, Math.max(0, task.progress))
+  const progressBeforeWait = task.publishPending ? '成品已暂存，等待保存' :
+    progress != null && progress >= 1 ? `上次下载进度 ${Math.floor(progress)}%` : null
   const canRemove = task.status === 'waiting' || task.status === 'paused' || task.status === 'failed' || task.status === 'archived' || task.status === 'limited' || task.status === 'filtered'
   const proceed = task.sizeResult?.scope === 'output' ? '仍然保存成品' : '忽略大小限制并重试'
   const name = task.item.title
@@ -272,14 +288,15 @@ function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, onOutput
         </div>
       </div>
       <div className="task-actions">
-        <span className="task-badge" data-color={waitingForDestination || waitingForSite || retry || batchStopped ? 'amber' : tint}>
+        <span className="task-badge" data-color={waitingForDestination || waitingForSite || waitingForSiteRecovery || retry || batchStopped ? 'amber' : tint}>
           {batchStopped ? <Icon name="pause" /> : waitingForDestination ? <Icon name="folder" /> : 'icon' in badge && <Icon name={badge.icon} />}
-          {recording ? '录制中' : batchStopped ? '批次暂停' : waitingForDestination ? '等待保存位置' : waitingForSite ? '站点限流' : retry ? '等待网络重试' : planned ? '已计划' : waitingForSiteSlot ? '等待同站下载' : task.status === 'processing' ? processingLabel(task) :
+          {recording ? '录制中' : batchStopped ? '批次暂停' : waitingForDestination ? '等待保存位置' : waitingForSite ? '站点限流' :
+            waitingForSiteRecovery ? '等待站点恢复' : retry ? '等待网络重试' : planned ? '已计划' : waitingForSiteSlot ? '等待同站下载' : task.status === 'processing' ? processingLabel(task) :
             task.batchMerge && task.status === 'failed' ? '合并失败' : label}
         </span>
         {recording && <button type="button" className="secondary-button finish-recording" aria-label={'结束并保存 ' + name}
           disabled={busy} onClick={() => onAction(task.id, 'finish_recording')}>结束并保存</button>}
-        {((transferring && !recording) || merging || waitingForSite || retry || waitingForDestination || waitingForSiteSlot) && <button type="button" className="icon-button" title="暂停" aria-label={'暂停 ' + name} disabled={busy} onClick={() => onAction(task.id, 'pause')}><Icon name="pause" /></button>}
+        {((transferring && !recording) || merging || waitingForSite || waitingForSiteRecovery || retry || waitingForDestination || waitingForSiteSlot) && <button type="button" className="icon-button" title="暂停" aria-label={'暂停 ' + name} disabled={busy} onClick={() => onAction(task.id, 'pause')}><Icon name="pause" /></button>}
         {task.status === 'paused' && <button type="button" className="icon-button" title="继续" aria-label={'继续 ' + name} disabled={busy} onClick={() => onAction(task.id, 'resume')}><Icon name="play" /></button>}
         {task.status === 'paused' && onRestart && canRestartTask(task) && <button type="button" className="icon-button"
           title="从头下载" aria-label={'从头下载 ' + name} disabled={busy} onClick={() => onRestart(task)}><Icon name="retry" /></button>}
@@ -314,6 +331,8 @@ function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, onOutput
           {recording && recordingLimit && ` / ${recordingLimit}`}</div>}
       {!recording && (transferring || task.status === 'waiting') && recordingLimit &&
         <div className="recording-duration">录到 {recordingLimit} 自动保存</div>}
+      {(task.status === 'waiting' || task.status === 'paused') && progressBeforeWait &&
+        <div className="task-held-progress">{progressBeforeWait}</div>}
       {task.status === 'waiting' && task.scheduledAt != null &&
         <div className="task-schedule">
           <span>计划开始 <time dateTime={new Date(task.scheduledAt * 1000).toISOString()}>{displaySchedule(task.scheduledAt)}</time></span>
@@ -322,13 +341,15 @@ function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, onOutput
         </div>}
       {limitedUntil !== undefined && <div className="task-rate-limit">
         <Icon name="clock" tiny />
-        <span>{waitingForSite && task.rateLimitRetryUsed ? '自动重试最早于' : '同站点任务最早于'}{' '}
-          <time dateTime={new Date(limitedUntil * 1000).toISOString()}>{displaySchedule(limitedUntil)}</time>{' '}
-          {waitingForSite && task.rateLimitRetryUsed ? '开始' : '继续'}</span>
+        <span>站点限流等待至 <time dateTime={new Date(limitedUntil * 1000).toISOString()}>{displaySchedule(limitedUntil)}</time>
+          {waitingForSite && resumeScope ? `，还需继续${resumeScope}` : waitingForSite && task.rateLimitRetryUsed ? '，已安排自动重试' : ''}</span>
       </div>}
-      {retry && retryAt !== undefined && !waitingForSite && !waitingForDestination && <div className="task-rate-limit task-network-retry">
+      {waitingForSiteRecovery && <div className="task-rate-limit">
+        <Icon name="clock" tiny /><span>同站正在检查是否恢复，检查结束后再安排此任务。</span>
+      </div>}
+      {retry && retryAt !== undefined && !waitingForSite && !waitingForSiteRecovery && !waitingForDestination && <div className="task-rate-limit task-network-retry">
         <Icon name="clock" tiny />
-        {batchStopped ? <span>{networkRetryLabels[retry.reason]} · 批次继续后重试</span> : <>
+        {resumeScope ? <span>{networkRetryLabels[retry.reason]} · {resumeScope}继续后重试</span> : <>
           <span>{networkRetryLabels[retry.reason]} · 第 {retry.attempt} 次自动重试最早于{' '}
             <time dateTime={new Date(retryAt * 1000).toISOString()}>{displaySchedule(retryAt, true)}</time></span>
           {!planned && <button type="button" className="media-link-button" aria-label={'立即重试 ' + name} disabled={busy}
@@ -336,7 +357,7 @@ function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, onOutput
         </>}
       </div>}
       {waitingForDestination && <div className="task-destination-wait">
-        <span>{batchStopped ? '保存位置暂不可用' : '保存位置恢复后自动继续'}</span>
+        <span>{resumeScope ? '保存位置暂不可用' : '保存位置恢复后自动继续'}</span>
         <code title={task.destination}>{task.destination}</code>
         {onMove && <button type="button" className="media-link-button" aria-label={'更换保存位置 ' + name}
           disabled={busy} onClick={onMove}>更换保存位置</button>}
@@ -419,7 +440,7 @@ function useCompletionActions(props: Props, options: CompletionProps, media: Tas
   return { renderTask, dialogs, showAutomatic: background.showAutomatic, openBatchTranscription: () => setTranscribing({}) }
 }
 
-export function Queue({ filter, onFilter, query, onQuery, searchRef, onReschedule, downloadBatches, onResumeBatch, batchScope, onBatchScope, intakeActive,
+export function Queue({ filter, onFilter, query, onQuery, searchRef, onReschedule, downloadBatches, onResumeBatch, batchScope, onBatchScope, intakeActive, queuePaused,
   subscriptionId, libraryTask, onCloseLibraryTask, onApplySelection, onApplyGuidedRetries, selectionLocked, onMoveTasks, onPendingUpdated, presets,
   transcription, transcriptionAvailable, onTranscriptionConfigured, onPlayError, ...props }:
   Props & SearchProps & CompletionProps & { filter: Filter; onFilter: (filter: Filter) => void; onReschedule: (id: string, at: number) => Promise<void>
@@ -429,7 +450,7 @@ export function Queue({ filter, onFilter, query, onQuery, searchRef, onReschedul
     libraryTask?: LibraryTaskMatch; onCloseLibraryTask: () => void;
     onApplySelection: (ids: string[], action: QueueSelectionAction) => Promise<void>
     onApplyGuidedRetries: (requests: GuidedRetryRequest[]) => Promise<GuidedRetryResult>; selectionLocked: boolean;
-    onMoveTasks: (tasks: Task[]) => void; onPendingUpdated: () => Promise<void>; presets: DownloadPreset[]; intakeActive: boolean }) {
+    onMoveTasks: (tasks: Task[]) => void; onPendingUpdated: () => Promise<void>; presets: DownloadPreset[]; intakeActive: boolean; queuePaused: boolean }) {
   const [editing, setEditing] = useState<Task | null>(null)
   const [resuming, setResuming] = useState<string>()
   const [selection, setSelection] = useState<Set<string> | null>(null)
@@ -455,14 +476,12 @@ export function Queue({ filter, onFilter, query, onQuery, searchRef, onReschedul
   const scopedBatch = batchScope ? downloadBatches?.[batchScope] : undefined
   const finishedIds = new Set(props.tasks.filter(task => task.status === 'done').map(task => task.id))
   const pending = (task: Task) => task.batchMerge?.inputs.filter(id => !finishedIds.has(id)).length ?? 0
-  const activeSiteLimit = (task: Task) => task.rateLimitedUntil != null && task.rateLimitedUntil > now ? task.rateLimitedUntil : undefined
-  const activeNetworkRetry = (task: Task) => task.status === 'waiting' && task.networkRetry && task.networkRetry.at > now ? task.networkRetry : undefined
   const firstWaiting = queued.find(task => task.status === 'waiting')
   const canPrioritizeWaiting = (task: Task) => {
     const batch = task.batchId ? downloadBatches?.[task.batchId] : undefined
     return task.status === 'waiting' && !batch?.stopOnArchive && !batch?.stopOnFiltered &&
-      !batchStopped(task) && pending(task) === 0 && !activeSiteLimit(task) && !activeNetworkRetry(task) &&
-      !task.waitingForDestination && (task.scheduledAt == null || task.scheduledAt <= now)
+      !batchStopped(task) && pending(task) === 0 && !activeSiteLimit(task, now) && !activeNetworkRetry(task, now) &&
+      !task.waitingForDestination && !task.waitingForSiteRecovery && (task.scheduledAt == null || task.scheduledAt <= now)
   }
   const matchesSearch = taskSearchMatcher(query)
   const matching = scopedQueue.filter(task => (!scopedBatch || task.batchId === batchScope) && matchesSearch(task))
@@ -477,7 +496,8 @@ export function Queue({ filter, onFilter, query, onQuery, searchRef, onReschedul
   const recent = filter === 'all' ? completed[0] : undefined
   const visiblePausedBatches = pausedBatches.filter(({ id }) =>
     (!scopedBatch || id === batchScope) && (!subscriptionId || scopedQueue.some(task => task.batchId === id)))
-  const shown = filter === 'done' ? [] : matching.filter(filters.find(item => item.id === filter)!.matches)
+  const currentFilter = filters.find(item => item.id === filter)!
+  const shown = filter === 'done' ? [] : matching.filter(task => currentFilter.matches(task, now))
   const selectable = shown.filter(task => selectionActions.some(action => action.matches(task)) ||
     (transcriptionAvailable && canConfigureQueuedTranscription(task)))
   const selectableIds = new Set(selectable.map(task => task.id))
@@ -558,7 +578,7 @@ export function Queue({ filter, onFilter, query, onQuery, searchRef, onReschedul
       }} onRestart={props.onRestart && (() => {
         if (inLibrary) onCloseLibraryTask()
         props.onRestart?.(task)
-      })} onReveal={props.onReveal} planned={planned} limitedUntil={activeSiteLimit(task)} retry={activeNetworkRetry(task)} batchStopped={stopped}
+      })} onReveal={props.onReveal} planned={planned} limitedUntil={activeSiteLimit(task, now)} retry={activeNetworkRetry(task, now)} batchStopped={stopped} queuePaused={queuePaused}
       pendingMergeInputs={pending(task)} canPrioritize={!taskSelection && firstWaiting?.id !== task.id && canPrioritizeWaiting(task)}
       onEditSchedule={() => setEditing(task)} onMove={canMoveTask(task) ? () => {
         if (inLibrary) onCloseLibraryTask()
@@ -580,7 +600,7 @@ export function Queue({ filter, onFilter, query, onQuery, searchRef, onReschedul
             onFilter(item.id)
           }}>
             {item.label} <span className="count">{item.id === 'done' ? completed.length :
-              item.id === 'all' ? matching.length + completed.length : matching.filter(item.matches).length}</span>
+              item.id === 'all' ? matching.length + completed.length : matching.filter(task => item.matches(task, now)).length}</span>
           </button>
         ))}
       </div>
@@ -653,7 +673,7 @@ export function Queue({ filter, onFilter, query, onQuery, searchRef, onReschedul
       label="已完成任务" empty={query.trim() ? '没有符合搜索条件的已完成任务。' : '完成下载后，成品会显示在这里。'}
       renderTask={completion.renderTask} /> :
       (shown.length > 0 || !recent) && <TaskPages key={JSON.stringify([filter, query, scopedBatch ? batchScope : null, priorityMoves])} tasks={shown}
-      empty={query.trim() ? '没有符合搜索条件的任务。' : filter === 'all' ? scopedBatch ? '这批任务已处理完毕。' :
+      empty={query.trim() ? '没有符合搜索条件的任务。' : filter === 'recovery' ? '当前范围没有等待恢复的任务。' : filter === 'all' ? scopedBatch ? '这批任务已处理完毕。' :
         subscriptionId ? '此订阅暂无排队任务。' : <TaskEmpty view="queue" intakeActive={intakeActive} /> : '这个筛选下没有任务。'}
       renderTask={task => renderQueuedTask(task)} />}
     {libraryTask && (libraryTask.status === 'saved' && matchedTask?.status === 'done' ?

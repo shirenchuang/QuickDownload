@@ -839,6 +839,12 @@ pub struct Task {
     pub rate_limited_until: Option<u64>,
     #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub waiting_for_site_download_limit: Option<usize>,
+    #[serde(
+        default,
+        skip_deserializing,
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub waiting_for_site_recovery: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub rate_limit_retry_used: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]

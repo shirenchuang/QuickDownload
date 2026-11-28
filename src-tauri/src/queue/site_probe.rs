@@ -134,6 +134,9 @@ impl Queue {
             .get(&site)
             .map(|limit| limit.until);
         *runtime.active_probes.entry(site.clone()).or_default() += 1;
+        if recovery_deadline.is_some() {
+            runtime.revision += 1;
+        }
         if let Some(id) = &subscription_id {
             runtime.checking_subscriptions.insert(id.clone());
         }
@@ -193,6 +196,9 @@ impl Drop for SiteProbe {
         }
         let should_wake = self.recovery_deadline.is_some()
             || runtime.snapshot.site_limits.contains_key(&self.site);
+        if should_wake {
+            runtime.revision += 1;
+        }
         drop(runtime);
         if should_wake {
             self.queue.kick();
