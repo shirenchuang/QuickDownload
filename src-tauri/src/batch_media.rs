@@ -58,6 +58,24 @@ pub(crate) fn discover_from(
     ids: Vec<String>,
     media: impl Fn(&Task) -> Result<(Vec<String>, bool), String>,
 ) -> Result<Discovery, String> {
+    discover_named(queue, ids, media, "可用的音视频主成品")
+}
+
+pub(crate) fn discover_subtitles(queue: &Queue, ids: Vec<String>) -> Result<Discovery, String> {
+    discover_named(
+        queue,
+        ids,
+        |task| output_inventory::untranslated_subtitles(task).map(|names| (names, false)),
+        "可翻译的未处理字幕",
+    )
+}
+
+fn discover_named(
+    queue: &Queue,
+    ids: Vec<String>,
+    media: impl Fn(&Task) -> Result<(Vec<String>, bool), String>,
+    empty: &str,
+) -> Result<Discovery, String> {
     if !(1..=INPUT_LIMIT).contains(&ids.len()) {
         return Err(format!("请选择 1 到 {INPUT_LIMIT} 个历史任务。"));
     }
@@ -74,7 +92,7 @@ pub(crate) fn discover_from(
         };
         match media(&task) {
             Ok((names, _)) if names.is_empty() => {
-                warnings.push(format!("「{}」没有可用的音视频主成品。", task.item.title));
+                warnings.push(format!("「{}」没有{empty}。", task.item.title));
             }
             Ok((names, missing)) => {
                 if missing {
