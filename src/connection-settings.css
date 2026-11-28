@@ -66,6 +66,22 @@
   white-space: nowrap;
 }
 
+.website-recovery .website-recovery-form {
+  gap: 10px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.website-recovery .website-login legend {
+  max-width: 100%;
+  font: 650 13px var(--mono-font);
+  overflow-wrap: anywhere;
+}
+
+.website-recovery .detail-name { margin-bottom: 12px; }
+.website-recovery .dialog-actions { flex-wrap: wrap; margin-top: 4px; }
+
 .connection-tuning summary {
   width: fit-content;
   color: var(--muted);

@@ -7,6 +7,8 @@ import type { Aria2InstallProgress, GuidedRetryRequest } from './api'
 import type { BatchImport, DownloadOptions, EnqueuePreferences, EnqueueResult, ExternalLink, LibraryTaskMatch, LinkAnalysis, LinkFailure, MediaItem, PlaylistPageInfo, QueueSelectionAction, Settings as SettingsValue, Snapshot, SourceInfoImport, SubscriptionOrigin, Task, TaskAction, TaskFileResult, TaskProgress, Tools, WorkbookPreview } from './api'
 import { AnalysisFailures } from './AnalysisFailures'
 import { VideoPasswordDialog } from './VideoPasswordDialog'
+import { WebsiteRecoveryDialog } from './WebsiteRecoveryDialog'
+import type { WebsiteSetting } from './connection'
 import { ReplacementSourceDialog } from './ReplacementSourceDialog'
 import { replacementSettings } from './retry-suggestion'
 import { BatchWorkbookPicker } from './BatchWorkbookPicker'
@@ -47,6 +49,8 @@ const navigation = [
   { view: 'settings', label: '设置', icon: 'settings' },
 ] as const
 type View = typeof navigation[number]['view']
+type WebsiteRecovery = { url: string; label: string; field: WebsiteSetting['kind'] } &
+  ({ target: 'task'; id: string } | { target: 'link'; position: number; revision: number })
 const playlistIdentity = (playlist: PlaylistPageInfo) => playlist.sourceUrl
 
 function updateTaskProgress(tasks: Task[], progress?: TaskProgress[]) {
@@ -128,12 +132,13 @@ export function App() {
   const [recoveryTask, setRecoveryTask] = useState<{ task: Task; options: DownloadOptions; note?: string; replacement?: MediaItem } | null>(null)
   const [replacementTask, setReplacementTask] = useState<Task | null>(null)
   const [retryError, setRetryError] = useState('')
+  const [websiteRecovery, setWebsiteRecovery] = useState<WebsiteRecovery>()
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set())
   const [queueBusy, setQueueBusy] = useState(false)
   const [toast, setToast] = useState<{ text: string; error: boolean } | null>(null)
   const [focusLink, setFocusLink] = useState(false)
   const [focusSearch, setFocusSearch] = useState(false)
-  const [focusSettings, setFocusSettings] = useState<'login' | 'network' | 'extension' | 'wechat'>()
+  const [focusSettings, setFocusSettings] = useState<'login' | 'extension' | 'wechat'>()
   const [extractorCatalog, setExtractorCatalog] = useState<{ url?: string; failure?: LinkFailure }>()
   const [loginSite, setLoginSite] = useState<string>()
   const [wechatSetup, setWeChatSetup] = useState<{ url: string; failure: LinkFailure; revision: number }>()
@@ -264,9 +269,7 @@ export function App() {
   useEffect(() => {
     if (view === 'settings' && focusSettings && snapshot) {
       const control = focusSettings === 'extension' ? document.getElementById('export-browser-extension') :
-        focusSettings === 'login' ? document.getElementById('website-login') :
-        focusSettings === 'wechat' ? document.getElementById('wechat-share-link') :
-        document.getElementById('website-network') ?? document.getElementById('default-network')
+        focusSettings === 'login' ? document.getElementById('website-login') : document.getElementById('wechat-share-link')
       if (focusSettings === 'wechat') control?.closest('details')?.setAttribute('open', '')
       control?.focus({ preventScroll: true })
       control?.scrollIntoView({ block: 'center' })
@@ -1071,12 +1074,35 @@ export function App() {
     }
   }
 
-  async function openWebsiteSettings(url?: string | null, field: 'login' | 'network' = 'login') {
+  async function openWebsiteSettings(url?: string | null) {
     const site = url ? await api.resolveLoginSite(url).catch(() => undefined) : undefined
     setLoginSite(site)
-    setFocusSettings(field)
+    setFocusSettings('login')
     setReturnToQueueAfterSettings(true)
     setView('settings')
+  }
+
+  function editWebsiteForTask(task: Task, field: WebsiteSetting['kind']) {
+    setWebsiteRecovery({ target: 'task', id: task.id, url: task.item.url, label: task.item.title, field })
+  }
+
+  async function saveWebsiteRecovery(site: string, setting: WebsiteSetting, retry: boolean) {
+    if (!websiteRecovery) return
+    await api.saveWebsiteSetting(site, setting)
+    await refresh()
+    setWebsiteRecovery(undefined)
+    if (retry && websiteRecovery.target === 'task') {
+      void taskAction(websiteRecovery.id, 'retry')
+      return
+    }
+    if (retry && websiteRecovery.target === 'link' && websiteRecovery.revision === analysisRevision.current) {
+      const failure = failures.find(row => row.position === websiteRecovery.position)
+      if (failure && (failure.rateLimitedUntil ?? 0) <= Math.floor(Date.now() / 1000)) {
+        void retryLinks([failure])
+        return
+      }
+    }
+    notify('网站设置已保存')
   }
 
   function transcriptionInstalled(transcription: TranscriptionSettingsValue) {
@@ -1136,11 +1162,14 @@ export function App() {
     }
   }
 
-  const loginRecovery = warnings.some(warning => warning.includes('「设置 → 网络与登录」'))
+  const loginRecovery = !failures.some(failure => failure.loginSettings) &&
+    warnings.some(warning => warning.includes('「设置 → 网络与登录」'))
   const [recoveryUrl] = loginRecovery ? linksInText(link) : []
   const tasks = snapshot?.tasks ?? []
   const failedTask = taskError && (tasks.find(task => task.id === taskError.id) ?? taskError)
   const taskRetryAt = failedTask?.rateLimitedUntil ?? undefined
+  const recoveryRetryAt = websiteRecovery?.target === 'task' ? taskRetryAt :
+    websiteRecovery && failures.find(row => row.position === websiteRecovery.position)?.rateLimitedUntil
   const retryNow = useRetryClock([taskRetryAt])
   const waitingForSite = taskRetryAt !== undefined && taskRetryAt > retryNow
   const activeBatch = batchScope ? snapshot?.downloadBatches?.[batchScope] : undefined
@@ -1346,7 +1375,10 @@ export function App() {
               </div>}
               <AnalysisFailures failures={failures} urls={analysisInputs} retrying={retryingLinks}
                 disabled={analyzing || enqueueing || loadingPlaylist !== null} onRetry={entries => void retryLinks(entries)}
-                onOpen={url => void openSourcePage(url)} onSettings={url => void openWebsiteSettings(url)}
+                onOpen={url => void openSourcePage(url)} onSettings={(url, failure) => setWebsiteRecovery({
+                  target: 'link', url, field: 'login', label: analysisInputs.length === 1 ? '当前链接' : `第 ${failure.position} 条链接`,
+                  revision: analysisRevision.current, position: failure.position,
+                })}
                 onExtension={() => { setFocusSettings('extension'); setView('settings') }}
                 onCheckSite={(url, failure) => setExtractorCatalog({ url, failure })}
                 onVideoPassword={(url, failure) => {
@@ -1509,7 +1541,10 @@ export function App() {
         setPasswordPrompt(null)
         passwordPrompt.retry?.()
       }} />}
-    {taskError && !restartTask && !passwordPrompt && <Modal title={taskError.batchMerge ? '合并失败' : taskError.status === 'filtered' ? '筛选跳过' : '下载失败'} onClose={() => setTaskError(null)}>
+    {websiteRecovery && <WebsiteRecoveryDialog url={websiteRecovery.url} label={websiteRecovery.label}
+      field={websiteRecovery.field} task={websiteRecovery.target === 'task'} retryAt={recoveryRetryAt}
+      initial={snapshot?.settings.connection} onClose={() => setWebsiteRecovery(undefined)} onSave={saveWebsiteRecovery} />}
+    {taskError && !restartTask && !passwordPrompt && !websiteRecovery && <Modal title={taskError.batchMerge ? '合并失败' : taskError.status === 'filtered' ? '筛选跳过' : '下载失败'} onClose={() => setTaskError(null)}>
       <p className="detail-name">{taskError.item.title}</p>
       <p className="detail-text">{taskError.error || '可以重试这个任务。'}</p>
       {waitingForSite && <p className="diagnostic-recovery" role="status"><RetryTime until={taskRetryAt} /></p>}
@@ -1524,15 +1559,8 @@ export function App() {
           url: taskError.item.url, label: taskError.item.title, retry: () => void taskAction(taskError.id, 'retry'),
         })}
         onReplaceSource={taskError.batchMerge || taskError.outputPath ? undefined : () => chooseReplacementSource(taskError)}
-        onLoginSettings={() => {
-          const url = taskError.item.url
-          setTaskError(null)
-          void openWebsiteSettings(url)
-        }} onNetworkSettings={() => {
-          const url = taskError.item.url
-          setTaskError(null)
-          void openWebsiteSettings(url, 'network')
-        }} />}
+        onLoginSettings={() => editWebsiteForTask(taskError, 'login')}
+        onNetworkSettings={() => editWebsiteForTask(taskError, 'network')} />}
       {taskError.status === 'filtered' && <div className="dialog-actions">
         {!taskError.outputPath && <button className="secondary-button" type="button" disabled={busy.has(taskError.id) || enqueueing}
           onClick={() => chooseReplacementSource(taskError)}><Icon name="link" tiny />更换下载链接</button>}
