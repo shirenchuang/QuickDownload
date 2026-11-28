@@ -46,6 +46,7 @@
 .batch-item-meta { display: grid; gap: 1px; text-align: right; }
 .batch-item-views { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .batch-media-filters .secondary-button { align-self: end; font-size: 11px; }
+.batch-resolution-hint { grid-column: 1 / -1; margin: 0; }
 .batch-detail-lookup { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; color: var(--muted); font-size: 11px; }
 .batch-detail-lookup > button { padding: 4px 6px; font-size: 11px; }
 .batch-detail-wait { color: var(--amber); }

@@ -114,6 +114,7 @@ impl TaskRecipe {
             thumbnail: None,
             thumbnail_alternatives: Vec::new(),
             heights: Vec::new(),
+            source_resolution: None,
             orientation: None,
             subtitles: subtitle_choices
                 .into_iter()

@@ -8,6 +8,35 @@ pub(crate) const COMBINED_UNAVAILABLE: &str =
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct SourceResolution {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dimensions: Option<[u32; 2]>,
+    // None means a format has neither dimension or the source supplied only a summary.
+    pub short_edge_upper_bound: Option<u32>,
+}
+
+impl SourceResolution {
+    pub(crate) fn include(&mut self, width: Option<u32>, height: Option<u32>) {
+        let upper_bound = width.into_iter().chain(height).min();
+        self.short_edge_upper_bound = self
+            .short_edge_upper_bound
+            .zip(upper_bound)
+            .map(|(previous, current)| previous.max(current));
+        if let Some((width, height)) = width.zip(height) {
+            let rank = |[width, height]: [u32; 2]| (width.min(height), width.max(height));
+            let dimensions = [width, height];
+            if self
+                .dimensions
+                .is_none_or(|current| rank(dimensions) > rank(current))
+            {
+                self.dimensions = Some(dimensions);
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub enum Orientation {
     Landscape,
     Portrait,

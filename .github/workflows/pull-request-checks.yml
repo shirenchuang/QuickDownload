@@ -41,8 +41,8 @@ jobs:
         run: |
           npm ci
           npm run build
-      - name: Test browser extension
-        run: node --test tests/browser-extension.mjs
+      - name: Test frontend filters and browser extension
+        run: node --test tests/batch-metadata.mjs tests/browser-extension.mjs
       - name: Test native tool cache
         run: python tests/test_native_tool_cache.py
       - name: Run Rust tests

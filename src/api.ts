@@ -30,6 +30,9 @@ export type MediaFormat = {
   approximate: boolean
   protocol: string | null
 }
+export type SourceResolution = { dimensions?: [number, number]; shortEdgeUpperBound: number | null }
+// The desktop lists up to this many formats in the media inspector.
+export const mediaFormatLimit = 140
 export type Chapter = { title: string; start: number; end: number | null }
 export type ChapterExportFormat = 'txt' | 'csv' | 'srt'
 export type ChapterTimelineSource = 'online' | 'file'
@@ -61,6 +64,7 @@ export type MediaItem = {
   thumbnail: string | null
   thumbnailAlternatives?: string[]
   heights: number[]
+  sourceResolution?: SourceResolution
   orientation?: VideoOrientation
   subtitles: Subtitle[]
   isFlat: boolean
