@@ -159,18 +159,24 @@ async fn import_external_links(
         .file()
         .set_parent(&window)
         .set_title("导入链接清单")
-        .add_filter("链接清单", batch_import::TEXT_EXTENSIONS)
-        .pick_file(move |path| {
-            let _ = send.send(path);
+        .add_filter("链接清单与来源快捷方式", batch_import::LINK_EXTENSIONS)
+        .pick_files(move |paths| {
+            let _ = send.send(paths);
         });
-    let Some(path) = receive.await.map_err(|_| "无法打开链接文件选择器")? else {
+    let Some(paths) = receive.await.map_err(|_| "无法打开链接文件选择器")? else {
         return Ok(None);
     };
-    let path = path.into_path().map_err(|_| "请选择本地链接文件")?;
-    tauri::async_runtime::spawn_blocking(move || app.state::<external_links::Inbox>().import(&path))
-        .await
-        .map_err(|_| "导入链接清单时中断")?
-        .map(Some)
+    let paths = paths
+        .into_iter()
+        .map(|path| path.into_path())
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| "请选择本地链接文件")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<external_links::Inbox>().import(&paths)
+    })
+    .await
+    .map_err(|_| "导入链接清单时中断")?
+    .map(Some)
 }
 
 #[tauri::command]
@@ -294,15 +300,19 @@ async fn import_batch_links(
         .set_parent(&window)
         .set_title("导入链接文件")
         .add_filter("链接文件", batch_import::EXTENSIONS)
-        .pick_file(move |path| {
-            let _ = send.send(path);
+        .pick_files(move |paths| {
+            let _ = send.send(paths);
         });
-    let Some(path) = receive.await.map_err(|_| "无法打开链接文件选择器")? else {
+    let Some(paths) = receive.await.map_err(|_| "无法打开链接文件选择器")? else {
         return Ok(None);
     };
-    let path = path.into_path().map_err(|_| "请选择本地链接文件")?;
+    let paths = paths
+        .into_iter()
+        .map(|path| path.into_path())
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| "请选择本地链接文件")?;
     let workbooks = workbooks.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || batch_import::open_file(&path, &workbooks))
+    tauri::async_runtime::spawn_blocking(move || batch_import::open_files(&paths, &workbooks))
         .await
         .map_err(|error| format!("无法导入链接文件。{error}"))?
         .map(Some)

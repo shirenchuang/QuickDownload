@@ -149,7 +149,7 @@ export default function ExternalLinkDialog({ initial, disabled, onClose, onRemov
           onClick={() => setPage(page + 1)}>下一页</button>
       </nav>}
     </>}
-    {links.length === 0 && <p className="empty-list">暂无待处理链接。可以导入从浏览器扩展保存的链接清单。</p>}
+    {links.length === 0 && <p className="empty-list">暂无待处理链接。可以一次导入多个链接清单或来源快捷方式（.url、.webloc、.desktop）。</p>}
     {links.length > 0 && matched.length === 0 && <p className="empty-list">没有匹配的作品标题或链接。</p>}
     {error && <p className="dialog-error" role="alert">{error}</p>}
     <div className="dialog-actions external-inbox-actions">

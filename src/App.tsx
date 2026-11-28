@@ -1674,7 +1674,7 @@ function BatchDialog({ initial, onClose, onSubmit, onRestored }: {
         </label>
         <div className="batch-import">
           <button className="secondary-button" type="button" disabled={busy} onClick={() => void importFile('links')}><Icon name="folder" />{importing === 'links' ? '正在读取…' : '导入链接文件'}</button>
-          <span>Excel (.xlsx)、TXT、CSV、M3U、M3U8</span>
+          <span>可多选链接清单（TXT、CSV、M3U、M3U8）和来源快捷方式（.url、.webloc、.desktop）。Excel 请单独选择。</span>
         </div>
         <div className="batch-import">
           <button className="secondary-button" type="button" disabled={busy} onClick={() => void importFile('sourceInfo')}>

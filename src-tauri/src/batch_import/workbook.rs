@@ -408,7 +408,7 @@ fn column_letter(mut index: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::batch_import::{open_file, LinkFile};
+    use crate::batch_import::{open_files, LinkFile};
     use std::{fs::File, io::Write};
     use zip::{write::SimpleFileOptions, ZipWriter};
 
@@ -497,7 +497,7 @@ mod tests {
         let path = directory.path().join("素材.XLSX");
         fixture(&path, 0);
         let state = WorkbookImports::default();
-        let LinkFile::Workbook(preview) = open_file(&path, &state).unwrap() else {
+        let LinkFile::Workbook(preview) = open_files(&[path], &state).unwrap() else {
             panic!("expected a workbook")
         };
         assert_eq!(preview.sheets, ["说明", "课程链接"]);

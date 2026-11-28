@@ -14,6 +14,7 @@ from media_fixture import MediaRequestHandler, smoke_media_files
 
 ROOT = Path(__file__).resolve().parent.parent
 SMOKE_TESTS = (
+    'batch_import::tests::imports_real_yt_dlp_shortcuts_and_resolves_the_source',
     'smoke::real_media_queue_and_reopen',
     'smoke::native_download_archive_import_export_skip_and_explicit_retry',
 )

@@ -1,7 +1,11 @@
 use crate::{batch_import, engine::INPUT_LIMIT, model::web_url};
 use rusqlite::{Connection, TransactionBehavior};
 use serde::Serialize;
-use std::{collections::HashMap, path::Path, sync::Mutex};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
 use url::Url;
 
 const MAX_URL_BYTES: usize = 8 * 1024;
@@ -149,8 +153,8 @@ impl Inbox {
         read().map_err(|_| "无法读取待处理链接。".into())
     }
 
-    pub(crate) fn import(&self, path: &Path) -> Result<ImportReceipt, String> {
-        let mut file = batch_import::read_import(path)?;
+    pub(crate) fn import(&self, paths: &[PathBuf]) -> Result<ImportReceipt, String> {
+        let mut file = batch_import::read_imports(paths)?;
         let found = file.links.urls.len();
         file.links.urls.retain(|url| url.len() <= MAX_URL_BYTES);
         let eligible = file.links.urls.len();
@@ -433,13 +437,13 @@ mod tests {
         )
         .unwrap();
 
-        let receipt = inbox.import(&path).unwrap();
+        let receipt = inbox.import(std::slice::from_ref(&path)).unwrap();
         assert_eq!(receipt.file_name, "QuickDownload-博主作品.txt");
         assert_eq!(
             (receipt.added, receipt.duplicates, receipt.skipped),
             (999, 2, 1)
         );
-        assert_eq!(inbox.import(&path).unwrap().added, 0);
+        assert_eq!(inbox.import(std::slice::from_ref(&path)).unwrap().added, 0);
         drop(inbox);
         let reopened = Inbox::open(&database).unwrap();
         let links = reopened.links().unwrap();
@@ -470,12 +474,12 @@ mod tests {
         assert_eq!((initial[0].id, initial[0].received_at), (7, 1718200000));
         assert!(initial[0].title.is_none());
         std::fs::write(&path, "\u{feff}\"作品标题（文本）\",\"来源链接\"\r\n\"《课堂》, \"\"上集\"\"\",https://example.test/old\r\n别覆盖,https://example.test/old\r\n'=标题,https://example.test/literal\r\n''原标题,https://example.test/apostrophe\r\n,https://example.test/untitled\r\n").unwrap();
-        let import = inbox.import(&path).unwrap();
+        let import = inbox.import(std::slice::from_ref(&path)).unwrap();
         assert_eq!(
             (import.added, import.duplicates, import.updated_titles),
             (3, 2, 1)
         );
-        let repeat = inbox.import(&path).unwrap();
+        let repeat = inbox.import(std::slice::from_ref(&path)).unwrap();
         assert_eq!((repeat.added, repeat.updated_titles), (0, 0));
         drop(inbox);
 
@@ -500,7 +504,13 @@ mod tests {
             "来源链接,标题\nhttps://example.test/untitled,'第三方表格\n",
         )
         .unwrap();
-        assert_eq!(inbox.import(&path).unwrap().updated_titles, 1);
+        assert_eq!(
+            inbox
+                .import(std::slice::from_ref(&path))
+                .unwrap()
+                .updated_titles,
+            1
+        );
         assert_eq!(
             inbox.links().unwrap()[3].title.as_deref(),
             Some("'第三方表格")
@@ -551,7 +561,7 @@ mod tests {
         save_received(&mut inbox.0.lock().unwrap().db, urls, false).unwrap();
         std::fs::write(&path, "来源链接,标题\nhttps://example.test/0,补充标题\nhttps://example.test/new-one,\nhttps://example.test/new-two,\n").unwrap();
         let before = inbox.links().unwrap();
-        let error = inbox.import(&path).unwrap_err();
+        let error = inbox.import(std::slice::from_ref(&path)).unwrap_err();
         assert!(error.contains("还可存 1 条"), "{error}");
         let after = inbox.links().unwrap();
         assert_eq!(after.len(), before.len());
@@ -559,7 +569,7 @@ mod tests {
         assert!(after[0].title.is_none());
         assert!(!inbox.status().unwrap().rejected);
         inbox.dismiss(&[before[1].id], false).unwrap();
-        let import = inbox.import(&path).unwrap();
+        let import = inbox.import(std::slice::from_ref(&path)).unwrap();
         assert_eq!((import.added, import.updated_titles), (2, 1));
         assert_eq!(
             inbox.links().unwrap().last().unwrap().url,

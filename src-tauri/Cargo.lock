@@ -3214,6 +3214,7 @@ dependencies = [
  "keyring",
  "libc",
  "percent-encoding",
+ "plist",
  "regex",
  "reqwest",
  "rusqlite",
