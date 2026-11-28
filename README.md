@@ -6,6 +6,8 @@
 
 在预览版的「下载试用」中选择 Apple Silicon Mac、Intel Mac 或 Windows x64。登录 GitHub 下载 ZIP，解压后打开 DMG 或 EXE 安装包。Release 页也提供文件校验清单及源码提交。 [GitHub Releases](https://github.com/shirenchuang/QuickDownload/releases)
 
+在客户端「设置」顶部可查看当前应用版本。「检查应用更新」会在 GitHub 查找已发布的新版本，并提供发布页入口。
+
 ## 使用方式
 
 - 粘贴或拖入分享文本、链接和播放列表，也可以在 YouTube、哔哩哔哩和 SoundCloud 内搜索。长列表可继续加载后续段落，或按编号定位，每段最多 100 项。跨段勾选可以一起入队。

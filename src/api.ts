@@ -701,6 +701,7 @@ export type SubscriptionFile = {
   }[]
 }
 export type SubscriptionFileResult = { added: number; skipped: number }
+export type AppRelease = { version: string; prerelease: boolean; newer: boolean }
 
 export const api = {
   snapshot: (revision?: number) => invoke<SnapshotUpdate>('get_snapshot', { revision }),
@@ -722,6 +723,7 @@ export const api = {
   resolveLoginSite: (url: string) => invoke<string>('resolve_login_site', { url }),
   saveWebsiteSetting: (site: string, setting: WebsiteSetting) => invoke<void>('save_website_setting', { site, setting }),
   openSourcePage: (url: string) => invoke<void>('open_source_page', { url }),
+  checkAppRelease: () => invoke<AppRelease>('check_app_release'),
   batchMediaDetails: (items: MediaItem[]) =>
     invoke<MediaDetailsReport>('batch_media_details', { items }),
   hlsSections: (item: MediaItem) => invoke<HlsSection[]>('hls_sections', { item }),

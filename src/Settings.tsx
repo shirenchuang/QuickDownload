@@ -9,6 +9,7 @@ import { defaultConnection, isValidExtractorRetry } from './connection'
 import { TranscriptionSettings } from './TranscriptionSettings'
 import type { TranscriptionSettingsValue } from './transcription'
 import { EngineUpdateSettings } from './EngineUpdateSettings'
+import { AppVersionSettings } from './AppVersionSettings'
 import { ArchiveSettings } from './ArchiveSettings'
 import { Aria2Install } from './Aria2Install'
 import type { Aria2InstallState } from './Aria2Install'
@@ -176,6 +177,7 @@ export function Settings({ initial, tools, toolsError, checkingTools, aria2Insta
   }
 
   return <>
+    <AppVersionSettings />
     <form className="settings-form" onSubmit={save}>
       <div className="setting-field">
         <label htmlFor="save-path">保存位置</label>

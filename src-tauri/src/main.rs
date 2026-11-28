@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod advanced;
+mod app_release;
 mod archive;
 mod audio_export;
 mod audio_loudness;
@@ -1841,6 +1842,7 @@ fn main() {
             export_download_presets,
             engine_update::engine_update_info,
             engine_update::check_engine_update,
+            app_release::check_app_release,
             engine_update::install_engine_update,
             engine_update::restore_engine,
             analyze_links,
