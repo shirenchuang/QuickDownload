@@ -1433,6 +1433,7 @@ impl Queue {
         let mut count = 0;
         for task in &mut next.tasks {
             if task.status == Status::Failed
+                && !runtime.moving_tasks.contains(&task.id)
                 && subscription_id.is_none_or(|id| task.belongs_to_subscription(id))
             {
                 requeue_task(task);
@@ -1518,6 +1519,9 @@ impl Queue {
             return Err("请选择晚于当前时间的计划开始时间。".into());
         }
         let mut runtime = self.state.lock().expect("queue lock");
+        if runtime.moving_tasks.contains(id) {
+            return Err("正在更换这个任务的保存位置。".into());
+        }
         let index = runtime
             .snapshot
             .tasks
@@ -2254,7 +2258,9 @@ impl Queue {
                                 pending = true;
                             }
                             Err(error) => {
-                                current.publish_pending = false;
+                                // Finish saving an intact result on retry, including after moving it.
+                                pending = select_output(current, &staging_dir(current)).is_ok();
+                                current.publish_pending = pending;
                                 apply_task_failure(current, trace, &error);
                             }
                         }

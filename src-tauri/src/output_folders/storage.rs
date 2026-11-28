@@ -41,14 +41,14 @@ pub(crate) async fn check_download_destination(
     require_existing: bool,
 ) -> Result<Storage, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        inspect(
-            Path::new(&destination),
-            require_existing,
-            &mut HashMap::new(),
-        )
+        inspect_destination(Path::new(&destination), require_existing)
     })
     .await
     .map_err(|_| "保存位置检查中断。".into())
+}
+
+pub(crate) fn inspect_destination(path: &Path, require_existing: bool) -> Storage {
+    inspect(path, require_existing, &mut HashMap::new())
 }
 
 pub(crate) fn inspect_all<'a>(

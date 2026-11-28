@@ -298,7 +298,7 @@ export type RetrySuggestion = 'automaticFormat' | 'audioLanguageFallback' | 'vid
 export type RetryChange = 'automaticFormat' | 'allowAudioFallback' | 'allowCodecFallback' | 'allowPictureFallback' | 'wholeHls'
 export type RetryEdit = { options: DownloadOptions; changes: RetryChange[] }
 export type TaskDiagnostics = { summary: string; recovery: string; events: string[]; loginSettings?: boolean; networkSettings?: boolean; passwordRequired?: boolean;
-  suggestion?: RetrySuggestion; retryEdit?: RetryEdit }
+  storageRecovery?: boolean; suggestion?: RetrySuggestion; retryEdit?: RetryEdit }
 type GuidedRetryTask = { id: string; title: string; source: string }
 export type GuidedRetryReady = GuidedRetryTask & { kind: 'ready'; changes: RetryChange[] }
 export type GuidedRetrySkipped = GuidedRetryTask & { kind: 'skipped'; reason: string }
@@ -570,11 +570,11 @@ export type TaskAction = 'pause' | 'resume' | 'retry' | 'retry_archived' | 'retr
 export type QueueSelectionAction = { kind: 'prioritize' | 'pause' | 'resume' | 'retry' | 'clearSchedule' } |
   { kind: 'schedule'; scheduledAt: number }
 export type PendingMovePlan = { destination: string; token: string; rows: {
-  id: string; title: string; oldDestination: string; status: 'waiting' | 'paused'; mode: 'current' | 'fresh' | 'copy' | 'restart';
+  id: string; title: string; oldDestination: string; status: 'waiting' | 'paused' | 'failed'; mode: 'current' | 'fresh' | 'copy' | 'restart';
   files: number; bytes: number; publishPending: boolean
 }[] }
 export type PendingMoveProgress = { current: string; completedTasks: number; totalTasks: number; copiedBytes: number; totalBytes: number }
-export type PendingMoveReceipt = { moved: number; copiedFiles: number; restarted: number; sourceFoldersKept: number }
+export type PendingMoveReceipt = { moved: number; copiedFiles: number; restarted: number; retriedFailed: number; sourceFoldersKept: number }
 export type PendingPresetPlan = { token: string; rows: {
   id: string; title: string; destination: string | null; current: DownloadOptions | null
   status: Task['status'] | null; scheduledAt: number | null

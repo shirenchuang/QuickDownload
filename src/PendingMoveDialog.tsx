@@ -26,8 +26,10 @@ export default function PendingMoveDialog({ tasks, defaultDestination, onMoved, 
   const [status, setStatus] = useState('')
   const busy = checking || Boolean(job)
   const ids = tasks.map(task => task.id)
-  const moveCount = plan?.rows.filter(row => row.mode !== 'current').length ?? 0
-  const restartCount = plan?.rows.filter(row => row.mode === 'restart').length ?? 0
+  const moves = plan?.rows.filter(row => row.mode !== 'current') ?? []
+  const moveCount = moves.length
+  const restartCount = moves.filter(row => row.mode === 'restart').length
+  const retryCount = moves.filter(row => row.status === 'failed').length
 
   async function inspect(destination: string) {
     setPlan(undefined)
@@ -100,7 +102,8 @@ export default function PendingMoveDialog({ tasks, defaultDestination, onMoved, 
             <span title={row.oldDestination}>{row.oldDestination}</span>
             <small>{row.mode === 'current' ? '已在此位置' : row.mode === 'restart' ? '原暂存无法读取，将从头下载' :
               row.mode === 'copy' ? `${row.publishPending ? '迁移已完成的暂存成品' : '迁移已下载的部分'} · ${row.files} 个文件 · ${formatSize(row.bytes)}` : '从新位置开始下载'}
-              {row.status === 'paused' && ' · 保持暂停'}</small>
+              {row.status === 'paused' && ' · 保持暂停'}
+              {row.status === 'failed' && row.mode !== 'current' && ' · 重新排队'}</small>
           </li>)}
         </ul>}
         {restartCount > 0 && <label className="checkline pending-move-restart">
@@ -117,6 +120,7 @@ export default function PendingMoveDialog({ tasks, defaultDestination, onMoved, 
         <Icon name="check" /><div><strong>已更换 {receipt.moved} 项任务的保存位置</strong>
           {receipt.copiedFiles > 0 && <p>已迁移 {receipt.copiedFiles} 个暂存文件。</p>}
           {receipt.restarted > 0 && <p>{receipt.restarted} 项将在新位置从头下载。</p>}
+          {receipt.retriedFailed > 0 && <p>{receipt.retriedFailed} 项失败任务已重新排队。</p>}
           {receipt.sourceFoldersKept > 0 && <p>旧位置仍保留 {receipt.sourceFoldersKept} 个暂存目录。</p>}
         </div>
       </div>}
@@ -135,7 +139,7 @@ export default function PendingMoveDialog({ tasks, defaultDestination, onMoved, 
             try { await inspect(folder) } finally { setChecking(false) }
           }}>重新核对</button>}
           {plan && <button className="primary-button" type="button" disabled={busy || !moveCount || (restartCount > 0 && !restart)}
-            onClick={() => void move()}>更换 {moveCount} 项保存位置</button>}
+            onClick={() => void move()}>{retryCount === 1 && moveCount === 1 ? '更换位置并重试' : `更换 ${moveCount} 项保存位置`}</button>}
         </>}
     </div>
   </Modal>

@@ -62,6 +62,7 @@ pub(crate) struct PendingMoveReceipt {
     moved: usize,
     copied_files: usize,
     restarted: usize,
+    retried_failed: usize,
     source_folders_kept: usize,
 }
 
@@ -264,6 +265,7 @@ impl Queue {
             };
             if !runtime.moving_tasks.contains(&task.id)
                 || !eligible(task)
+                || task.status != change.old.status
                 || task.destination != change.old.destination
                 || task.staging_folder != change.old.staging_folder
             {
@@ -302,9 +304,14 @@ impl Queue {
                 task.audio_files.clear();
                 task.subtitle_files.clear();
                 task.publication_time = None;
+                task.media_issues.clear();
                 task.size_result = None;
                 abandoned_archive.push((change.old.id.as_str(), false));
                 receipt.restarted += 1;
+            }
+            if task.status == Status::Failed {
+                requeue_task(task);
+                receipt.retried_failed += 1;
             }
             receipt.moved += 1;
             receipt.copied_files += change.row.files;
@@ -318,7 +325,8 @@ impl Queue {
 }
 
 fn eligible(task: &Task) -> bool {
-    matches!(task.status, Status::Waiting | Status::Paused) && task.output_path.is_none()
+    matches!(task.status, Status::Waiting | Status::Paused | Status::Failed)
+        && task.output_path.is_none()
 }
 
 fn select_tasks(runtime: &Runtime, ids: &[String]) -> Result<Vec<Task>, String> {
@@ -342,7 +350,7 @@ fn select_tasks(runtime: &Runtime, ids: &[String]) -> Result<Vec<Task>, String> 
                 || runtime.moving_tasks.contains(&task.id)
         })
     {
-        return Err("仅可更换待下载或已暂停且已停止写入的任务。请重新核对。".into());
+        return Err("可更换待下载、已暂停或下载失败且已停止写入的任务。请重新核对。".into());
     }
     Ok(tasks.into_iter().cloned().collect())
 }
@@ -445,6 +453,20 @@ fn prepare(
             stage,
             draft: None,
         });
+    }
+    if prepared.iter().any(|task| task.row.mode != MoveMode::Current) {
+        let total_bytes = prepared
+            .iter()
+            .try_fold(0u64, |sum, task| checked_bytes(sum, task.row.bytes))?;
+        use output_folders::storage::{inspect_destination, Storage};
+        match inspect_destination(destination, true) {
+            Storage::Available { free_bytes, .. } if free_bytes == 0 || free_bytes < total_bytes => {
+                return Err("新位置空间不足，请选择其他保存文件夹。".into());
+            }
+            Storage::ReadOnly => return Err("新位置是只读磁盘，请选择可写的文件夹。".into()),
+            Storage::Available { .. } | Storage::Unknown => {}
+            _ => return Err("新位置无法访问，请重新选择保存文件夹。".into()),
+        }
     }
     let rows = prepared.iter().map(|task| &task.row).collect::<Vec<_>>();
     let fingerprint = serde_json::to_vec(&(destination, target, rows)).map_err(move_error)?;
@@ -626,6 +648,223 @@ mod tests {
     }
 
     #[test]
+    fn moving_a_failed_task_keeps_its_batch_and_schedule_and_excludes_other_retries() {
+        let root = tempfile::tempdir().unwrap();
+        let database = root.path().join("queue.sqlite3");
+        let settings = settings(root.path());
+        let tools = Tools::discover(root.path(), root.path().join("cache"));
+        let target = root.path().join("another disk");
+        fs::create_dir(&target).unwrap();
+        let queue = Queue::open(&database, settings.clone(), tools.clone()).unwrap();
+        queue.set_paused(true).unwrap();
+        let scheduled = now_seconds() + 3600;
+        let recipe = options(Mode::Video);
+        queue
+            .enqueue_items(
+                vec![media(1), media(2)],
+                recipe.clone(),
+                None,
+                Some(scheduled),
+                false,
+                BatchOptions {
+                    failure_limit: Some(2),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let before = {
+            let mut runtime = queue.state.lock().unwrap();
+            let mut next = runtime.snapshot.clone();
+            let task = &mut next.tasks[0];
+            apply_task_failure(task, TraceBuilder::default(), "No space left on device");
+            task.progress = Some(25.0);
+            let task = task.clone();
+            runtime.commit(next).unwrap();
+            task
+        };
+        let stage = staging_dir(&before);
+        fs::create_dir_all(&stage).unwrap();
+        fs::write(stage.join("video.mp4.part"), b"downloaded part").unwrap();
+        assert_eq!(
+            serde_json::to_value(queue.task_diagnostics(&before.id).unwrap()).unwrap()
+                ["storageRecovery"],
+            true
+        );
+        let ids = vec![before.id.clone()];
+        let same = queue
+            .preview_pending_move(ids.clone(), Path::new(&before.destination))
+            .unwrap();
+        let (_send, cancel) = watch::channel(false);
+        assert_eq!(
+            queue
+                .move_pending_tasks(request(&ids, &same, false), cancel.clone(), |_| {})
+                .unwrap()
+                .retried_failed,
+            0
+        );
+        assert_eq!(queue.snapshot().tasks[0].status, Status::Failed);
+
+        let plan = queue.preview_pending_move(ids.clone(), &target).unwrap();
+        assert_eq!(plan.rows[0].status, Status::Failed);
+        assert_eq!(plan.rows[0].mode, MoveMode::Copy);
+        let moved = queue
+            .move_pending_tasks(request(&ids, &plan, false), cancel, |_| {
+                assert_eq!(queue.retry_failed(None).unwrap(), 0);
+                assert!(queue
+                    .retry_with_options(
+                        &before.id,
+                        before.item.clone(),
+                        recipe.clone(),
+                        None,
+                        false,
+                        None,
+                    )
+                    .unwrap_err()
+                    .contains("正在更换"));
+            })
+            .unwrap();
+        assert_eq!(
+            (moved.moved, moved.copied_files, moved.retried_failed),
+            (1, 1, 1)
+        );
+        assert!(!stage.exists());
+        drop(queue);
+
+        let queue = Queue::open(&database, settings, tools).unwrap();
+        let after = &queue.snapshot().tasks[0];
+        assert_eq!(after.id, before.id);
+        assert_eq!(after.batch_id, before.batch_id);
+        assert_eq!(after.scheduled_at, Some(scheduled));
+        assert_eq!(after.status, Status::Waiting);
+        assert_eq!(after.progress, Some(25.0));
+        assert!(after.error.is_none() && after.diagnostics.is_none());
+        assert_eq!(
+            serde_json::to_value(&after.options).unwrap(),
+            serde_json::to_value(&recipe).unwrap()
+        );
+        assert_eq!(Path::new(&after.destination), target);
+        assert_eq!(
+            fs::read(staging_dir(after).join("video.mp4.part")).unwrap(),
+            b"downloaded part"
+        );
+    }
+
+    #[test]
+    #[ignore = "requires bundled tools and the local transfer fixture"]
+    fn failed_transfer_resumes_at_the_copied_byte_after_moving() {
+        async fn finished(queue: &Queue) -> Task {
+            tokio::time::timeout(Duration::from_secs(25), async {
+                loop {
+                    let task = queue.snapshot().tasks.remove(0);
+                    if matches!(task.status, Status::Failed | Status::Done) {
+                        return task;
+                    }
+                    tokio::time::sleep(Duration::from_millis(60)).await;
+                }
+            })
+            .await
+            .unwrap()
+        }
+
+        tauri::async_runtime::block_on(async {
+            let root = tempfile::tempdir().unwrap();
+            let mut settings = settings(root.path());
+            settings.connection.auto_retry_downloads = false;
+            let resources = PathBuf::from(std::env::var_os("QD_TEST_RESOURCES").unwrap());
+            let base = std::env::var("QD_TRANSFER_TEST_BASE_URL").unwrap();
+            let tools = Tools::discover(&resources, root.path().join("cache"));
+            let database = root.path().join("queue.sqlite3");
+            let queue = Queue::open(&database, settings.clone(), tools.clone()).unwrap();
+            let run = Uuid::new_v4();
+            let mut recipe = options(Mode::Video);
+            recipe.transfer.retries = Some(1);
+            let item = MediaItem {
+                url: format!("{base}/transfer-queue-interrupt.html?run={run}"),
+                ..media(1)
+            };
+            queue.enqueue(vec![item], recipe).unwrap();
+            let task = finished(&queue).await;
+            assert_eq!(task.status, Status::Failed);
+            let original = staging_dir(&task);
+            let part = fs::read_dir(&original)
+                .unwrap()
+                .map(Result::unwrap)
+                .find(|file| file.path().extension().is_some_and(|ext| ext == "part"))
+                .unwrap();
+            let offset = part.metadata().unwrap().len();
+            assert!(offset > 0);
+
+            queue.set_paused(true).unwrap();
+            let target = root.path().join("new target");
+            fs::create_dir(&target).unwrap();
+            let ids = vec![task.id.clone()];
+            let plan = queue.preview_pending_move(ids.clone(), &target).unwrap();
+            assert_eq!(plan.rows[0].mode, MoveMode::Copy);
+            let (_send, cancel) = watch::channel(false);
+            let receipt = queue
+                .move_pending_tasks(request(&ids, &plan, false), cancel, |_| {})
+                .unwrap();
+            assert_eq!(receipt.retried_failed, 1);
+            let waiting = queue.snapshot().tasks.remove(0);
+            assert_eq!(waiting.status, Status::Waiting);
+            assert_eq!(waiting.id, task.id);
+            assert_eq!(
+                staging_dir(&waiting)
+                    .join(part.file_name())
+                    .metadata()
+                    .unwrap()
+                    .len(),
+                offset
+            );
+            assert!(!original.exists());
+            drop(queue);
+
+            let queue = Queue::open(&database, settings, tools).unwrap();
+            queue.set_paused(false).unwrap();
+            let done = finished(&queue).await;
+            assert_eq!(done.status, Status::Done, "{:?}", done.error);
+            let output = queue.output_path(&task.id).unwrap();
+            assert!(output.starts_with(&target));
+            let client = reqwest::Client::builder().no_proxy().build().unwrap();
+            let stats: Value = serde_json::from_str(
+                &client
+                    .get(format!("{base}/transfer-stats?run={run}"))
+                    .send()
+                    .await
+                    .unwrap()
+                    .error_for_status()
+                    .unwrap()
+                    .text()
+                    .await
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(
+                stats["queue-interrupt"]["attemptTimes"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                3
+            );
+            assert_eq!(
+                stats["queue-interrupt"]["ranges"][2],
+                format!("bytes={offset}-")
+            );
+            let source = client
+                .get(format!("{base}/fixture.mp4?run={run}&case=site-peer"))
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .bytes()
+                .await
+                .unwrap();
+            assert_eq!(fs::read(output).unwrap(), source.as_ref());
+        });
+    }
+
+    #[test]
     fn batch_move_retains_order_and_options_and_cancellation_leaves_original_staging() {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path();
@@ -764,7 +1003,7 @@ mod tests {
     }
 
     #[test]
-    fn staged_result_publishes_in_new_location_with_its_pending_archive() {
+    fn complete_staging_survives_a_save_failure_and_publishes_in_the_new_location() {
         tauri::async_runtime::block_on(async {
             let temp = tempfile::tempdir().unwrap();
             let root = temp.path();
@@ -782,31 +1021,44 @@ mod tests {
                 let mut runtime = queue.state.lock().unwrap();
                 let mut next = runtime.snapshot.clone();
                 let task = &mut next.tasks[0];
-                task.publish_pending = true;
+                task.status = Status::Processing;
                 let stage = staging_dir(task);
                 fs::create_dir_all(&stage).unwrap();
                 let path = stage.join("成品.mp4");
                 fs::write(&path, b"already completed media").unwrap();
-                task.media_files.push("成品.mp4".into());
-                archive::stage(
-                    &mut runtime.db,
-                    &task.id,
-                    &["youtube finished-before-move".into()],
-                )
-                .unwrap();
+                fs::write(published_dir(task), b"unrelated item at the old output path").unwrap();
                 let task = task.clone();
                 runtime.commit(next).unwrap();
                 (task, path)
             };
+            queue.finish(
+                &task,
+                Ok(DownloadOutcome::Published(crate::engine::DownloadArtifacts {
+                    entries: vec!["youtube finished-before-move".into()],
+                    media_files: vec!["成品.mp4".into()],
+                    subtitle_files: Vec::new(),
+                    audio_files: Vec::new(),
+                    publication_time: None,
+                    media_issues: Vec::new(),
+                })),
+                false,
+            );
+            assert_eq!(queue.snapshot().tasks[0].status, Status::Failed);
+            assert!(queue.snapshot().tasks[0].publish_pending);
             let ids = vec![task.id.clone()];
             let plan = queue.preview_pending_move(ids.clone(), &target).unwrap();
             assert!(plan.rows[0].publish_pending);
             assert_eq!(plan.rows[0].mode, MoveMode::Copy);
             let (_send, signal) = watch::channel(false);
-            queue
+            let receipt = queue
                 .move_pending_tasks(request(&ids, &plan, false), signal, |_| {})
                 .unwrap();
+            assert_eq!(receipt.retried_failed, 1);
             assert!(!file.exists());
+            assert_eq!(
+                fs::read(published_dir(&task)).unwrap(),
+                b"unrelated item at the old output path"
+            );
             assert_eq!(queue.archive_info().unwrap().count, 0);
             queue.set_paused(false).unwrap();
             tokio::time::timeout(Duration::from_secs(8), async {

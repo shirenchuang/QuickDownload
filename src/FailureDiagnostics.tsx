@@ -4,7 +4,7 @@ import type { DownloadOptions, TaskDiagnostics } from './api'
 import { suggestedRetry } from './retry-suggestion'
 import { Icon } from './ui'
 
-export function FailureDiagnostics({ id, options, disabled, retryLabel, retryError, onRetry, onRestart, onEdit, onApply, onOpenSource, onReplaceSource, onLoginSettings, onNetworkSettings, onVideoPassword }: {
+export function FailureDiagnostics({ id, options, disabled, retryLabel, retryError, onRetry, onRestart, onMove, onEdit, onApply, onOpenSource, onReplaceSource, onLoginSettings, onNetworkSettings, onVideoPassword }: {
   id: string
   options?: DownloadOptions
   disabled: boolean
@@ -12,6 +12,7 @@ export function FailureDiagnostics({ id, options, disabled, retryLabel, retryErr
   retryError: string
   onRetry: () => void
   onRestart?: () => void
+  onMove?: () => void
   onEdit: () => void
   onApply: (options: DownloadOptions, note: string) => void
   onOpenSource?: () => void
@@ -36,6 +37,7 @@ export function FailureDiagnostics({ id, options, disabled, retryLabel, retryErr
 
   const text = report ? ['QuickDownload 下载诊断', report.summary, report.recovery, '', ...report.events].join('\n') : ''
   const suggestion = options && suggestedRetry(report?.retryEdit)
+  const move = report?.storageRecovery && onMove
 
   async function copyDiagnostics() {
     try {
@@ -54,7 +56,9 @@ export function FailureDiagnostics({ id, options, disabled, retryLabel, retryErr
     <p className="diagnostic-recovery" role={report ? undefined : 'status'}>
       {report?.recovery ?? (unavailable ? '暂时无法读取诊断记录。' : '正在读取诊断记录…')}
     </p>
-    {(suggestion || report?.loginSettings || report?.networkSettings || report?.passwordRequired || onOpenSource) && <div className="diagnostic-actions">
+    {(suggestion || move || report?.loginSettings || report?.networkSettings || report?.passwordRequired || onOpenSource) && <div className="diagnostic-actions">
+      {move && <button className="primary-button" type="button" disabled={disabled}
+        onClick={move}><Icon name="folder" tiny />更换位置并重试</button>}
       {suggestion && <button className="primary-button" type="button" disabled={disabled}
         onClick={() => onApply(suggestion.options, suggestion.note)}><Icon name="settings" tiny />{suggestion.label}</button>}
       {report?.loginSettings && <button className="media-link-button" type="button" disabled={disabled} onClick={onLoginSettings}>
@@ -88,7 +92,7 @@ export function FailureDiagnostics({ id, options, disabled, retryLabel, retryErr
       </button>}
       {options && <button className="secondary-button" type="button" disabled={disabled} onClick={onEdit}>调整选项后重试</button>}
       {onRestart && <button className="secondary-button" type="button" disabled={disabled} onClick={onRestart}>从头下载</button>}
-      <button className={suggestion ? 'secondary-button' : 'primary-button'} type="button" disabled={disabled} onClick={onRetry}>
+      <button className={suggestion || move ? 'secondary-button' : 'primary-button'} type="button" disabled={disabled} onClick={onRetry}>
         <Icon name="retry" />{retryLabel}
       </button>
     </div>

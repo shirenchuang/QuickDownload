@@ -10,6 +10,10 @@ export function needsTaskAttention(task: Task) {
   return task.status === 'failed' || task.status === 'limited' || task.status === 'filtered'
 }
 
+export function canMoveTask(task: Task) {
+  return (task.status === 'waiting' || task.status === 'paused' || task.status === 'failed') && !task.outputPath
+}
+
 export function canRestartTask(task: Task) {
   return (task.status === 'paused' || task.status === 'failed') &&
     !task.batchMerge && task.recordingSeconds == null && !task.publishPending && !task.outputPath
