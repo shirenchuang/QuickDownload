@@ -1,0 +1,255 @@
+name: Signed desktop installers
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing GitHub Release tag, for example v0.191.0
+        required: true
+        type: string
+      verify_only:
+        description: Check the release tag and versions without building
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  source:
+    name: Verify release source
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      commit: ${{ steps.target.outputs.commit }}
+      version: ${{ steps.target.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Resolve published version
+        id: target
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            echo "::error::Run this workflow from main."
+            exit 1
+          fi
+          python scripts/release-installer-checks.py source "$RELEASE_TAG" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          published=$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft == false')
+          test "$published" = true
+
+  macos:
+    name: Sign ${{ matrix.platform }}
+    needs: source
+    if: '!inputs.verify_only'
+    runs-on: ${{ matrix.runner }}
+    environment: macos-signing
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-arm64
+            runner: macos-15
+            target: aarch64-apple-darwin
+          - platform: macos-x64
+            runner: macos-15-intel
+            target: x86_64-apple-darwin
+    steps:
+      - name: Check macOS signing configuration
+        env:
+          SIGNING_READY: ${{ vars.APPLE_SIGNING_IDENTITY != '' && vars.APPLE_TEAM_ID != '' && secrets.APPLE_CERTIFICATE != '' && secrets.APPLE_CERTIFICATE_PASSWORD != '' && secrets.APPLE_API_ISSUER != '' && secrets.APPLE_API_KEY != '' && secrets.APPLE_API_KEY_P8 != '' }}
+        run: |
+          if [[ "$SIGNING_READY" != true ]]; then
+            echo "::error::Configure the macos-signing environment. See scripts/RELEASING.md."
+            exit 1
+          fi
+      - name: Check out release scripts
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check out the verified source
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.source.outputs.commit }}
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: source/package-lock.json
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Build release binary
+        working-directory: source
+        env:
+          TARGET: ${{ matrix.target }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          rustup target add "$TARGET"
+          npm ci
+          python scripts/stage-tools.py --target "$PLATFORM"
+          npm run tauri -- build --ci --target "$TARGET" --no-bundle -- --locked
+      - name: Sign, notarize and verify disk image
+        working-directory: source
+        env:
+          TARGET: ${{ matrix.target }}
+          PLATFORM: ${{ matrix.platform }}
+          VERSION: ${{ needs.source.outputs.version }}
+          APPLE_SIGNING_IDENTITY: ${{ vars.APPLE_SIGNING_IDENTITY }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: bash ../scripts/bundle-signed-macos.sh "$TARGET" "$PLATFORM" "$VERSION"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qd-signed-${{ needs.source.outputs.version }}-${{ matrix.platform }}
+          path: ${{ runner.temp }}/quickdownload-signed/*.dmg
+          if-no-files-found: error
+          compression-level: 0
+
+  windows:
+    name: Sign Windows x64
+    needs: source
+    if: '!inputs.verify_only'
+    runs-on: windows-2025
+    environment: windows-signing
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check Windows signing configuration
+        env:
+          SIGNING_READY: ${{ vars.AZURE_CLIENT_ID != '' && vars.AZURE_TENANT_ID != '' && vars.AZURE_SUBSCRIPTION_ID != '' && vars.WINDOWS_SIGNING_ENDPOINT != '' && vars.WINDOWS_SIGNING_ACCOUNT != '' && vars.WINDOWS_SIGNING_PROFILE != '' && vars.WINDOWS_SIGNING_SUBJECT != '' }}
+        run: |
+          if ($env:SIGNING_READY -ne 'true') {
+            throw 'Configure the windows-signing environment. See scripts/RELEASING.md.'
+          }
+      - name: Check out release scripts
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check out the verified source
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.source.outputs.commit }}
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: source/package-lock.json
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Build release binary
+        working-directory: source
+        run: |
+          rustup target add x86_64-pc-windows-msvc
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm ci
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python scripts/stage-tools.py --target windows-x64
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run tauri -- build --ci --target x86_64-pc-windows-msvc --no-bundle -- --locked
+      - name: Authenticate to Azure
+        uses: Azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Sign the application
+        uses: Azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2
+        with:
+          endpoint: ${{ vars.WINDOWS_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.WINDOWS_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.WINDOWS_SIGNING_PROFILE }}
+          files: '${{ github.workspace }}\source\src-tauri\target\x86_64-pc-windows-msvc\release\quickdownload.exe'
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+      - name: Bundle the signed binary into the installer
+        working-directory: source
+        run: npm run tauri -- bundle --ci --target x86_64-pc-windows-msvc --bundles nsis --no-sign --no-binary-patching
+      - name: Sign the installer
+        uses: Azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2
+        with:
+          endpoint: ${{ vars.WINDOWS_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.WINDOWS_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.WINDOWS_SIGNING_PROFILE }}
+          files: '${{ github.workspace }}\source\src-tauri\target\x86_64-pc-windows-msvc\release\bundle\nsis\QuickDownload_${{ needs.source.outputs.version }}_x64-setup.exe'
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+      - name: Verify signatures and NSIS payload
+        env:
+          VERSION: ${{ needs.source.outputs.version }}
+          EXPECTED_SIGNER: ${{ vars.WINDOWS_SIGNING_SUBJECT }}
+        run: |
+          $build = 'source/src-tauri/target/x86_64-pc-windows-msvc/release'
+          $app = Join-Path $build 'quickdownload.exe'
+          $installer = Join-Path $build "bundle/nsis/QuickDownload_$($env:VERSION)_x64-setup.exe"
+          foreach ($file in @($app, $installer)) {
+            $signature = Get-AuthenticodeSignature -LiteralPath $file
+            if ($signature.Status -ne 'Valid' -or !$signature.TimeStamperCertificate -or
+              $signature.SignerCertificate.Subject -cne $env:EXPECTED_SIGNER) {
+              throw "Missing trusted, timestamped signature from the expected publisher on $file."
+            }
+          }
+          $sevenZip = Get-Command 7z.exe -ErrorAction SilentlyContinue
+          $sevenZipPath = if ($sevenZip) { $sevenZip.Source } else { "$env:ProgramFiles/7-Zip/7z.exe" }
+          python scripts/verify-windows-installer.py $installer --app $app --tools source/src-tauri/bundled --seven-zip $sevenZipPath --scratch-dir $env:RUNNER_TEMP --exact-app
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $destination = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/quickdownload-signed"
+          Copy-Item -LiteralPath $installer -Destination $destination.FullName
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qd-signed-${{ needs.source.outputs.version }}-windows-x64
+          path: ${{ runner.temp }}/quickdownload-signed/*.exe
+          if-no-files-found: error
+          compression-level: 0
+
+  collect:
+    name: Assemble the verified installers
+    needs: [source, macos, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: qd-signed-${{ needs.source.outputs.version }}-*
+          path: signed-installers
+          merge-multiple: true
+      - name: Record checksums and source commit
+        env:
+          VERSION: ${{ needs.source.outputs.version }}
+          SOURCE_COMMIT: ${{ needs.source.outputs.commit }}
+        run: |
+          python scripts/release-installer-checks.py checksums "$VERSION" signed-installers
+          printf '%s\n' "$SOURCE_COMMIT" > signed-installers/SOURCE-COMMIT.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: QuickDownload-${{ needs.source.outputs.version }}-signed-installers
+          path: signed-installers/
+          if-no-files-found: error
+          compression-level: 0

@@ -232,7 +232,7 @@ npm run tauri -- build --target x86_64-pc-windows-msvc --bundles nsis
 
 NSIS 安装程序位于 `src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/`。
 
-仓库中的 `Desktop installers` 工作流可以手动构建三种安装包，产物保存在该次运行的 Artifacts。对外分发前配置各平台的签名和 macOS 公证，并按随包工具的许可提供所需的对应源码。工具版本、构建来源及许可见 [工具锁文件](scripts/tools-lock.json) 和 [第三方声明](scripts/notices/THIRD-PARTY-NOTICES.md)。
+仓库中的 `Desktop installers` 工作流提供三平台的本地试用构建。`Signed desktop installers` 从发布标签构建并校验签名安装包和 SHA-256 清单。签名配置及对外分发步骤见 [发布说明](scripts/RELEASING.md#公开版本的签名安装包)。工具版本、构建来源及许可见 [工具锁文件](scripts/tools-lock.json) 和 [第三方声明](scripts/notices/THIRD-PARTY-NOTICES.md)。
 
 原先的静态原型位于 `design/index.html`，可用浏览器独立查看。
 

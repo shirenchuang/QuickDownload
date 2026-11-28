@@ -6,6 +6,23 @@
 
 macOS 的 aria2c 从锁定的官方源码构建。安装包随附源码、许可证和构建指令，`verify-macos-bundle.py` 同时核对这些文件和可执行文件架构。Windows x64 的应用内安装使用官方 ZIP，并核对程序内固定的文件大小和 SHA-256。
 
+## 公开版本的签名安装包
+
+在 GitHub Actions 从 `main` 手动运行 **Signed desktop installers**，填写已有 Release 的标签，例如 `v0.191.0`。工作流先核对该标签在主分支中的提交，以及前端、Rust 和 Tauri 的版本号。选中 `verify_only` 可单独核对源码，例如在配置签名前验证现有标签。
+
+在仓库的 Actions 环境配置下列变量和机密。可将环境的部署分支限定为 `main`。 [GitHub Actions 环境](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
+
+| 环境 | Variables | Secrets |
+| --- | --- | --- |
+| `macos-signing` | `APPLE_SIGNING_IDENTITY` 为完整的 Developer ID Application 身份，`APPLE_TEAM_ID` 为十位 Team ID | `APPLE_CERTIFICATE` 为 Base64 编码的 P12，`APPLE_CERTIFICATE_PASSWORD` 为 P12 的密码，`APPLE_API_ISSUER` 和 `APPLE_API_KEY` 为 App Store Connect API 的 Issuer ID 和 Key ID，`APPLE_API_KEY_P8` 为私钥文件正文 |
+| `windows-signing` | `AZURE_CLIENT_ID`、`AZURE_TENANT_ID`、`AZURE_SUBSCRIPTION_ID`、`WINDOWS_SIGNING_ENDPOINT`、`WINDOWS_SIGNING_ACCOUNT`、`WINDOWS_SIGNING_PROFILE`、`WINDOWS_SIGNING_SUBJECT` | Azure 通过 GitHub OIDC 登录 |
+
+macOS 使用 Developer ID Application 签名。工作流核对 DMG 和挂载后应用的签名及公证票据，并检查包内工具架构。 [Tauri 的 macOS 签名与公证说明](https://v2.tauri.app/distribute/sign/macos/)
+
+Windows 使用 Azure Artifact Signing 的公开信任证书配置。向 GitHub Actions 对应的 Azure 身份授予该配置的签名权限。联邦凭据的主题绑定仓库和 `windows-signing` 环境，例如 `repo:shirenchuang/QuickDownload:environment:windows-signing`。`WINDOWS_SIGNING_SUBJECT` 使用配置签发的证书在 PowerShell 的 `Get-AuthenticodeSignature` 中显示的完整 Subject。工作流校验应用及安装器的发布者、时间戳和签名，再从安装器核对内嵌的应用与工具。 [Azure Artifact Signing Action](https://github.com/Azure/artifact-signing-action) · [GitHub 与 Azure 的 OIDC 配置](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-azure)
+
+三平台通过后，在该次 Actions 运行的 Artifacts 下载 `QuickDownload-版本号-signed-installers`。其中有三种安装包、`SHA256SUMS.txt` 和 `SOURCE-COMMIT.txt`。上传至对应 Release 前，核对 `SOURCE-COMMIT.txt` 与发布标签、复核 SHA-256，并按第三方声明准备随包工具所需的对应源码。发布通过 Release 页面另行确认。 [第三方组件声明](notices/THIRD-PARTY-NOTICES.md)
+
 ## macOS Apple Silicon
 
 在项目目录准备资源并构建 DMG。
