@@ -67,8 +67,8 @@ function CurrentProgress({ progress, stopping = false }: { progress: BatchTransc
   </>
 }
 
-export function BackgroundTranscriptionProvider({ children, tasks, onOpenVersions }: {
-  children: ReactNode; tasks: Task[]; onOpenVersions: (id: string) => void
+export function BackgroundTranscriptionProvider({ children, tasks, onOpenOutput }: {
+  children: ReactNode; tasks: Task[]; onOpenOutput: (view: { id: string; versionsOnly: boolean }) => void
 }) {
   const [saved, setSaved] = useState<ManualTranscriptionJob[]>([])
   const [attempt, setAttempt] = useState<Job>()
@@ -76,7 +76,8 @@ export function BackgroundTranscriptionProvider({ children, tasks, onOpenVersion
   const [focusedAutomatic, setFocusedAutomatic] = useState<string>()
   const [updatingAutomatic, setUpdatingAutomatic] = useState<string>()
   const [automaticError, setAutomaticError] = useState('')
-  const [jobError, setJobError] = useState('')
+  const [jobError, setJobError] = useState<{ text: string; historyId?: string }>()
+  const [choosingLocal, setChoosingLocal] = useState<{ jobId: string; localId: string }>()
   const activeId = useRef<string | undefined>(undefined)
   const refreshNumber = useRef(0)
   const automatic = tasks.filter(task => task.options.afterDownloadTranscription)
@@ -99,7 +100,7 @@ export function BackgroundTranscriptionProvider({ children, tasks, onOpenVersion
       if (current === refreshNumber.current) setSaved(records)
       return records
     } catch (failure) {
-      if (current === refreshNumber.current) setJobError(message(failure))
+      if (current === refreshNumber.current) setJobError({ text: message(failure) })
     }
   }, [])
 
@@ -130,7 +131,7 @@ export function BackgroundTranscriptionProvider({ children, tasks, onOpenVersion
   function track(job: Job, run: (update: (progress: BatchTranscriptionProgress) => void) => Promise<unknown>) {
     if (activeId.current || savedRunning || runningAutomatic) throw new Error('已有字幕或转写任务正在处理。')
     activeId.current = job.id
-    setJobError('')
+    setJobError(undefined)
     setAttempt(job)
     void (async () => {
       let error: string | undefined
@@ -144,7 +145,7 @@ export function BackgroundTranscriptionProvider({ children, tasks, onOpenVersion
         error = message(failure)
       } finally {
         const records = await refresh()
-        if (error && !records?.some(record => record.id === job.id && record.error === error)) setJobError(error)
+        if (error && !records?.some(record => record.id === job.id && record.error === error)) setJobError({ text: error })
         if (activeId.current === job.id) {
           activeId.current = undefined
           setAttempt(undefined)
@@ -159,27 +160,41 @@ export function BackgroundTranscriptionProvider({ children, tasks, onOpenVersion
     try {
       await api.cancelHistoryOperation(job.id)
     } catch (failure) {
-      setJobError(message(failure))
+      setJobError({ text: message(failure) })
       setAttempt(current => current?.id === job.id ? { ...current, state: 'running' } : current)
     }
   }
 
-  async function reveal(jobId: string, sourceIndex: number, fileIndex: number) {
-    setJobError('')
+  async function reveal(job: Job, sourceIndex: number, fileIndex: number) {
+    setJobError(undefined)
     try {
-      await api.revealManualTranscriptionFile(jobId, sourceIndex, fileIndex)
+      await api.revealManualTranscriptionFile(job.id, sourceIndex, fileIndex)
     } catch (failure) {
-      setJobError(message(failure))
+      const source = job.sources[sourceIndex]
+      setJobError({ text: message(failure), historyId: 'taskId' in source ? source.taskId : undefined })
+    }
+  }
+
+  async function replaceLocal(jobId: string, localId: string) {
+    if (choosingLocal) return
+    setChoosingLocal({ jobId, localId })
+    setJobError(undefined)
+    try {
+      if (await api.replaceLocalManualTranscriptionSource(jobId, localId)) await refresh()
+    } catch (failure) {
+      setJobError({ text: message(failure) })
+    } finally {
+      setChoosingLocal(undefined)
     }
   }
 
   async function remove(jobId: string) {
-    setJobError('')
+    setJobError(undefined)
     try {
       await api.removeManualTranscriptionJob(jobId)
       await refresh()
     } catch (failure) {
-      setJobError(message(failure))
+      setJobError({ text: message(failure) })
     }
   }
 
@@ -188,7 +203,7 @@ export function BackgroundTranscriptionProvider({ children, tasks, onOpenVersion
       track({ ...job, error: null, state: 'starting' },
         update => api.resumeManualTranscriptionJob(job.id, update))
     } catch (failure) {
-      setJobError(message(failure))
+      setJobError({ text: message(failure) })
     }
   }
 
@@ -206,9 +221,10 @@ export function BackgroundTranscriptionProvider({ children, tasks, onOpenVersion
 
   const active = Boolean(runningAutomatic) || jobs.some(isActiveTranscriptionJob)
   const historyIds = open ? new Set(tasks.filter(task => task.status === 'done').map(task => task.id)) : undefined
-  function openVersions(id: string) {
+  function openOutput(id: string, versionsOnly: boolean) {
     setOpen(false)
-    onOpenVersions(id)
+    setJobError(undefined)
+    onOpenOutput({ id, versionsOnly })
   }
   function showAutomatic(id: string) {
     setFocusedAutomatic(id)
@@ -223,7 +239,7 @@ export function BackgroundTranscriptionProvider({ children, tasks, onOpenVersion
   }
   return <BackgroundContext.Provider value={{ active, start, translate, show, showAutomatic, jobs, automatic, hasError: !!jobError }}>
     {children}
-    {open && <Modal title="转写与翻译任务" className="batch-media-dialog" onClose={() => setOpen(false)}>
+    {open && <Modal title="转写与翻译任务" className="batch-media-dialog" onClose={() => setOpen(false)} closeDisabled={Boolean(choosingLocal)}>
       <div className="batch-media-body transcription-jobs">
         {jobs.length === 0 && automaticList.length === 0 && <p className="field-hint">提交转写或翻译后，可以在这里查看进度和文件。</p>}
         {focusedAutomatic && <button type="button" className="media-link-button" onClick={show}>查看所有转写任务</button>}
@@ -238,7 +254,7 @@ export function BackgroundTranscriptionProvider({ children, tasks, onOpenVersion
             {state?.kind === 'finished' && <div className="transcription-job-result">
               <p role="status">转写完成</p>
               {!!task.transcriptionFiles?.length && <button type="button" className="secondary-button"
-                aria-label={'查看转写版本 ' + task.item.title} onClick={() => openVersions(task.id)}>查看转写版本</button>}
+                aria-label={'查看转写版本 ' + task.item.title} onClick={() => openOutput(task.id, true)}>查看转写版本</button>}
             </div>}
             {state?.kind === 'cancelled' && <p role="status">已停止自动转写</p>}
             {state?.kind === 'interrupted' && <p role="status">转写已中断</p>}
@@ -251,7 +267,11 @@ export function BackgroundTranscriptionProvider({ children, tasks, onOpenVersion
           </article>
         })}
         {automaticError && <p className="dialog-error" role="alert">{automaticError}</p>}
-        {!focusedAutomatic && jobError && <p className="dialog-error" role="alert">{jobError}</p>}
+        {!focusedAutomatic && jobError && <div className="transcription-job-result">
+          <p className="dialog-error" role="alert">{jobError.text}</p>
+          {jobError.historyId && historyIds?.has(jobError.historyId) && <button type="button" className="secondary-button"
+            onClick={() => openOutput(jobError.historyId!, false)}>查看原成品</button>}
+        </div>}
         {!focusedAutomatic && jobs.map(job => {
           const translating = job.kind === 'translation'
           const outputs = job.sources.flatMap((source, sourceIndex) => {
@@ -277,28 +297,37 @@ export function BackgroundTranscriptionProvider({ children, tasks, onOpenVersion
             {!working && <div className="transcription-job-result">
               <p role="status">{result} · 已保存 {completed} / {job.sources.length} 个文件{remaining > 0 && ` · 剩余 ${remaining} 个`}</p>
               {versionTasks.length === 1 && <button type="button" className="secondary-button"
-                onClick={() => openVersions(versionTasks[0])}>查看转写版本</button>}
+                onClick={() => openOutput(versionTasks[0], true)}>查看转写版本</button>}
             </div>}
             {outputs.length > 0 && <details>
               <summary>查看生成的文件</summary>
               <ul>{outputs.map(file => <li key={`${file.sourceIndex}:${file.fileIndex}`}>
                 <span>{file.name}</span>
                 <button type="button" className="media-link-button" aria-label={'定位 ' + file.name}
-                  onClick={() => void reveal(job.id, file.sourceIndex, file.fileIndex)}>定位</button>
+                  onClick={() => void reveal(job, file.sourceIndex, file.fileIndex)}>定位</button>
                 {versionTasks.length > 1 && file.taskId && <button type="button" className="media-link-button"
-                  aria-label={'查看转写版本 ' + file.name} onClick={() => openVersions(file.taskId!)}>查看转写版本</button>}
+                  aria-label={'查看转写版本 ' + file.name} onClick={() => openOutput(file.taskId!, true)}>查看转写版本</button>}
               </li>)}</ul>
             </details>}
             {!working && remaining > 0 && <details>
               <summary>查看待处理文件{failures.length > 0 && ` · ${failures.length} 项失败`}</summary>
               <ul>{job.sources.map((source, index) => source.files.length ? null :
-                <li key={index}>{source.name}{source.error && ` · ${source.error}`}</li>)}</ul>
+                <li key={index}>
+                  <span>{source.name}{source.error && ` · ${source.error}`}</span>
+                  {'localId' in source && <button type="button" className="media-link-button" disabled={Boolean(choosingLocal)}
+                    aria-label={'重新选择文件 ' + source.name} onClick={() => void replaceLocal(job.id, source.localId)}>
+                    {choosingLocal?.jobId === job.id && choosingLocal.localId === source.localId ? '正在选择…' : '重新选择文件'}
+                  </button>}
+                  {'taskId' in source && source.error && historyIds?.has(source.taskId) &&
+                    <button type="button" className="media-link-button" aria-label={'查看原成品 ' + source.name}
+                      onClick={() => openOutput(source.taskId, false)}>查看原成品</button>}
+                </li>)}</ul>
             </details>}
             {job.error && !working && <p className="dialog-error" role="alert">{job.error}</p>}
             {!working && <div className="transcription-job-result">
-              {remaining > 0 && <button type="button" className="secondary-button" disabled={active}
+              {remaining > 0 && <button type="button" className="secondary-button" disabled={active || Boolean(choosingLocal)}
                 onClick={() => retry(job)}>继续{translating ? '翻译' : '转写'}剩余文件</button>}
-              <button type="button" className="media-link-button" title="移除任务记录，保留已生成的文件"
+              <button type="button" className="media-link-button" title="移除任务记录，保留已生成的文件" disabled={Boolean(choosingLocal)}
                 onClick={() => void remove(job.id)}>移除记录</button>
             </div>}
           </article>

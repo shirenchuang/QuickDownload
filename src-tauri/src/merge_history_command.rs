@@ -1857,6 +1857,43 @@ pub fn reveal_manual_transcription_file(
 }
 
 #[tauri::command]
+pub async fn replace_local_manual_transcription_source(
+    app: AppHandle,
+    window: WebviewWindow,
+    queue: State<'_, Queue>,
+    job_id: Uuid,
+    local_id: Uuid,
+) -> Result<bool, String> {
+    let (name, previous) = queue.local_manual_transcription_source(job_id, local_id)?;
+    let (send, receive) = oneshot::channel();
+    let mut picker = app
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_title(format!("为「{name}」重新选择音频或视频"))
+        .add_filter("音频和视频", batch_media::LOCAL_EXTENSIONS);
+    if let Some(parent) = previous.parent().filter(|parent| parent.is_dir()) {
+        picker = picker.set_directory(parent);
+    }
+    picker.pick_file(move |selection| {
+        let _ = send.send(selection);
+    });
+    let Some(selection) = receive.await.map_err(|_| "无法打开媒体文件选择器。")? else {
+        return Ok(false);
+    };
+    let file = selection
+        .into_path()
+        .map_err(|_| "请选择电脑上的音视频文件。")?;
+    let queue = queue.inner().clone();
+    tokio::task::spawn_blocking(move || {
+        queue.replace_local_manual_transcription_source(job_id, local_id, &previous, file)
+    })
+    .await
+    .map_err(|_| "无法核对选中的媒体文件。")??;
+    Ok(true)
+}
+
+#[tauri::command]
 pub fn remove_manual_transcription_job(
     queue: State<'_, Queue>,
     job_id: Uuid,

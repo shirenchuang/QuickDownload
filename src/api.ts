@@ -887,6 +887,8 @@ export const api = {
     invoke<BatchTranscriptionReceipt>('resume_manual_transcription_job', { jobId, onProgress: new Channel(update) }),
   revealManualTranscriptionFile: (jobId: string, sourceIndex: number, fileIndex: number) =>
     invoke<void>('reveal_manual_transcription_file', { jobId, sourceIndex, fileIndex }),
+  replaceLocalManualTranscriptionSource: (jobId: string, localId: string) =>
+    invoke<boolean>('replace_local_manual_transcription_source', { jobId, localId }),
   removeManualTranscriptionJob: (jobId: string) => invoke<void>('remove_manual_transcription_job', { jobId }),
   revealHistoryTrackExport: (jobId: string) => invoke<void>('reveal_history_track_export', { jobId }),
   pickHistorySubtitleFiles: (id: string, name: string) =>
