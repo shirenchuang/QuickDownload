@@ -2,6 +2,8 @@
 
 面向 macOS 和 Windows 的本地媒体下载客户端。粘贴链接查看媒体信息，选择视频、音频、字幕或素材包，然后在同一窗口里管理下载。应用使用 Tauri 2、React、TypeScript 和 SQLite，媒体解析与处理由 yt-dlp 和 FFmpeg 完成。
 
+版本记录和源码预览见 [GitHub Releases](https://github.com/shirenchuang/QuickDownload/releases)。
+
 ## 使用方式
 
 - 粘贴或拖入分享文本、链接和播放列表，也可以在 YouTube、哔哩哔哩和 SoundCloud 内搜索。长列表可继续加载后续段落，或按编号定位，每段最多 100 项。跨段勾选可以一起入队。
