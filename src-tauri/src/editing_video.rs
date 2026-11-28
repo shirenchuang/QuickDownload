@@ -1,4 +1,4 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
     ffi::{OsStr, OsString},
@@ -9,6 +9,31 @@ use std::{
 use tokio::{io::AsyncReadExt, process::Command, sync::watch};
 
 use crate::history_merge::local_input;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum PlaybackRecommendation {
+    SaveCopy,
+    UseCompatiblePlayer,
+}
+
+pub(crate) async fn playback_recommendation(
+    source: &Path,
+    ffprobe: &Path,
+) -> Option<PlaybackRecommendation> {
+    if !has_extension(source, "mp4") && !has_extension(source, "m4v") {
+        return None;
+    }
+    let (_cancel, mut cancelled) = watch::channel(false);
+    let media = tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        probe(source, ffprobe, &mut cancelled),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    media.playback_recommendation()
+}
 
 pub(crate) const PRORES_COLOR: &str = "ProRes 422 LT 需要无透明通道的 SDR 视频";
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -199,6 +224,25 @@ fn quicktime_language(language: &str) -> &str {
 }
 
 impl Media {
+    fn playback_recommendation(&self) -> Option<PlaybackRecommendation> {
+        if !self.format.format_name.split(',').any(|name| name == "mp4")
+            || !self
+                .streams
+                .iter()
+                .any(|stream| stream.real_video() && stream.codec_name.as_deref() == Some("vp9"))
+        {
+            return None;
+        }
+        if self
+            .streams
+            .iter()
+            .any(|stream| stream.is_hdr() || stream.has_alpha())
+        {
+            return Some(PlaybackRecommendation::UseCompatiblePlayer);
+        }
+        Some(PlaybackRecommendation::SaveCopy)
+    }
+
     fn matches_target(&self, path: &Path, target: Target) -> bool {
         has_extension(path, target.extension())
             && self
@@ -1121,6 +1165,38 @@ async fn probe(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compatible_playback_offers_a_copy_only_when_it_can_preserve_the_picture() {
+        let check = |codec, transfer, alpha, attached_pic, format| {
+            let media: Media = serde_json::from_value(serde_json::json!({
+                "format": {"format_name": format},
+                "streams": [{
+                    "index": 0, "codec_type": "video", "codec_name": codec,
+                    "color_transfer": transfer, "tags": {"alpha_mode": alpha},
+                    "disposition": {"attached_pic": attached_pic}
+                }]
+            }))
+            .unwrap();
+            media.playback_recommendation()
+        };
+        let mp4 = "mov,mp4,m4a,3gp,3g2,mj2";
+        assert_eq!(
+            check("vp9", "bt709", "0", 0, mp4),
+            Some(PlaybackRecommendation::SaveCopy)
+        );
+        assert_eq!(
+            check("vp9", "smpte2084", "0", 0, mp4),
+            Some(PlaybackRecommendation::UseCompatiblePlayer)
+        );
+        assert_eq!(
+            check("vp9", "bt709", "1", 0, mp4),
+            Some(PlaybackRecommendation::UseCompatiblePlayer)
+        );
+        assert_eq!(check("vp9", "bt709", "0", 1, mp4), None);
+        assert_eq!(check("h264", "bt709", "0", 0, mp4), None);
+        assert_eq!(check("vp9", "bt709", "0", 0, "matroska,webm"), None);
+    }
 
     #[test]
     fn retains_input_when_an_audio_export_is_still_pending() {

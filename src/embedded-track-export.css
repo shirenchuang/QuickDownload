@@ -24,3 +24,4 @@
 .embedded-track-actions { justify-content: flex-end; }
 .embedded-track-result { border-top: 1px solid var(--line); padding-top: 6px; font-size: 11px; }
 .embedded-track-result ul { max-height: 110px; overflow: auto; margin: 3px 0; padding-inline-start: 18px; overflow-wrap: anywhere; color: var(--muted); }
+.dialog-actions.playback-actions { flex-wrap: wrap; }

@@ -5432,32 +5432,37 @@ fn automatic_video_selection_keeps_quality_when_remuxing_to_mp4() {
         queue.enqueue(vec![item.clone()], mp4).unwrap();
         queue.enqueue(vec![item], limited).unwrap();
         let results = wait_for_finished(&queue).await;
-        let (_, ffprobe) = tools.ffmpeg_tools().unwrap();
+        let (ffmpeg, ffprobe) = tools.ffmpeg_tools().unwrap();
         assert_eq!(results.len(), 2);
         for (task, (height, codec, audio)) in
             results.iter().zip([(720, "vp9", "opus"), (360, "h264", "aac")])
         {
             assert_eq!(task.status, Status::Done, "{:?}", task.error);
-            let path = queue.output_path(&task.id).unwrap();
-            assert_eq!(path.extension().and_then(|ext| ext.to_str()), Some("mp4"));
-            let output = std::process::Command::new(&ffprobe)
-                .args([
-                    "-v",
-                    "error",
-                    "-show_entries",
-                    "format=format_name:stream=codec_name,height",
-                    "-of",
-                    "json",
-                ])
-                .arg(path)
-                .output()
+            let (_, path) = crate::output_inventory::playback_selection(task)
+                .unwrap()
                 .unwrap();
-            assert!(
-                output.status.success(),
-                "{}",
-                String::from_utf8_lossy(&output.stderr),
-            );
-            let measured: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(path.extension().and_then(|ext| ext.to_str()), Some("mp4"));
+            let measure = |file: &Path| -> serde_json::Value {
+                let output = std::process::Command::new(ffprobe)
+                    .args([
+                        "-v",
+                        "error",
+                        "-show_entries",
+                        "format=format_name:stream=codec_name,height,pix_fmt",
+                        "-of",
+                        "json",
+                    ])
+                    .arg(file)
+                    .output()
+                    .unwrap();
+                assert!(
+                    output.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&output.stderr),
+                );
+                serde_json::from_slice(&output.stdout).unwrap()
+            };
+            let measured = measure(&path);
             assert!(measured["format"]["format_name"]
                 .as_str()
                 .unwrap()
@@ -5466,6 +5471,46 @@ fn automatic_video_selection_keeps_quality_when_remuxing_to_mp4() {
             assert_eq!(measured["streams"][0]["height"], height);
             assert_eq!(measured["streams"][0]["codec_name"], codec);
             assert_eq!(measured["streams"][1]["codec_name"], audio);
+            let recommendation =
+                crate::editing_video::playback_recommendation(&path, ffprobe).await;
+            if codec == "h264" {
+                assert_eq!(recommendation, None);
+                continue;
+            }
+            assert_eq!(
+                recommendation,
+                Some(crate::editing_video::PlaybackRecommendation::SaveCopy)
+            );
+            let original = fs::read(&path).unwrap();
+            let copy = path.with_file_name("兼容播放.mp4");
+            let (_sender, mut cancelled) = tokio::sync::watch::channel(false);
+            crate::editing_video::export(
+                &path,
+                &copy,
+                crate::editing_video::ExportFormat::Mp4,
+                ffmpeg,
+                ffprobe,
+                &mut cancelled,
+            )
+            .await
+            .unwrap();
+            let converted = measure(&copy);
+            assert_eq!(converted["streams"][0]["codec_name"], "h264");
+            assert_eq!(converted["streams"][0]["pix_fmt"], "yuv420p");
+            assert_eq!(converted["streams"][0]["height"], height);
+            assert_eq!(converted["streams"][1]["codec_name"], "aac");
+            let playback = std::process::Command::new(ffmpeg)
+                .args(["-v", "error", "-xerror", "-i"])
+                .arg(&copy)
+                .args(["-map", "0:v:0", "-map", "0:a:0", "-f", "null", "-"])
+                .output()
+                .unwrap();
+            assert!(
+                playback.status.success(),
+                "{}",
+                String::from_utf8_lossy(&playback.stderr)
+            );
+            assert_eq!(fs::read(path).unwrap(), original);
         }
     });
 }

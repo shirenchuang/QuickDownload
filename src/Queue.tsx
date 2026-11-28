@@ -2,12 +2,13 @@ import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import type { Ref } from 'react'
 import { api, message } from './api'
 import { useBackgroundTranscription } from './BackgroundTranscription'
-import type { DownloadBatch, GuidedRetryRequest, GuidedRetryResult, LibraryTaskMatch, QueueSelectionAction, Task, TaskAction } from './api'
+import type { DownloadBatch, GuidedRetryRequest, GuidedRetryResult, LibraryTaskMatch, PlaybackCompatibility, QueueSelectionAction, Task, TaskAction } from './api'
 import { formatSize } from './size-limits'
 import { describeContent } from './download-content'
 import { HistoryExport } from './HistoryExport'
 import { displaySchedule, EditSchedule } from './SchedulePicker'
 import { TaskOutputs } from './TaskOutputs'
+import { PlaybackCompatibilityDialog } from './ConvertHistoryVideo'
 import { RelinkOutputs } from './RelinkOutputs'
 import { TaskPages } from './TaskPages'
 import { automaticTranscriptionLabel, isTranscribableTask } from './transcription'
@@ -293,7 +294,7 @@ function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, onOutput
           disabled={busy} onClick={() => onAction(task.id, 'retry_archived')}><Icon name="retry" /></button>}
         {task.status === 'limited' && <button type="button" className="icon-button" title={proceed} aria-label={proceed + ' ' + name}
           disabled={busy} onClick={() => onAction(task.id, 'retry_limited')}><Icon name={task.sizeResult?.scope === 'output' ? 'check' : 'retry'} /></button>}
-        {onPlay && <button type="button" className="secondary-button task-play-button" title="用系统默认播放器播放"
+        {onPlay && <button type="button" className="secondary-button task-play-button" title="播放下载成品"
           aria-label={'播放 ' + name} disabled={busy || playDisabled} onClick={onPlay}>
           <Icon name="play" />{opening ? '正在打开…' : '播放'}
         </button>}
@@ -369,6 +370,7 @@ function useCompletionActions(props: Props, options: CompletionProps, media: Tas
   const { transcription, transcriptionAvailable, onTranscriptionConfigured, onPlayError } = options
   const [inspecting, setInspecting] = useState<{ task: Task; chooseFile?: boolean; transcriptionOnly?: boolean } | null>(null)
   const [opening, setOpening] = useState<string | null>(null)
+  const [compatibility, setCompatibility] = useState<{ taskId: string; source: PlaybackCompatibility }>()
   const [transcribing, setTranscribing] = useState<{ task?: Task } | null>(null)
   const background = useBackgroundTranscription()
   const job = background.jobs.find(entry => ['starting', 'running', 'stopping'].includes(entry.state))
@@ -380,7 +382,9 @@ function useCompletionActions(props: Props, options: CompletionProps, media: Tas
     if (opening) return
     setOpening(task.id)
     try {
-      if (!await api.playCompletedTask(task.id)) setInspecting(current => current ?? { task, chooseFile: true })
+      const outcome = await api.playCompletedTask(task.id)
+      if (outcome.kind === 'chooseFile') setInspecting(current => current ?? { task, chooseFile: true })
+      if (outcome.kind === 'compatibility') setCompatibility({ taskId: task.id, source: outcome })
     } catch (failure) {
       onPlayError(message(failure))
       setInspecting(current => current ?? { task, chooseFile: true })
@@ -402,6 +406,7 @@ function useCompletionActions(props: Props, options: CompletionProps, media: Tas
     opening={opening === task.id} playDisabled={opening !== null} />
 
   const dialogs = <>
+    {compatibility && <PlaybackCompatibilityDialog {...compatibility} onClose={() => setCompatibility(undefined)} />}
     {inspecting && inspectedTask && <TaskOutputs key={inspectedTask.id} task={inspectedTask} chooseFile={inspecting.chooseFile} transcriptionOnly={inspecting.transcriptionOnly}
       transcription={transcription} onTranscriptionConfigured={onTranscriptionConfigured} onClose={() => setInspecting(null)} />}
     {transcribing && <Suspense fallback={<p className="sr-only" role="status">正在打开转写工具…</p>}>
