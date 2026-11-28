@@ -17,13 +17,11 @@ jobs:
             runner: macos-15
             target: aarch64-apple-darwin
             bundle: dmg
-            app: src-tauri/target/aarch64-apple-darwin/release/bundle/macos/QuickDownload.app
             installer: src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
           - platform: macos-x64
             runner: macos-15-intel
             target: x86_64-apple-darwin
             bundle: dmg
-            app: src-tauri/target/x86_64-apple-darwin/release/bundle/macos/QuickDownload.app
             installer: src-tauri/target/x86_64-apple-darwin/release/bundle/dmg/*.dmg
           - platform: windows-x64
             runner: windows-2025
@@ -50,15 +48,36 @@ jobs:
         run: python scripts/stage-tools.py --target ${{ matrix.platform }}
       - name: Build installer
         run: npm run tauri -- build --ci --target ${{ matrix.target }} --bundles ${{ matrix.bundle }}
-      - name: Verify macOS package architecture and deployment target
+      - name: Verify the application inside the macOS disk image
         if: runner.os == 'macOS'
         shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          PLATFORM: ${{ matrix.platform }}
         run: |
+          shopt -s nullglob
+          images=(src-tauri/target/"$TARGET"/release/bundle/dmg/*.dmg)
+          if [[ ${#images[@]} -ne 1 ]]; then
+            echo "::error::Expected one macOS disk image."
+            exit 1
+          fi
+          hdiutil verify "${images[0]}"
+          volume=$(mktemp -d "$RUNNER_TEMP/quickdownload-dmg.XXXXXX")
+          attached=false
+          cleanup() {
+            if "$attached"; then hdiutil detach "$volume" >/dev/null || return; fi
+            rmdir "$volume"
+          }
+          trap cleanup EXIT
+          hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$volume" "${images[0]}"
+          attached=true
+          test "$(readlink "$volume/Applications")" = /Applications
           version=$(node -p 'require("./package.json").version')
-          python scripts/verify-macos-bundle.py "${{ matrix.app }}" --target "${{ matrix.platform }}" --version "$version"
-      - name: Exercise packaged media tools on Intel
-        if: matrix.platform == 'macos-x64'
-        run: python tests/run_media_smoke.py "${{ matrix.app }}/Contents/Resources"
+          app="$volume/QuickDownload.app"
+          python scripts/verify-macos-bundle.py "$app" --target "$PLATFORM" --version "$version"
+          if [[ "$PLATFORM" == macos-x64 ]]; then
+            python tests/run_media_smoke.py "$app/Contents/Resources"
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
