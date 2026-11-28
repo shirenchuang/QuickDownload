@@ -8,7 +8,7 @@ macOS 的 aria2c 从锁定的官方源码构建。安装包随附源码、许可
 
 运行 **Desktop installers** 时建议选择 `main`。试用构建会缓存 Rust 依赖、锁定的工具归档和本机构建的 Whisper、aria2c。复用归档时重新校验锁定的 SHA-256。复用本机工具时核对缓存文件并实际启动检查。运行镜像变更或缓存无效时重新构建。正式签名工作流会从锁定源重新准备媒体工具。
 
-试用构建发布前会检查 macOS 镜像和 Windows NSIS 的内容。三平台通过后，`QuickDownload-preview-checksums` 提供 `SHA256SUMS.txt` 和 `SOURCE-COMMIT.txt`。将三个安装包分别解压到同一目录，核对清单内的文件名和 SHA-256，并确认提交与预览标签一致。把校验清单和提交文件附到预览 Release，再在正文给出三个平台各自的 Artifact 入口。通过 GitHub 下载试用包需要登录，且 Artifact 有保留期限。 [GitHub Actions 下载说明](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)
+试用构建发布前会检查 macOS 镜像和 Windows NSIS 的内容。Windows 还会安装该次生成的安装包，用客户端下载本机测试视频，再重开核对历史。三平台通过后，`QuickDownload-preview-checksums` 提供 `SHA256SUMS.txt` 和 `SOURCE-COMMIT.txt`。将三个安装包分别解压到同一目录，核对清单内的文件名和 SHA-256，并确认提交与预览标签一致。把校验清单和提交文件附到预览 Release，再在正文给出三个平台各自的 Artifact 入口。通过 GitHub 下载试用包需要登录，且 Artifact 有保留期限。 [GitHub Actions 下载说明](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)
 
 ## 公开版本的签名安装包
 
@@ -74,6 +74,8 @@ python3 scripts/verify-windows-installer.py /绝对路径/安装包.exe \
 将已验证的文件保存为带版本号的产物。为该版本单独生成 SHA-256 清单，并在清单所在目录运行 `shasum -a 256 -c 清单文件` 复核。
 
 ### Windows 实机验收
+
+可在 GitHub Actions 的 **Desktop installers** 手动运行时填写 `windows_smoke_run`，对该构建记录里的 Windows x64 安装包复测。工作流会在 Windows 运行器安装、下载本机测试视频并在重开后核对历史。运行日志包含安装包 SHA-256。
 
 在 Windows x64 测试机或虚拟机上运行 NSIS 安装包。如果系统缺少 WebView2，安装包会联机下载安装。完成安装并确认 QuickDownload 窗口能正常打开，关闭应用，再从源码目录打开两个 Windows PowerShell 窗口。把下面的路径替换为实际安装路径。
 
