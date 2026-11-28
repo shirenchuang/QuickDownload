@@ -32,7 +32,7 @@ pub struct View {
 
 impl View {
     pub(super) fn for_options(options: &DownloadOptions) -> Option<Self> {
-        if matches!(options.mode, Mode::Audio | Mode::Chat) {
+        if matches!(options.mode, Mode::Audio | Mode::Cover | Mode::Chat) {
             return None;
         }
         let selection = match options.subtitle_selection() {
@@ -75,6 +75,7 @@ impl Settings {
             Mode::Subs if self.save_sidecars => {}
             Mode::Subs => return Err("仅字幕订阅需要保存字幕文件".into()),
             Mode::Audio => return Err("这个订阅的导出内容为音频".into()),
+            Mode::Cover => return Err("这个订阅的导出内容为封面".into()),
             Mode::Chat => return Err("回放聊天作为单独的 JSON 文件保存".into()),
         }
         options.advanced.embed_subtitles = self.embed;

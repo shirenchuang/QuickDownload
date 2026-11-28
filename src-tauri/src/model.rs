@@ -224,6 +224,7 @@ pub enum Mode {
     Video,
     Audio,
     Subs,
+    Cover,
     Pack,
     Chat,
 }
@@ -398,6 +399,9 @@ impl DownloadOptions {
         self.video_picture_preference.validate()?;
         crate::subtitle_formats::normalize_source_formats(&self.subtitle_source_formats)?;
         self.advanced.validate(self.advanced_target())?;
+        if self.mode == Mode::Cover && self.advanced.writes_noncover_sidecars() {
+            return Err("仅下载封面时，请使用素材包保存其他附属文件。".into());
+        }
         self.transfer.validate()?;
         self.size_limits.validate()?;
         self.selection.validate()?;
@@ -475,6 +479,12 @@ impl DownloadOptions {
             && self.size_limits.scope == crate::size_limits::SizeScope::Source
         {
             return Err("回放聊天可按最终成品合计限制大小。".into());
+        }
+        if self.mode == Mode::Cover
+            && !self.size_limits.is_empty()
+            && self.size_limits.scope == crate::size_limits::SizeScope::Source
+        {
+            return Err("封面可按最终成品合计限制大小。".into());
         }
         if self.record_live
             && (self.has_clips() || !(self.wants_video() || self.mode == Mode::Audio))
@@ -744,7 +754,8 @@ impl DownloadOptions {
     }
 
     pub fn wants_cover(&self) -> bool {
-        (self.mode == Mode::Video && self.include_cover)
+        self.mode == Mode::Cover
+            || (self.mode == Mode::Video && self.include_cover)
             || (self.mode == Mode::Pack && self.pack_cover)
     }
 

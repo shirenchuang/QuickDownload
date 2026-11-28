@@ -16,6 +16,8 @@ export function describeContent(options: DownloadOptions) {
     case 'chat': return ['回放聊天 JSON', chapters].filter(Boolean).join(' · ')
     case 'audio': return [audio, chapters].filter(Boolean).join(' · ')
     case 'subs': return [subtitles, chapters].filter(Boolean).join(' · ')
+    case 'cover': return ['封面', options.advanced?.thumbnailSelection === 'all' ? '全部可用' :
+      options.advanced?.thumbnailChoice ? '指定图片' : '最佳可用', options.advanced?.thumbnailFormat?.toUpperCase() ?? '原格式'].join(' · ')
     case 'pack': return [options.packVideo && video, independentAudio, options.packSubtitles && subtitles,
       options.packCover && '封面', options.packDescription && '简介', chapters].filter(Boolean).join(' · ') || '素材包'
     default: return [video, options.includeSubtitles && subtitles, options.includeCover && '封面', chapters].filter(Boolean).join(' · ')

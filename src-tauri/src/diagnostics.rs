@@ -60,6 +60,7 @@ enum IssueKind {
     ChapterMissing,
     ChapterTimesMissing,
     SourceCover,
+    SourceCoverMissing,
     RemovalWholeVideo,
     RemovalSourceTime,
     RemovalFailed,
@@ -116,6 +117,10 @@ impl IssueKind {
             Self::SourceCover => (
                 "所选来源封面不可用",
                 "在下载选项中重新选择来源封面，或恢复最佳封面后重试。",
+            ),
+            Self::SourceCoverMissing => (
+                "来源没有可保存的封面",
+                "可以打开来源页确认图片是否仍可用，或调整本次下载内容。",
             ),
             Self::BrowserCookies => (
                 "读取登录状态失败",
@@ -260,6 +265,10 @@ impl IssueKind {
 
 // First match wins when an error contains more than one symptom.
 const MESSAGE_CATEGORIES: &[(IssueKind, &[&str])] = &[
+    (
+        IssueKind::SourceCoverMissing,
+        &[crate::source_cover::MISSING],
+    ),
     (
         IssueKind::SourceCover,
         &[

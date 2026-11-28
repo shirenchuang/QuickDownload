@@ -17,7 +17,7 @@ import type { SubscriptionTaskView } from './task-origin'
 import { orientationLabels } from './video-orientation'
 import './subscriptions.css'
 
-const modes = { video: '视频', audio: '音频', subs: '字幕', pack: '素材包', chat: '回放聊天' }
+const modes = { video: '视频', audio: '音频', subs: '字幕', cover: '封面', pack: '素材包', chat: '回放聊天' }
 const intervals = [[15, '每 15 分钟'], [30, '每 30 分钟'], [60, '每小时'], [180, '每 3 小时'], [720, '每 12 小时'], [1440, '每天']] as const
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' })
 

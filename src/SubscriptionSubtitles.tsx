@@ -5,7 +5,7 @@ import { normalizedSubtitlePreference, subtitleSelectionModes } from './subtitle
 import { isSubtitleFormat, subtitleFormats, supportsEmbeddedSubtitles } from './subtitle-formats'
 
 export function subscriptionSubtitleView(options: DownloadOptions): SubscriptionSubtitleView | undefined {
-  if (options.mode === 'audio' || options.mode === 'chat') return
+  if (options.mode === 'audio' || options.mode === 'cover' || options.mode === 'chat') return
   const pack = options.mode === 'pack'
   const video = options.mode === 'video' || (pack && options.packVideo)
   const formats = video && !options.advanced?.chapterFilter?.trim() ?

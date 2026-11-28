@@ -53,6 +53,7 @@ const builtIns: Preset[] = [
   { id: 'original-audio', name: '原始音轨', options: { ...defaultOptions, mode: 'audio', audioFormat: 'original' } },
   { id: 'srt', name: subtitleOutputLabel('srt'), options: { ...defaultOptions, mode: 'subs' } },
   { id: 'original-subtitles', name: subtitleOutputLabel('original'), options: { ...defaultOptions, mode: 'subs', subtitleFormat: 'original' } },
+  { id: 'cover', name: '仅封面', options: { ...defaultOptions, mode: 'cover' } },
   { id: 'pack', name: '创作素材包', options: { ...defaultOptions, mode: 'pack', quality: 1080 } },
   { id: 'video-wav', name: '视频 + WAV 音轨', options: { ...defaultOptions, mode: 'pack', packAudio: true, audioFormat: 'wav',
     packSubtitles: false, packCover: false, packDescription: false } },
@@ -73,7 +74,7 @@ export function portableOptions(options: DownloadOptions): DownloadOptions {
   const clipping = ranges.length > 0
   const target: AdvancedTarget = includesVideo
     ? { kind: 'video', container: options.container, subtitleFormat: options.subtitleFormat, clipping }
-    : options.mode === 'audio' ? { kind: 'audio', format: options.audioFormat, clipping } : { kind: 'sidecars' }
+    : options.mode === 'audio' ? { kind: 'audio', format: options.audioFormat, clipping } : { kind: 'sidecars', coverOnly: options.mode === 'cover' }
   return {
     ...options,
     ...clipOptions(ranges, options.fastClip === true),
@@ -86,6 +87,7 @@ export function portableOptions(options: DownloadOptions): DownloadOptions {
     subtitlePreference: normalizedSubtitlePreference(options.subtitlePreference),
     advanced: options.advanced ? { ...advancedOptionsForTarget(options.advanced, target), thumbnailChoice: undefined } : undefined,
     packAudio: includesPackAudio(options),
+    sizeLimits: options.mode === 'cover' && options.sizeLimits ? { ...options.sizeLimits, scope: 'output' } : options.sizeLimits,
     audioLoudness: activeAudioLoudness(options),
     editCompatibleMp4: target.kind === 'video' && target.container === 'mp4' && options.editCompatibleMp4 === true,
     keepEditingSource: supportsVideoSourceRetention(options, clipping) && options.keepEditingSource === true,
@@ -203,7 +205,7 @@ function readPresets(): Preset[] {
           if (key === 'start' || key === 'end') return value === null || (Number.isFinite(value) && value >= 0)
           return value === null || (Number.isSafeInteger(value) && value >= 0)
         }
-        if (key === 'mode') return ['video', 'audio', 'subs', 'pack', 'chat'].includes(value)
+        if (key === 'mode') return ['video', 'audio', 'subs', 'cover', 'pack', 'chat'].includes(value)
         if (key === 'container') return ['mp4', 'mkv', 'webm', 'mov', 'original'].includes(value)
         if (key === 'audioFormat') return isAudioFormat(value)
         if (key === 'subtitleFormat') return isSubtitleFormat(value)

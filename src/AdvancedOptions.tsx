@@ -74,6 +74,7 @@ export function AdvancedOptionsPanel({ value: input, onChange, target, disabled,
   const value = { ...advancedDefaults, ...input }
   const capabilities = advancedCapabilities(value, target)
   const active = advancedOptionsForTarget(value, target)
+  const coverOnly = target.kind === 'sidecars' && target.coverOnly
   const tagFields = availableMediaTagFields(target)
   const tagError = mediaTagsError(active.mediaTags)
   const embeddingHint = target.kind === 'video' && !capabilities.subtitles && (hasSubtitles || value.embedSubtitles)
@@ -169,10 +170,12 @@ export function AdvancedOptionsPanel({ value: input, onChange, target, disabled,
         </div>
         {value.filenameStemLimit != null && <p className="expert-note">按 UTF-8 字节缩短主体，片段、轨道和字幕等后缀另计。</p>}
         {value.asciiFilenames && <p className="expert-note">引擎会替换非 ASCII 字符。请在下载计划中核对实际文件名。</p>}
-        <Choice label="封面副本" defaultLabel="遵循下载选项" choices={thumbnailSelections} value={value.thumbnailSelection}
-          onChange={next => onChange({ ...value, thumbnailSelection: next, thumbnailChoice: undefined, thumbnailFormat: next ? value.thumbnailFormat : null })} />
-        {value.thumbnailSelection && <Choice label="封面格式" defaultLabel="原格式" choices={thumbnailFormats}
-          value={value.thumbnailFormat} onChange={next => set('thumbnailFormat', next)} />}
+        {!coverOnly && <>
+          <Choice label="封面副本" defaultLabel="遵循下载选项" choices={thumbnailSelections} value={value.thumbnailSelection}
+            onChange={next => onChange({ ...value, thumbnailSelection: next, thumbnailChoice: undefined, thumbnailFormat: next ? value.thumbnailFormat : null })} />
+          {value.thumbnailSelection && <Choice label="封面格式" defaultLabel="原格式" choices={thumbnailFormats}
+            value={value.thumbnailFormat} onChange={next => set('thumbnailFormat', next)} />}
+        </>}
       </section>
 
       {onVideoPassword && <section className="expert-group" aria-label="来源访问">
@@ -210,19 +213,21 @@ export function AdvancedOptionsPanel({ value: input, onChange, target, disabled,
           {capabilities.infoAttachment &&
             <Toggle checked={active.embedInfoJson} onChange={next => set('embedInfoJson', next)}>在 MKV 中附加信息 JSON</Toggle>}
         </>}
-        <Toggle checked={active.writeInfoJson || active.writeComments || active.embedInfoJson}
-          disabled={active.writeComments || active.embedInfoJson} onChange={next => set('writeInfoJson', next)}>
-          另存信息 JSON
-        </Toggle>
-        <Toggle checked={active.writeComments} onChange={next => set('writeComments', next)}>在 JSON 中保存评论</Toggle>
-        <Toggle checked={active.writeDescription} onChange={next => set('writeDescription', next)}>另存简介</Toggle>
-        <Toggle checked={active.writeLink} onChange={next => set('writeLink', next)}>保存原链接快捷方式</Toggle>
-        {active.writeLink && <div className="source-link-formats" role="group" aria-label="快捷方式格式">
-          <p className="expert-note">默认随当前系统。可勾选一种或多种格式。</p>
-          {sourceLinkFormats.map(({ id, label }) => <Toggle key={id} checked={active.linkFormats?.includes(id) ?? false}
-            onChange={checked => set('linkFormats', sourceLinkFormats.map(format => format.id).filter(format =>
-              format === id ? checked : active.linkFormats?.includes(format)))}>{label}</Toggle>)}
-        </div>}
+        {!coverOnly && <>
+          <Toggle checked={active.writeInfoJson || active.writeComments || active.embedInfoJson}
+            disabled={active.writeComments || active.embedInfoJson} onChange={next => set('writeInfoJson', next)}>
+            另存信息 JSON
+          </Toggle>
+          <Toggle checked={active.writeComments} onChange={next => set('writeComments', next)}>在 JSON 中保存评论</Toggle>
+          <Toggle checked={active.writeDescription} onChange={next => set('writeDescription', next)}>另存简介</Toggle>
+          <Toggle checked={active.writeLink} onChange={next => set('writeLink', next)}>保存原链接快捷方式</Toggle>
+          {active.writeLink && <div className="source-link-formats" role="group" aria-label="快捷方式格式">
+            <p className="expert-note">默认随当前系统。可勾选一种或多种格式。</p>
+            {sourceLinkFormats.map(({ id, label }) => <Toggle key={id} checked={active.linkFormats?.includes(id) ?? false}
+              onChange={checked => set('linkFormats', sourceLinkFormats.map(format => format.id).filter(format =>
+                format === id ? checked : active.linkFormats?.includes(format)))}>{label}</Toggle>)}
+          </div>}
+        </>}
       </section>
 
       {capabilities.media && <section className="expert-group" aria-label="章节与片段">

@@ -189,6 +189,7 @@ fn write_csv(mut output: impl Write, records: &[HistoryRecord<'_>]) -> io::Resul
             (false, Mode::Video) => "视频",
             (false, Mode::Audio) => "音频",
             (false, Mode::Subs) => "字幕",
+            (false, Mode::Cover) => "封面",
             (false, Mode::Pack) => "素材包",
             (false, Mode::Chat) => "回放聊天",
         };
