@@ -117,6 +117,8 @@ pub struct MediaItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub published_on: Option<String>,
     pub thumbnail: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub thumbnail_alternatives: Vec<String>,
     pub heights: Vec<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orientation: Option<video_picture::Orientation>,

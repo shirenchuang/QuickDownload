@@ -112,6 +112,7 @@ impl TaskRecipe {
             comment_count: None,
             license: None,
             thumbnail: None,
+            thumbnail_alternatives: Vec::new(),
             heights: Vec::new(),
             orientation: None,
             subtitles: subtitle_choices
@@ -525,6 +526,7 @@ mod tests {
             "url": url, "title": title, "source": "课程站", "sourceIndex": index,
             "playlistIndex": index, "playlistTitle": "试听课程", "author": "讲师", "duration": 120.0,
             "thumbnail": "https://example.com/thumb?private=thumbnail-token", "heights": [1080],
+            "thumbnailAlternatives": ["https://example.com/backup?private=backup-thumbnail-token"],
             "archiveKeys": ["fake archive-key"], "subtitles": [{"id":"zh", "label":"中文", "automatic":false}],
             "isFlat": false, "license": "CC BY 4.0", "publishedOn": "2026-11-20", "likeCount": 42,
         })).unwrap()
@@ -552,6 +554,7 @@ mod tests {
             let bytes = encode_plan(items, download, preferences).unwrap();
             let serialized = String::from_utf8(bytes.clone()).unwrap();
             assert!(!serialized.contains("thumbnail-token"));
+            assert!(!serialized.contains("thumbnailAlternatives"));
             assert!(!serialized.contains("fake archive-key"));
             assert_eq!(serialized.matches("\"options\"").count(), 1);
             write_json(&path, &bytes, "计划").unwrap();

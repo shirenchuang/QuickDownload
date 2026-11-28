@@ -241,6 +241,24 @@ fn selected_source_cover_is_previewed_and_downloaded_through_the_queue() {
             .unwrap()
             .items
             .remove(0);
+        let large = format!("{base}/cover.jpg");
+        let small = format!("{base}/cover-sm.png");
+        assert_eq!(item.thumbnail.as_deref(), Some(large.as_str()));
+        assert_eq!(item.thumbnail_alternatives, [small.clone()]);
+
+        let list_cover = format!("{base}/list-cover.jpg");
+        let list_backup = format!("{base}/list-backup.jpg");
+        let mut list_item = item.clone();
+        list_item.is_flat = true;
+        list_item.thumbnail = Some(list_cover.clone());
+        list_item.thumbnail_alternatives = vec![small.clone(), list_backup.clone()];
+        let full = tools
+            .complete_subscription_metadata(list_item, &settings.connection)
+            .await
+            .unwrap();
+        assert_eq!(full.thumbnail.as_deref(), Some(large.as_str()));
+        assert_eq!(full.thumbnail_alternatives, [small, list_cover, list_backup]);
+
         let covers = tools
             .source_covers(&item, &settings.connection)
             .await

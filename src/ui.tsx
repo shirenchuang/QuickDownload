@@ -86,39 +86,59 @@ export function Modal({ title, onClose, children, className, closeDisabled }: {
   )
 }
 
-export function SourceImage({ address, alt = '', recover = false, lazy = false, fallback }: {
-  address: string | null
+type SourceImageProps = {
   alt?: string
   recover?: boolean
   lazy?: boolean
   fallback: (reason: 'missing' | 'loading' | 'failed') => ReactNode
-}) {
+}
+const bilibiliImage = /^https?:\/\/i[0-9]\.(?:hdslb|biliimg)\.com\/bfs\//i
+
+function sourceImageUrl(address: string | null) {
   const raw = address?.trim()
   const safe = safeWebUrl(raw?.startsWith('//') ? 'https:' + raw : raw ?? null)
-  const bilibili = safe && /^https?:\/\/i[0-9]\.(?:hdslb|biliimg)\.com\/bfs\//i.test(safe)
-  const url = bilibili ? safe.replace(/^http:/i, 'https:') : safe
-  const [failed, setFailed] = useState<string>()
-  const [retried, setRetried] = useState<{ url: string; preview: string | null }>()
-  const retryUrl = recover && bilibili && url === failed ? url : null
+  return safe && bilibiliImage.test(safe) ? safe.replace(/^http:/i, 'https:') : safe
+}
+
+export function SourceImage({ address, alternatives = [], ...props }: SourceImageProps & {
+  address: string | null
+  alternatives?: string[]
+}) {
+  const urls = [...new Set([address, ...alternatives].map(sourceImageUrl).filter(url => url !== null))].slice(0, 4)
+  if (!urls.length) return props.fallback('missing')
+  return <SourceImageAttempts key={JSON.stringify(urls)} urls={urls} {...props} />
+}
+
+type ImageAttempt = { index: number; status: 'remote' | 'recovering' } |
+  { index: number; status: 'recovered'; preview: string }
+
+function SourceImageAttempts({ urls, alt = '', recover = false, lazy = false, fallback }: SourceImageProps & { urls: string[] }) {
+  const [attempt, setAttempt] = useState<ImageAttempt>({ index: 0, status: 'remote' })
+  const url = urls[attempt.index]
   useEffect(() => {
-    if (!retryUrl) return
+    if (attempt.status !== 'recovering') return
     let active = true
-    void api.previewBilibiliCover(retryUrl).catch(() => null).then(preview => {
-      if (active) setRetried({ url: retryUrl, preview })
+    void api.previewBilibiliCover(url).catch(() => null).then(preview => {
+      if (!active) return
+      setAttempt(preview ? { index: attempt.index, status: 'recovered', preview } :
+        { index: attempt.index + 1, status: 'remote' })
     })
     return () => { active = false }
-  }, [retryUrl])
-  if (!url) return fallback('missing')
-  if (failed === url) {
-    if (retryUrl && retried?.url !== url) return fallback('loading')
-    if (!retryUrl || !retried?.preview) return fallback('failed')
-    return <img src={retried.preview} alt={alt} onError={() => setRetried({ url, preview: null })} />
-  }
-  return <img src={url} alt={alt} loading={lazy ? 'lazy' : undefined} referrerPolicy="no-referrer" onError={() => setFailed(url)} />
+  }, [attempt, url])
+  if (!url) return fallback('failed')
+  if (attempt.status === 'recovering') return fallback('loading')
+  return <img key={attempt.index} src={attempt.status === 'recovered' ? attempt.preview : url} alt={alt}
+    loading={lazy ? 'lazy' : undefined} referrerPolicy="no-referrer"
+    onError={() => setAttempt(current => {
+      if (current !== attempt) return current
+      if (attempt.status === 'remote' && recover && bilibiliImage.test(url)) return { ...attempt, status: 'recovering' }
+      return { index: attempt.index + 1, status: 'remote' }
+    })} />
 }
 
 export function MediaThumbnail({ item, preview = false }: { item: MediaItem; preview?: boolean }) {
-  return <SourceImage address={item.thumbnail} alt={preview ? '作品封面' : ''} recover={preview}
+  return <SourceImage address={item.thumbnail} alternatives={preview ? item.thumbnailAlternatives : undefined}
+    alt={preview ? '作品封面' : ''} recover={preview}
     fallback={reason => <div className="media-fallback"><Icon name="video" />
       {preview && <span>{reason === 'missing' ? '来源未提供封面' : reason === 'loading' ? '正在加载封面…' : '封面暂时无法加载'}</span>}
     </div>} />

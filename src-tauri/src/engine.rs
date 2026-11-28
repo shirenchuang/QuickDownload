@@ -1065,7 +1065,17 @@ impl Tools {
             full.title = item.title;
         }
         full.author = item.author.or(full.author);
-        full.thumbnail = full.thumbnail.or(item.thumbnail);
+        let mut thumbnails = crate::cover_preview::thumbnail_candidates(
+            full.thumbnail
+                .iter()
+                .chain(&full.thumbnail_alternatives)
+                .chain(item.thumbnail.iter())
+                .chain(&item.thumbnail_alternatives)
+                .map(String::as_str),
+        )
+        .into_iter();
+        full.thumbnail = thumbnails.next();
+        full.thumbnail_alternatives = thumbnails.collect();
         full.duration = full.duration.or(item.duration);
         if !full.is_audio_only() {
             full.orientation = full.orientation.or(prior_orientation);
@@ -3327,17 +3337,17 @@ fn media_with_url(
             }
         }
     }
-    let thumbnail = field(document, "thumbnail")
-        .into_iter()
-        .chain(
+    let mut thumbnails = crate::cover_preview::thumbnail_candidates(
+        field(document, "thumbnail").into_iter().chain(
             document["thumbnails"]
                 .as_array()
                 .into_iter()
                 .flatten()
                 .rev()
                 .filter_map(|image| field(image, "url")),
-        )
-        .find_map(crate::cover_preview::thumbnail_url);
+        ),
+    )
+    .into_iter();
     let formats: Vec<Format> = document["formats"]
         .as_array()
         .into_iter()
@@ -3395,7 +3405,8 @@ fn media_with_url(
         comment_count: count("comment_count"),
         license: field(document, "license").and_then(|license| format_label(license, 240)),
         published_on: media_published_on(document),
-        thumbnail: thumbnail.map(|url| url.to_string()),
+        thumbnail: thumbnails.next(),
+        thumbnail_alternatives: thumbnails.collect(),
         heights: heights.into_iter().rev().collect(),
         orientation,
         subtitles: subtitle_tracks(document),

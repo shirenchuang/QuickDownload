@@ -3719,6 +3719,7 @@ mod tests {
             comment_count: None,
             license: None,
             thumbnail: None,
+            thumbnail_alternatives: Vec::new(),
             heights: vec![720],
             orientation: None,
             subtitles: Vec::new(),
