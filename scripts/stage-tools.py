@@ -195,7 +195,7 @@ def unpack_runtime(archive, info, destination):
         raise ValueError('The yt-dlp runtime archive is incomplete')
 
 
-def smoke_check(target, location):
+def smoke_check(target, location, media_only):
     try:
         native = host_target()
     except ValueError:
@@ -211,6 +211,8 @@ def smoke_check(target, location):
         result = subprocess.run([str(executable), option], check=True,
                                 capture_output=True, text=True, timeout=60)
         print(result.stdout.splitlines()[0], flush=True)
+    if media_only:
+        return
     subprocess.run([str(location / WHISPER_RUNTIME / f'whisper-cli{extension}'), '--help'],
                    check=True, capture_output=True, timeout=30)
     if target.startswith('macos-'):
@@ -242,9 +244,11 @@ def install_staged(staged, output, obsolete):
         raise
 
 
-def stage(target, output, cache):
+def stage(target, output, cache, media_only=False):
     platforms = json.loads((SCRIPTS / 'tools-lock.json').read_text(encoding='utf-8'))
     assets = platforms[target]
+    if media_only:
+        assets = [asset for asset in assets if 'whisper_version' not in asset and 'aria2_version' not in asset]
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     cache.mkdir(parents=True, exist_ok=True)
@@ -265,7 +269,7 @@ def stage(target, output, cache):
         temporary.mkdir()
         for asset, archive in zip(assets, paths):
             unpack_asset(asset, archive, temporary, target)
-        smoke_check(target, temporary)
+        smoke_check(target, temporary, media_only)
         for notice in (SCRIPTS / 'notices').iterdir():
             shutil.copyfile(notice, temporary / notice.name)
         (temporary / manifest_path.name).write_text(
@@ -278,11 +282,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--target', choices=['macos-arm64', 'macos-x64', 'windows-x64'], help='Defaults to the host architecture')
     parser.add_argument('--output', type=Path, default=BUNDLE)
+    parser.add_argument('--media-only', action='store_true', help='Stage only the tools needed by the media smoke test')
     parser.add_argument('--cache', type=Path,
                         default=Path.home() / '.cache' / 'quickdownload' / 'tool-downloads')
     args = parser.parse_args()
+    if args.media_only and args.output.resolve() == BUNDLE.resolve():
+        parser.error('--media-only requires a separate --output directory')
     try:
-        stage(args.target or host_target(), args.output, args.cache)
+        stage(args.target or host_target(), args.output, args.cache, media_only=args.media_only)
     except (ValueError, OSError, subprocess.SubprocessError, zipfile.BadZipFile, tarfile.TarError) as error:
         parser.exit(1, f'Unable to stage download tools: {error}\n')
 

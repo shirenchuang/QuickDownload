@@ -13,9 +13,9 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 
 
-def media_files(root: Path, port: int) -> None:
+def media_files(root: Path, port: int, ffmpeg_program="ffmpeg") -> None:
     def ffmpeg(*args: str) -> None:
-        run(("ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args), cwd=root, check=True)
+        run((ffmpeg_program, "-hide_banner", "-loglevel", "error", "-y", *args), cwd=root, check=True)
 
     ffmpeg(
         "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25",
