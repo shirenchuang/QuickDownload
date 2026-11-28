@@ -2645,6 +2645,12 @@ fn parse_probe_output(
     } else {
         netrc_warning.or(site_hint)
     };
+    let friendly_detail = |message: &str| {
+        let redacted = connection.redact(message);
+        let safe = PROBE_URL.replace_all(&redacted, "[链接]");
+        let detail: String = safe.chars().take(600).collect();
+        friendly_error(&detail)
+    };
     let warning = if successful {
         let has_media = document.as_ref().is_some_and(|document| {
             document["formats"].as_array().is_some_and(|formats| {
@@ -2664,16 +2670,24 @@ fn parse_probe_output(
             if let Some(hint) = hint {
                 return Err(hint.to_owned());
             }
+            let connection_error = |message| {
+                let detail = friendly_detail(message);
+                crate::diagnostics::website_recovery(&detail)
+                    .is_some()
+                    .then_some(detail)
+            };
+            let connection_failure = match error {
+                Some(message) => connection_error(message),
+                None => component_messages(stderr).rev().find_map(connection_error),
+            };
+            if let Some(message) = connection_failure {
+                return Err(message);
+            }
         }
         netrc_warning.map(str::to_owned)
     } else {
         let error = hint.map_or_else(
-            || {
-                let redacted = connection.redact(error.unwrap_or("无法解析此链接"));
-                let safe = PROBE_URL.replace_all(&redacted, "[链接]");
-                let detail: String = safe.chars().take(600).collect();
-                friendly_error(&detail)
-            },
+            || friendly_detail(error.unwrap_or("无法解析此链接")),
             str::to_owned,
         );
         if !matches!(kind, Probe::Playlist(_)) || !has_entries {
@@ -2825,8 +2839,8 @@ fn friendly_error(error: &str) -> String {
             "网站要求登录。可在「设置 → 网络与登录」选择可访问此内容的浏览器或 Cookies 文件。"
         } else if text.contains("cookies") && (text.contains("decrypt") || text.contains("copy")) {
             "无法读取浏览器登录状态。请检查浏览器权限、配置名称，或改用 Cookies 文件。"
-        } else if text.contains("timed out") || text.contains("timeout") {
-            "连接超时。请检查网络与代理设置。"
+        } else if let Some(hint) = crate::diagnostics::website_recovery_hint(error) {
+            hint
         } else if text.contains("unsupported url") {
             "这个链接没有识别到可下载的媒体。请使用视频详情页的链接。"
         } else {
@@ -3975,6 +3989,42 @@ mod probe_error_tests {
             stderr,
             &Connection::default().prepare(None).unwrap(),
         )
+    }
+
+    #[test]
+    fn offers_network_recovery_from_a_probe_without_playable_results() {
+        let target = "https://example.test/clip";
+        let playlist = || Probe::Playlist("1:101".into());
+        let placeholder = br#"{"title":"Metadata only","formats":[]}"#;
+        for stderr in [
+            "WARNING: [generic] ProxyError: HTTP Error 407: Proxy Authentication Required\nWARNING: No video formats found!",
+            "WARNING: [generic] Unable to download webpage: <urlopen error Temporary failure in name resolution>",
+            "WARNING: [generic] The read operation timed out",
+        ] {
+            let message = parse(target, playlist(), true, placeholder, stderr)
+                .err()
+                .expect("no playable media");
+            let failure = LinkFailure::new(2, message, None);
+            assert!(failure.network_settings, "{}", failure.message);
+            assert!(!failure.login_settings);
+        }
+
+        let stderr = "WARNING: Proxy connection refused\nERROR: HTTP Error 403: Forbidden";
+        let message = parse(target, playlist(), false, placeholder, stderr)
+            .err()
+            .unwrap();
+        let failure = LinkFailure::new(2, message, None);
+        assert!(!failure.network_settings);
+        assert!(!failure.login_settings);
+        let healthy = br#"{"title":"Fixture","formats":[{"format_id":"18"}]}"#;
+        assert!(parse(target, playlist(), true, healthy, stderr).is_ok());
+
+        let login = LinkFailure::new(2, "ERROR: HTTP Error 401: Unauthorized", None);
+        assert!(login.login_settings);
+        assert!(!login.network_settings);
+        let throttled = LinkFailure::new(2, YOUTUBE_PROBE_THROTTLED, Some(42));
+        assert!(throttled.login_settings);
+        assert!(!throttled.network_settings);
     }
 
     #[test]

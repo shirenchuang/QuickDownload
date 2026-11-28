@@ -1,4 +1,5 @@
 import { safeWebUrl, type LinkFailure } from './api'
+import type { WebsiteSetting } from './connection'
 import { isWeChatPlaybackUrl, weChatShareUrl } from './link-analysis'
 import { RetryTime, useRetryClock } from './RetryTime'
 import { Icon } from './ui'
@@ -11,7 +12,7 @@ type Props = {
   retrying: readonly number[]
   onRetry: (failures: LinkFailure[]) => void
   onOpen: (url: string) => void
-  onSettings: (url: string, failure: LinkFailure) => void
+  onSettings: (url: string, failure: LinkFailure, field: WebsiteSetting['kind']) => void
   onExtension: () => void
   onWeChat: (url: string, failure: LinkFailure) => void
   onCheckSite: (url: string, failure: LinkFailure) => void
@@ -19,7 +20,7 @@ type Props = {
 }
 
 type RecoveryAction = {
-  key: 'retry' | 'open' | 'extension' | 'wechat' | 'support' | 'login' | 'password'
+  key: 'retry' | 'open' | 'extension' | 'wechat' | 'support' | 'login' | 'network' | 'password'
   label: string
   icon?: ComponentProps<typeof Icon>['name']
   run: () => void
@@ -72,12 +73,16 @@ export function AnalysisFailures({ failures, urls, disabled, retrying, onRetry, 
           })
         }
         if (creator) actions.push({ key: 'extension', icon: 'settings', label: '浏览器扩展设置', run: onExtension })
-        if (failure.loginSettings && url) actions.push({
-          key: 'login', icon: 'settings', label: '设置网站登录状态', run: () => onSettings(url, failure), disabled,
-        })
+        if (url && (failure.loginSettings || failure.networkSettings)) {
+          const field = failure.loginSettings ? 'login' : 'network'
+          actions.push({ key: field, icon: 'settings', disabled,
+            label: field === 'login' ? '设置网站登录状态' : '设置此网站的连接方式',
+            run: () => onSettings(url, failure, field),
+          })
+        }
         const next = cooling ? undefined : until !== undefined ? 'retry' :
           failure.passwordRequired ? 'password' : wechatShare ? 'wechat' : failure.loginSettings ? 'login' :
-            creator ? 'open' : actions.some(action => action.key === 'support') ? 'support' : 'retry'
+            failure.networkSettings ? 'network' : creator ? 'open' : actions.some(action => action.key === 'support') ? 'support' : 'retry'
         const primaryIndex = actions.findIndex(action => action.key === next && !action.disabled)
         if (primaryIndex > 0) actions.unshift(...actions.splice(primaryIndex, 1))
         return <li key={failure.position}>
