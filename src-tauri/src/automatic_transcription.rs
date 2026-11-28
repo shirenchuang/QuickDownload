@@ -26,6 +26,8 @@ pub(crate) struct Options {
 enum Output {
     Srt,
     Soft,
+    #[serde(rename = "softMp4")]
+    SoftMp4,
     Hard,
     Txt,
 }
@@ -183,6 +185,7 @@ async fn transcribe(
     let (ffmpeg, ffprobe) = tools.ffmpeg_tools()?;
     let video = match options.output {
         Output::Soft => Some(batch_transcription::VideoMode::Soft),
+        Output::SoftMp4 => Some(batch_transcription::VideoMode::SoftMp4),
         Output::Hard => Some(batch_transcription::VideoMode::Hard),
         _ => None,
     };

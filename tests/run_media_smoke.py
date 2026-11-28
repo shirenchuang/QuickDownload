@@ -18,6 +18,7 @@ SMOKE_TESTS = (
     'batch_import::tests::imports_real_yt_dlp_shortcuts_and_resolves_the_source',
     'smoke::real_media_queue_and_reopen',
     'smoke::automatic_video_selection_keeps_quality_when_remuxing_to_mp4',
+    'smoke::soft_subtitle_mp4_and_legacy_copy_keep_captions_and_originals',
     'queue::pending_move::tests::failed_transfer_resumes_at_the_copied_byte_after_moving',
     'smoke::native_download_archive_import_export_skip_and_explicit_retry',
     'smoke::portable_source_shortcuts_match_the_download_plan_and_open_the_original_source',

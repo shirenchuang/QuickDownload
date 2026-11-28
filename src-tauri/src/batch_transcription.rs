@@ -1,5 +1,6 @@
 use crate::{
     batch_media::{self, Source},
+    editing_video,
     engine::safe_component,
     history_merge,
     queue::Queue,
@@ -79,6 +80,8 @@ pub(crate) struct ExportOptions<'a> {
 #[serde(rename_all = "lowercase")]
 pub(crate) enum VideoMode {
     Soft,
+    #[serde(rename = "softMp4")]
+    SoftMp4,
     Hard,
 }
 
@@ -244,6 +247,8 @@ async fn export_one(
     };
     let video = media.tracks.iter().find(|track| track.kind == "video");
     let video_mode = options.video.filter(|_| video.is_some());
+    let recode_soft_mp4 = matches!(video_mode, Some(VideoMode::SoftMp4))
+        && editing_video::caption_mp4_needs_conversion(&path, options.ffprobe, cancel).await?;
     let single_step = video_mode.is_none() && options.translator.is_none();
     let whisper_progress = |stage| match stage {
         transcription::Step::Extract => report(Stage::Extract, None),
@@ -322,8 +327,14 @@ async fn export_one(
     }
     report(Stage::Save, None);
     let (draft, name) = match video_mode {
-        Some(VideoMode::Soft) => {
-            let output = scratch.path().join("video.mkv");
+        Some(VideoMode::Soft | VideoMode::SoftMp4) => {
+            let container = if matches!(video_mode, Some(VideoMode::SoftMp4)) {
+                subtitle_attach::Container::Mp4
+            } else {
+                subtitle_attach::Container::Mkv
+            };
+            let extension = container.extension();
+            let output = scratch.path().join(format!("video.{extension}"));
             let (language, title) = if options.translator.is_some() {
                 ("zho", "简体中文")
             } else {
@@ -333,26 +344,22 @@ async fn export_one(
                     transcription::Language::Auto => ("und", "语音转写"),
                 }
             };
-            subtitle_attach::attach(
+            attach_soft_subtitles(
                 &path,
                 &output,
-                vec![subtitle_attach::Track {
+                subtitle_attach::Track {
                     path: captions.clone(),
                     language: language.into(),
                     title: title.into(),
                     offset_millis: 0,
-                }],
-                subtitle_attach::Options {
-                    container: subtitle_attach::Container::Mkv,
-                    keep_subtitles: true,
-                    default_track: Some(0),
                 },
-                options.ffmpeg,
-                options.ffprobe,
+                container,
+                recode_soft_mp4,
+                (options.ffmpeg, options.ffprobe),
                 cancel,
             )
             .await?;
-            (output, format!("{base} - 软字幕.mkv"))
+            (output, format!("{base} - 软字幕.{extension}"))
         }
         Some(VideoMode::Hard) => {
             let output = scratch.path().join("video.mp4");
@@ -480,6 +487,88 @@ fn publish(draft: PathBuf, desired: &Path) -> Result<PathBuf, String> {
         }
     }
     Err("同名转写版本过多，无法保存成品。".into())
+}
+
+pub(crate) async fn attach_soft_subtitles(
+    source: &Path,
+    output: &Path,
+    captions: subtitle_attach::Track,
+    container: subtitle_attach::Container,
+    recode: bool,
+    (ffmpeg, ffprobe): (&Path, &Path),
+    cancel: &mut watch::Receiver<bool>,
+) -> Result<(), String> {
+    let compatible_source = output.with_file_name("compatible.mp4");
+    let source = if recode {
+        editing_video::export(
+            source,
+            &compatible_source,
+            editing_video::ExportFormat::Mp4,
+            ffmpeg,
+            ffprobe,
+            cancel,
+        )
+        .await?;
+        &compatible_source
+    } else {
+        source
+    };
+    subtitle_attach::attach(
+        source,
+        output,
+        vec![captions],
+        subtitle_attach::Options {
+            container,
+            keep_subtitles: true,
+            default_track: Some(0),
+        },
+        ffmpeg,
+        ffprobe,
+        cancel,
+    )
+    .await
+}
+
+pub(crate) async fn compatible_playback_copy(
+    queue: &Queue,
+    id: &str,
+    name: &str,
+    source: &Path,
+    ffmpeg: &Path,
+    ffprobe: &Path,
+    cancel: &mut watch::Receiver<bool>,
+) -> Result<PathBuf, String> {
+    let parent = source.parent().ok_or("无法定位原软字幕视频。")?;
+    let stamp = std::fs::symlink_metadata(source)
+        .ok()
+        .and_then(|info| crate::automatic_transcription::SourceStamp::from_metadata(&info));
+    if editing_video::playback_recommendation(source, ffprobe, true).await
+        != Some(editing_video::PlaybackRecommendation::SaveSubtitleCopy)
+    {
+        return Err("无法保留这份软字幕视频的全部轨道。请打开原文件。".into());
+    }
+    let scratch = tempfile::Builder::new()
+        .prefix(".quickdownload-caption-")
+        .tempdir_in(parent)
+        .map_err(|_| "无法在原文件夹创建软字幕副本。")?;
+    let draft = scratch.path().join("video.mp4");
+    editing_video::export(
+        source,
+        &draft,
+        editing_video::ExportFormat::Mp4,
+        ffmpeg,
+        ffprobe,
+        cancel,
+    )
+    .await?;
+    history_merge::check_cancel(cancel)?;
+    let output = publish(draft, &source.with_extension("mp4"))?;
+    if let Err(error) = queue.record_transcription_files(id, name, source, &[&output], stamp, false)
+    {
+        let _ = tokio::fs::remove_file(&output).await;
+        return Err(error);
+    }
+    Ok(output)
 }
 
 #[cfg(test)]
@@ -709,6 +798,11 @@ mod tests {
                         " - 软字幕.mkv",
                     ),
                     (
+                        Some(VideoMode::SoftMp4),
+                        transcription::Format::Srt,
+                        " - 软字幕.mp4",
+                    ),
+                    (
                         Some(VideoMode::Hard),
                         transcription::Format::Srt,
                         " - 硬字幕.mp4",
@@ -760,7 +854,7 @@ mod tests {
                             assert!(!stages.contains(&Stage::Extract));
                             assert_eq!(fs::read_dir(&cache).unwrap().count(), 0);
                         }
-                        Some(VideoMode::Soft) => {
+                        Some(VideoMode::Soft | VideoMode::SoftMp4) => {
                             let media = history_merge::inspect_output(&output, ffprobe)
                                 .await
                                 .unwrap();
@@ -771,6 +865,9 @@ mod tests {
                                 .unwrap();
                             assert!(caption.default);
                             assert_eq!(caption.language.as_deref(), Some("zho"));
+                            if matches!(mode, Some(VideoMode::SoftMp4)) {
+                                assert_eq!(caption.codec.as_deref(), Some("mov_text"));
+                            }
                             let extract = Command::new(ffmpeg)
                                 .args(["-v", "error", "-i"])
                                 .arg(&output)

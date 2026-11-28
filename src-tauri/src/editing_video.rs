@@ -14,14 +14,17 @@ use crate::history_merge::local_input;
 #[serde(rename_all = "camelCase")]
 pub(crate) enum PlaybackRecommendation {
     SaveCopy,
+    SaveSubtitleCopy,
     UseCompatiblePlayer,
+    PreserveSubtitleTracks,
 }
 
 pub(crate) async fn playback_recommendation(
     source: &Path,
     ffprobe: &Path,
+    subtitle_mkv: bool,
 ) -> Option<PlaybackRecommendation> {
-    if !has_extension(source, "mp4") && !has_extension(source, "m4v") {
+    if !subtitle_mkv && !has_extension(source, "mp4") && !has_extension(source, "m4v") {
         return None;
     }
     let (_cancel, mut cancelled) = watch::channel(false);
@@ -32,7 +35,32 @@ pub(crate) async fn playback_recommendation(
     .await
     .ok()?
     .ok()?;
-    media.playback_recommendation()
+    media.playback_recommendation(subtitle_mkv)
+}
+
+pub(crate) async fn caption_mp4_needs_conversion(
+    source: &Path,
+    ffprobe: &Path,
+    cancel: &mut watch::Receiver<bool>,
+) -> Result<bool, String> {
+    let media = probe(source, ffprobe, cancel).await?;
+    if media
+        .streams
+        .iter()
+        .any(|stream| stream.is_hdr() || stream.has_alpha())
+    {
+        return Err("这段视频含 HDR 或透明画面，请选择软字幕 MKV 保留画面。".into());
+    }
+    media.validate_source(Target::Mp4)?;
+    media
+        .transcode_args(Target::Mp4, false)
+        .map_err(|error| format!("软字幕 MP4 无法保留原有轨道。请改选软字幕 MKV。{error}"))?;
+    Ok(media.streams.iter().any(|stream| {
+        stream.real_video() && !stream.h264()
+            || stream.codec_type == "audio" && !stream.aac()
+            || stream.disposition.attached_pic != 0
+                && !matches!(stream.codec_name.as_deref(), Some("mjpeg" | "png" | "bmp"))
+    }))
 }
 
 pub(crate) const PRORES_COLOR: &str = "ProRes 422 LT 需要无透明通道的 SDR 视频";
@@ -224,8 +252,22 @@ fn quicktime_language(language: &str) -> &str {
 }
 
 impl Media {
-    fn playback_recommendation(&self) -> Option<PlaybackRecommendation> {
-        if !self.format.format_name.split(',').any(|name| name == "mp4")
+    fn playback_recommendation(&self, subtitle_mkv: bool) -> Option<PlaybackRecommendation> {
+        if subtitle_mkv {
+            if !self
+                .format
+                .format_name
+                .split(',')
+                .any(|name| name == "matroska")
+                || !self.streams.iter().any(Stream::real_video)
+                || !self
+                    .streams
+                    .iter()
+                    .any(|stream| stream.codec_type == "subtitle")
+            {
+                return None;
+            }
+        } else if !self.format.format_name.split(',').any(|name| name == "mp4")
             || !self
                 .streams
                 .iter()
@@ -239,6 +281,13 @@ impl Media {
             .any(|stream| stream.is_hdr() || stream.has_alpha())
         {
             return Some(PlaybackRecommendation::UseCompatiblePlayer);
+        }
+        if subtitle_mkv {
+            return Some(if self.transcode_args(Target::Mp4, false).is_ok() {
+                PlaybackRecommendation::SaveSubtitleCopy
+            } else {
+                PlaybackRecommendation::PreserveSubtitleTracks
+            });
         }
         Some(PlaybackRecommendation::SaveCopy)
     }
@@ -1178,7 +1227,7 @@ mod tests {
                 }]
             }))
             .unwrap();
-            media.playback_recommendation()
+            media.playback_recommendation(false)
         };
         let mp4 = "mov,mp4,m4a,3gp,3g2,mj2";
         assert_eq!(
@@ -1196,6 +1245,30 @@ mod tests {
         assert_eq!(check("vp9", "bt709", "0", 1, mp4), None);
         assert_eq!(check("h264", "bt709", "0", 0, mp4), None);
         assert_eq!(check("vp9", "bt709", "0", 0, "matroska,webm"), None);
+        let mut mkv: Media = serde_json::from_value(serde_json::json!({
+            "format": {"format_name": "matroska,webm"},
+            "streams": [
+                {"index": 0, "codec_type": "video", "codec_name": "h264", "pix_fmt": "yuv420p"},
+                {"index": 1, "codec_type": "subtitle", "codec_name": "subrip"}
+            ]
+        }))
+        .unwrap();
+        assert_eq!(
+            mkv.playback_recommendation(true),
+            Some(PlaybackRecommendation::SaveSubtitleCopy)
+        );
+        mkv.streams[1].codec_name = Some("ass".into());
+        assert_eq!(
+            mkv.playback_recommendation(true),
+            Some(PlaybackRecommendation::PreserveSubtitleTracks)
+        );
+        mkv.streams[0].color_transfer = Some("smpte2084".into());
+        assert_eq!(
+            mkv.playback_recommendation(true),
+            Some(PlaybackRecommendation::UseCompatiblePlayer)
+        );
+        mkv.streams.pop();
+        assert_eq!(mkv.playback_recommendation(true), None);
     }
 
     #[test]

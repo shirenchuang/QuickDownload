@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { api, message } from './api'
 import type { BatchMediaDiscovery, BatchMediaSource, OutputTrack, Task, TranscriptionFormat } from './api'
 import { useBackgroundTranscription } from './BackgroundTranscription'
-import type { TranscriptionLanguage, TranscriptionSettingsValue } from './transcription'
+import { softMp4Hint, type TranscriptionLanguage, type TranscriptionSettingsValue } from './transcription'
 import { TranscriptionSettings } from './TranscriptionSettings'
 import { TranscriptionOutputOptions } from './TranscriptionOutputOptions'
 import { useTranscriptionReadiness } from './useTranscriptionReadiness'
@@ -16,7 +16,7 @@ const defaultFiles = (plan?: BatchMediaDiscovery) => new Set(plan?.files.slice(0
 const sourceModes = [{ id: 'history', label: '历史成品' }, { id: 'local', label: '本地文件' }] as const
 const outputKinds = [
   { id: 'subtitles', label: '字幕文件', detail: '单独保存 SRT，可导入播放器或剪辑软件', icon: 'subs' },
-  { id: 'soft', label: '软字幕视频', detail: '另存 MKV，播放时可开关字幕', icon: 'video' },
+  { id: 'soft', label: '软字幕视频', detail: '播放时可开关字幕', icon: 'video' },
   { id: 'hard', label: '硬字幕视频', detail: '另存 MP4，字幕固定在画面上', icon: 'video' },
   { id: 'text', label: '纯文字稿', detail: '保存 TXT，方便阅读和复制', icon: 'clipboard' },
 ] as const
@@ -53,6 +53,7 @@ export default function BatchTranscriptionDialog({ tasks, settings, onConfigured
   const [language, setLanguage] = useState<TranscriptionLanguage>()
   const [format, setFormat] = useState<TranscriptionFormat>('srt')
   const [outputKind, setOutputKind] = useState<OutputKind>('subtitles')
+  const [softContainer, setSoftContainer] = useState<'softMp4' | 'soft'>('softMp4')
   const [audioStream, setAudioStream] = useState<number>()
   const [includeTranscript, setIncludeTranscript] = useState(false)
   const [deepSeekReady, setDeepSeekReady] = useState<boolean>()
@@ -73,7 +74,7 @@ export default function BatchTranscriptionDialog({ tasks, settings, onConfigured
   const selectedOutputLanguage = outputLanguage ?? (deepSeekReady ? 'zh' : 'original')
   const needsKey = selectedOutputLanguage === 'zh' && !deepSeekReady
   const outputFormat = outputKind === 'text' ? 'txt' : outputKind === 'subtitles' ? format : 'srt'
-  const video = outputKind === 'soft' || outputKind === 'hard' ? outputKind : undefined
+  const video = outputKind === 'soft' ? softContainer : outputKind === 'hard' ? 'hard' : undefined
   const selectedLanguage = language ?? settings?.language ?? 'auto'
   const selectedTasks = tasks.filter(task => tasksChecked.has(task.id))
   const selectedFiles = plan?.files.filter(file => filesChecked.has(fileKey(file))) ?? []
@@ -227,6 +228,18 @@ export default function BatchTranscriptionDialog({ tasks, settings, onConfigured
               <span><strong>{option.label}</strong><small>{option.detail}</small></span>
             </label>)}
           </fieldset>
+          {outputKind === 'soft' && <>
+            <div className="batch-transcription-language">
+              <label>软字幕视频格式
+                <select value={softContainer} disabled={busy}
+                  onChange={event => setSoftContainer(event.currentTarget.value === 'soft' ? 'soft' : 'softMp4')}>
+                  <option value="softMp4">MP4 · 兼容播放</option>
+                  <option value="soft">MKV · 保留原轨道</option>
+                </select>
+              </label>
+            </div>
+            {softContainer === 'softMp4' && <p className="field-hint">{softMp4Hint}</p>}
+          </>}
           {video && <p className="field-hint">{video === 'hard' ? '硬字幕需要重新编码。' : ''}原视频会保留。{!reviewedFile && '纯音频会单独保存字幕文件。'}</p>}
           <div className="batch-transcription-language">
             <label>成品语言

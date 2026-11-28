@@ -125,7 +125,14 @@ export function PlaybackCompatibilityDialog({ taskId, source, onClose }: {
 }) {
   const { jobId, cancelling, saved, error, setError, convert, cancel, access } = useVideoCopy(taskId, source.name)
   const [opening, setOpening] = useState(false)
-  const canSave = source.recommendation === 'saveCopy'
+  const subtitleCopy = source.recommendation === 'saveSubtitleCopy'
+  const canSave = subtitleCopy || source.recommendation === 'saveCopy'
+  const playbackDetail = subtitleCopy
+    ? 'MP4 副本会保留可开关的字幕，保存到原文件夹并加入「转写版本」。兼容音视频直接复制，其余 SDR 轨道按需转码。'
+    : canSave ? '可以另存一份兼容 MP4 并播放，原文件会保留。'
+      : source.recommendation === 'preserveSubtitleTracks'
+        ? '这个视频的字幕样式或附加轨道需要原格式。可定位原文件并用支持该格式的播放器打开。'
+        : '视频含 HDR 或透明画面。可定位原文件，再用支持该格式的播放器打开。'
   const busy = opening || jobId !== undefined
 
   async function openOriginal(play: boolean) {
@@ -147,9 +154,7 @@ export function PlaybackCompatibilityDialog({ taskId, source, onClose }: {
 
   return <Modal title="播放视频" onClose={onClose} closeDisabled={busy}>
     <p className="detail-name" title={source.name}>{source.name}</p>
-    <p className="detail-text">默认播放器可能无法打开这个视频。{canSave
-      ? '可以另存一份兼容 MP4 并播放，原文件会保留。'
-      : '视频含 HDR 或透明画面。可定位原文件，再用支持该格式的播放器打开。'}</p>
+    <p className="detail-text">默认播放器可能无法打开这个视频。{playbackDetail}</p>
     {jobId && <p className="detail-text" role="status">正在准备或保存兼容副本…</p>}
     {saved && <p className="detail-text" role="status" title={saved.path}>已保存 {saved.name}</p>}
     {error && <p className="dialog-error" role="alert">{error}</p>}

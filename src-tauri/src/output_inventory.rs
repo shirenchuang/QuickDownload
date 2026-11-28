@@ -639,6 +639,13 @@ pub(crate) fn playback_file(task: &Task) -> Result<Option<PathBuf>, String> {
     playback_selection(task).map(|selection| selection.map(|(_, path)| path))
 }
 
+pub(crate) fn is_transcribed_mkv(task: &Task, name: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("mkv"))
+        && task.transcription_files.iter().any(|file| file == name)
+}
+
 pub(crate) fn untranslated_subtitles(task: &Task) -> Result<Vec<String>, String> {
     let files = inventory(task)?.files;
     let existing: std::collections::HashSet<&str> = files

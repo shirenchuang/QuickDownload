@@ -98,7 +98,7 @@ export default function QueuedTranscriptionDialog({ tasks, transcription, onConf
             setReadyToSave(false)
             setSetupOpen(true)
           }} />
-        {options && (options.output === 'soft' || options.output === 'hard') && tasks.some(task => !hasVideo(task)) &&
+        {options && (options.output === 'soft' || options.output === 'softMp4' || options.output === 'hard') && tasks.some(task => !hasVideo(task)) &&
           <p className="field-hint">本次选中的音频会生成独立 SRT 字幕。</p>}
       </>}
       {error && <p className="dialog-error" role="alert">{error}</p>}

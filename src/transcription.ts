@@ -2,10 +2,13 @@ import type { AutomaticTranscriptionOptions, Task } from './api'
 
 export const automaticTranscriptionOutputs: Record<AutomaticTranscriptionOptions['output'], string> = {
   srt: '字幕文件 SRT',
-  soft: '软字幕视频 MKV',
+  softMp4: '软字幕 MP4 · 兼容播放',
+  soft: '软字幕 MKV · 保留原轨道',
   hard: '硬字幕视频 MP4',
   txt: '纯文字稿 TXT',
 }
+
+export const softMp4Hint = '兼容的音视频轨道会直接复制，其余 SDR 音视频可能需要重新编码。要保留 HDR、透明画面或原字幕样式，请选择 MKV。'
 
 export function automaticTranscriptionLabel(task: Task) {
   switch (task.automaticTranscription?.kind) {

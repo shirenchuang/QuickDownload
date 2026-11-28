@@ -5472,7 +5472,7 @@ fn automatic_video_selection_keeps_quality_when_remuxing_to_mp4() {
             assert_eq!(measured["streams"][0]["codec_name"], codec);
             assert_eq!(measured["streams"][1]["codec_name"], audio);
             let recommendation =
-                crate::editing_video::playback_recommendation(&path, ffprobe).await;
+                crate::editing_video::playback_recommendation(&path, ffprobe, false).await;
             if codec == "h264" {
                 assert_eq!(recommendation, None);
                 continue;
@@ -5511,6 +5511,195 @@ fn automatic_video_selection_keeps_quality_when_remuxing_to_mp4() {
                 String::from_utf8_lossy(&playback.stderr)
             );
             assert_eq!(fs::read(path).unwrap(), original);
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires yt-dlp, FFmpeg, and a running tests/media_fixture.py"]
+fn soft_subtitle_mp4_and_legacy_copy_keep_captions_and_originals() {
+    use crate::{batch_transcription, editing_video, output_inventory, subtitle_attach};
+
+    tauri::async_runtime::block_on(async {
+        let root = tempfile::tempdir().unwrap();
+        let resources = PathBuf::from(std::env::var_os("QD_TEST_RESOURCES").unwrap());
+        let tools = Tools::discover(&resources, root.path().join("cache"));
+        let (ffmpeg, ffprobe) = tools.ffmpeg_tools().unwrap();
+        let base = std::env::var("QD_TEST_BASE_URL").unwrap();
+        let settings = Settings {
+            destination: root.path().join("Downloads").to_string_lossy().into_owned(),
+            concurrency: 2,
+            connection: Default::default(),
+            transcription: Default::default(),
+            folder_by: Default::default(),
+        };
+        let item = tools
+            .analyze(
+                vec![format!("{base}/quality-choices.mpd")],
+                &settings.connection,
+            )
+            .await
+            .unwrap()
+            .items
+            .remove(0);
+        let queue =
+            Queue::open(&root.path().join("queue.sqlite3"), settings, tools.clone()).unwrap();
+        for height in [360, 720] {
+            let mut recipe = options(Mode::Video);
+            recipe.quality = Some(height);
+            queue.enqueue(vec![item.clone()], recipe).unwrap();
+        }
+        let tasks = wait_for_finished(&queue).await;
+        assert_eq!(tasks.len(), 2);
+        let (_sender, mut cancel) = tokio::sync::watch::channel(false);
+        let caption = "1\n00:00:00,120 --> 00:00:00,580\n原字幕时间轴\n\n2\n00:00:00,720 --> 00:00:00,900\n中文字幕第二行\n";
+        let caption_path = root.path().join("source.srt");
+        fs::write(&caption_path, caption).unwrap();
+        let track = || subtitle_attach::Track {
+            path: caption_path.clone(),
+            language: "zho".into(),
+            title: "简体中文".into(),
+            offset_millis: 0,
+        };
+        let packet_hash = |path: &Path, stream| {
+            let output = Command::new(ffmpeg)
+                .args(["-v", "error", "-i"])
+                .arg(path)
+                .args(["-map", stream, "-c", "copy", "-f", "hash", "-"])
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            output.stdout
+        };
+        let captions_in = |path: &Path| {
+            let output = Command::new(ffmpeg)
+                .args(["-v", "error", "-i"])
+                .arg(path)
+                .args(["-map", "0:s:0", "-f", "srt", "-"])
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            String::from_utf8(output.stdout)
+                .unwrap()
+                .replace("\r\n", "\n")
+        };
+
+        for task in tasks {
+            assert_eq!(task.status, Status::Done, "{:?}", task.error);
+            let (name, source) = output_inventory::playback_selection(&task)
+                .unwrap()
+                .unwrap();
+            let source_bytes = fs::read(&source).unwrap();
+            let recode = editing_video::caption_mp4_needs_conversion(&source, ffprobe, &mut cancel)
+                .await
+                .unwrap();
+            assert_eq!(recode, task.options.quality == Some(720));
+            let scratch = tempfile::tempdir_in(root.path()).unwrap();
+            let new = scratch.path().join("软字幕.mp4");
+            batch_transcription::attach_soft_subtitles(
+                &source,
+                &new,
+                track(),
+                subtitle_attach::Container::Mp4,
+                recode,
+                (ffmpeg, ffprobe),
+                &mut cancel,
+            )
+            .await
+            .unwrap();
+            let media = crate::history_merge::inspect_output(&new, ffprobe)
+                .await
+                .unwrap();
+            let video = media
+                .tracks
+                .iter()
+                .find(|track| track.kind == "video")
+                .unwrap();
+            let audio = media
+                .tracks
+                .iter()
+                .find(|track| track.kind == "audio")
+                .unwrap();
+            let subtitle = media
+                .tracks
+                .iter()
+                .find(|track| track.kind == "subtitle")
+                .unwrap();
+            assert_eq!(video.codec.as_deref(), Some("h264"));
+            assert_eq!(
+                serde_json::to_value(video).unwrap()["height"],
+                serde_json::json!(task.options.quality)
+            );
+            assert_eq!(audio.codec.as_deref(), Some("aac"));
+            assert_eq!(subtitle.codec.as_deref(), Some("mov_text"));
+            assert_eq!(subtitle.language.as_deref(), Some("zho"));
+            assert!(subtitle.default);
+            assert_eq!(captions_in(&new).trim(), caption.trim());
+            assert_eq!(fs::read(&source).unwrap(), source_bytes);
+            if recode {
+                continue;
+            }
+            for stream in ["0:v:0", "0:a:0"] {
+                assert_eq!(packet_hash(&new, stream), packet_hash(&source, stream));
+            }
+
+            let old = source.with_file_name("旧版 - 软字幕.mkv");
+            batch_transcription::attach_soft_subtitles(
+                &source,
+                &old,
+                track(),
+                subtitle_attach::Container::Mkv,
+                false,
+                (ffmpeg, ffprobe),
+                &mut cancel,
+            )
+            .await
+            .unwrap();
+            queue
+                .record_transcription_files(&task.id, &name, &source, &[&old], None, false)
+                .unwrap();
+            let task = queue.finished_task(&task.id).unwrap();
+            let old_name = &task.transcription_files[0];
+            assert!(output_inventory::is_transcribed_mkv(&task, old_name));
+            assert_eq!(
+                editing_video::playback_recommendation(&old, ffprobe, true).await,
+                Some(editing_video::PlaybackRecommendation::SaveSubtitleCopy)
+            );
+            let existing = old.with_extension("mp4");
+            fs::write(&existing, b"existing file").unwrap();
+            let old_bytes = fs::read(&old).unwrap();
+            let copy = batch_transcription::compatible_playback_copy(
+                &queue,
+                &task.id,
+                old_name,
+                &old,
+                ffmpeg,
+                ffprobe,
+                &mut cancel,
+            )
+            .await
+            .unwrap();
+            assert_eq!(copy, old.with_file_name("旧版 - 软字幕 (2).mp4"));
+            assert_eq!(captions_in(&copy).trim(), captions_in(&old).trim());
+            assert_eq!(fs::read(&old).unwrap(), old_bytes);
+            assert_eq!(fs::read(&existing).unwrap(), b"existing file");
+            for stream in ["0:v:0", "0:a:0"] {
+                assert_eq!(packet_hash(&copy, stream), packet_hash(&old, stream));
+            }
+            let versions = queue.finished_task(&task.id).unwrap();
+            assert_eq!(versions.transcription_files.len(), 2);
+            assert_eq!(
+                output_inventory::file(&versions, &versions.transcription_files[1]).unwrap(),
+                copy
+            );
         }
     });
 }
