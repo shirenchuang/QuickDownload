@@ -755,7 +755,7 @@ mod tests {
     fn local_model_activates_and_follows_the_bundled_program_after_a_move() {
         let directory = tempfile::tempdir().unwrap();
         let resources = directory.path().join("resources");
-        let bundle = resources.join("tools/whisper-runtime");
+        let bundle = resources.join("tools").join("whisper-runtime");
         fs::create_dir_all(&bundle).unwrap();
         let executable = bundle.join(format!("whisper-cli{}", std::env::consts::EXE_SUFFIX));
         fs::write(&executable, b"test executable").unwrap();

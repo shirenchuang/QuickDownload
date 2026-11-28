@@ -491,6 +491,7 @@ export function Queue({ filter, onFilter, query, onQuery, searchRef, onReschedul
     selected.filter(task => canConfigureQueuedTranscription(task) && !props.busy.has(task.id)) : []
   const allSelected = available.length > 0 && available.every(task => selection?.has(task.id))
   const matchedTask = libraryTask && props.tasks.find(task => task.id === libraryTask.taskId)
+  const matchedBatch = matchedTask?.status === 'waiting' && pausedBatches.find(({ id }) => id === matchedTask.batchId)
   const guidedCandidates = (selection ? selected : shown).filter(task => task.status === 'failed' && !task.batchMerge && !props.busy.has(task.id))
   const actions = selectionActions.map(action => ({
     ...action,
@@ -656,6 +657,11 @@ export function Queue({ filter, onFilter, query, onQuery, searchRef, onReschedul
         {matchedTask ? <div className="task-list" data-populated="true">
           {matchedTask.status === 'done' ? completion.renderTask(matchedTask) : renderQueuedTask(matchedTask, true)}
         </div> : <p className="field-hint" role="status">此任务已从队列或历史记录移除。可以刷新选集的下载记录。</p>}
+        {matchedBatch && <div className="queue-batch-scope library-task-batch">
+          <span>{matchedBatch.batch.title} · {matchedBatch.reason}</span>
+          <button type="button" className="secondary-button" disabled={resuming !== undefined || selectionLocked}
+            onClick={() => void resume(matchedBatch.id)}>{resuming ? '正在继续…' : '继续整个批次'}</button>
+        </div>}
       </Modal>)}
     {completion.dialogs}
     {editing?.scheduledAt != null && <EditSchedule timestamp={editing.scheduledAt}

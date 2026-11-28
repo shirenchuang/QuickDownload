@@ -15,6 +15,8 @@ use std::{
 use tokio::sync::watch;
 use uuid::Uuid;
 
+mod recovery;
+
 #[derive(Serialize)]
 pub(crate) struct Outcome {
     #[serde(flatten)]
@@ -271,30 +273,50 @@ async fn export_one(
         .prefix(".quickdownload-caption-")
         .tempdir_in(directory)
         .map_err(|_| "无法创建字幕暂存目录。")?;
-    let original = transcription::transcribe_with_progress(
-        options.settings,
-        options.ffmpeg,
-        &path,
-        &scratch.path().join("recognized"),
-        OutputOptions {
-            format: transcription::Format::Srt,
-            include_transcript: false,
-        },
-        Some(index),
-        cancel.clone(),
-        Some(&whisper_progress),
-    )
-    .await?;
+    let recovery_for_source =
+        || recovery::Draft::for_source(queue.tools.data_dir(), &path, index, options.settings);
+    let recovery = recovery_for_source();
+    let original = scratch.path().join("recognized.srt");
+    let restored = recovery
+        .as_ref()
+        .is_some_and(|draft| draft.restore(&original));
+    if !restored {
+        transcription::transcribe_with_progress(
+            options.settings,
+            options.ffmpeg,
+            &path,
+            &scratch.path().join("recognized"),
+            OutputOptions {
+                format: transcription::Format::Srt,
+                include_transcript: false,
+            },
+            Some(index),
+            cancel.clone(),
+            Some(&whisper_progress),
+        )
+        .await?;
+    }
     let captions = scratch.path().join("caption.srt");
     if let Some(translator) = options.translator {
+        let cached = restored
+            || recovery
+                .as_ref()
+                .is_some_and(|draft| draft.save(&original).is_ok());
         report(Stage::Translate, Some(0));
-        translator
-            .translate(&original.primary, &captions, cancel, |percent| {
+        if let Err(error) = translator
+            .translate(&original, &captions, cancel, |percent| {
                 report(Stage::Translate, Some(percent))
             })
-            .await?;
+            .await
+        {
+            return Err(if cached {
+                format!("{error} 已在本机保留语音识别结果，重试时可继续翻译。")
+            } else {
+                error
+            });
+        }
     } else {
-        tokio::fs::rename(&original.primary, &captions)
+        tokio::fs::rename(&original, &captions)
             .await
             .map_err(|_| "无法保存转写字幕。")?;
     }
@@ -388,6 +410,9 @@ async fn export_one(
         None
     };
     history_merge::check_cancel(cancel)?;
+    if restored && recovery != recovery_for_source() {
+        return Err("原文件或识别设置已变更，请重新提交转写。".into());
+    }
     let primary = publish(draft, &directory.join(name))?;
     let transcript = draft_text
         .map(|draft| publish(draft, &directory.join(format!("{base}.txt"))))
@@ -416,6 +441,11 @@ async fn export_one(
                 }
                 return Err(error);
             }
+        }
+    }
+    if options.translator.is_some() {
+        if let Some(draft) = recovery {
+            draft.remove();
         }
     }
     Ok(OutputFiles {
@@ -603,6 +633,73 @@ mod tests {
             assert_eq!(fs::read_dir(&directory).unwrap().count(), 4);
             if let Ok(endpoint) = std::env::var("QD_TEST_DEEPSEEK_ENDPOINT") {
                 let translator = Translator::for_test(endpoint);
+                let unavailable =
+                    Translator::for_test("http://127.0.0.1:0/chat/completions".into());
+                let (plan, local) = discover_local(vec![video.clone()]).unwrap();
+                let failure = export(
+                    &queue,
+                    plan.files.into_iter().map(|file| file.source).collect(),
+                    ExportOptions {
+                        translator: Some(&unavailable),
+                        local: &local,
+                        ..options
+                    },
+                    cancel.clone(),
+                    |_| {},
+                )
+                .await
+                .unwrap();
+                assert!(failure.files.is_empty());
+                assert!(failure.results[0]
+                    .error
+                    .as_deref()
+                    .unwrap()
+                    .contains("已在本机保留语音识别结果"));
+                let cache = queue.tools.data_dir().join("transcription-recovery");
+                let original = fs::read_dir(&cache)
+                    .unwrap()
+                    .next()
+                    .unwrap()
+                    .unwrap()
+                    .path();
+                let original_srt = fs::read_to_string(original).unwrap();
+                let timeline = |contents: &str| {
+                    contents
+                        .lines()
+                        .filter(|line| line.contains(" --> "))
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>()
+                };
+                assert!(!timeline(&original_srt).is_empty());
+                let (plan, local) = discover_local(vec![video.clone()]).unwrap();
+                let stages = std::sync::Mutex::new(Vec::new());
+                let keep_original = export(
+                    &queue,
+                    plan.files.into_iter().map(|file| file.source).collect(),
+                    ExportOptions {
+                        destination: None,
+                        output: OutputOptions {
+                            format: transcription::Format::Srt,
+                            include_transcript: false,
+                        },
+                        local: &local,
+                        ..options
+                    },
+                    cancel.clone(),
+                    |progress| stages.lock().unwrap().push(progress.stage),
+                )
+                .await
+                .unwrap();
+                assert_eq!(
+                    keep_original.files,
+                    vec![work.path().canonicalize().unwrap().join("采访 - 转写.srt")]
+                );
+                assert_eq!(
+                    fs::read_to_string(&keep_original.files[0]).unwrap(),
+                    original_srt
+                );
+                assert!(!stages.into_inner().unwrap().contains(&Stage::Recognize));
+                assert_eq!(fs::read_dir(&cache).unwrap().count(), 1);
                 for (mode, format, suffix) in [
                     (None, transcription::Format::Srt, ".srt"),
                     (None, transcription::Format::Txt, ".txt"),
@@ -618,6 +715,7 @@ mod tests {
                     ),
                 ] {
                     let (plan, local) = discover_local(vec![video.clone()]).unwrap();
+                    let stages = std::sync::Mutex::new(Vec::new());
                     let result = export(
                         &queue,
                         plan.files.into_iter().map(|file| file.source).collect(),
@@ -632,7 +730,7 @@ mod tests {
                             ..options
                         },
                         cancel.clone(),
-                        |_| {},
+                        |progress| stages.lock().unwrap().push(progress.stage),
                     )
                     .await
                     .unwrap();
@@ -655,6 +753,12 @@ mod tests {
                         None if matches!(format, transcription::Format::Srt) => {
                             let srt = fs::read_to_string(output).unwrap();
                             assert!(srt.contains(" --> ") && srt.contains("中文字幕测试"));
+                            assert_eq!(timeline(&srt), timeline(&original_srt));
+                            let stages = stages.into_inner().unwrap();
+                            assert!(stages.contains(&Stage::Translate));
+                            assert!(!stages.contains(&Stage::Recognize));
+                            assert!(!stages.contains(&Stage::Extract));
+                            assert_eq!(fs::read_dir(&cache).unwrap().count(), 0);
                         }
                         Some(VideoMode::Soft) => {
                             let media = history_merge::inspect_output(&output, ffprobe)

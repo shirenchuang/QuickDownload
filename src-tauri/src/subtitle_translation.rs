@@ -150,6 +150,10 @@ fn parse_srt(data: &str) -> Result<Vec<Cue>, String> {
     Ok(cues)
 }
 
+pub(crate) fn valid_srt(data: &str) -> bool {
+    parse_srt(data).is_ok()
+}
+
 pub(crate) async fn plain_text(srt: &Path) -> Result<String, String> {
     let raw = fs::read_to_string(srt)
         .await

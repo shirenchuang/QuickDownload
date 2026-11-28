@@ -561,6 +561,7 @@ h1 { font: 730 32px/1.22 var(--title-font); letter-spacing: -.036em; }
 dialog { width: min(440px, calc(100vw - 32px)); padding: 19px; border: 1px solid var(--line); border-radius: 15px; box-shadow: 0 20px 70px #2c23494d; color: var(--ink); }
 dialog::backdrop { background: #25213b59; }
 .library-task-dialog { width: min(700px, calc(100vw - 32px)); }
+.library-task-batch { margin: 9px 0 0; }
 .dialog-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 13px; }
 .dialog-heading h2 { font-size: 17px; }
 .batch-field { display: grid; gap: 6px; color: var(--muted); font-size: 12px; }

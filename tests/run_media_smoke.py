@@ -1,0 +1,54 @@
+"""Run native download and archive smoke tests with a local media server."""
+
+import argparse
+import os
+import subprocess
+from functools import partial
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Thread
+
+from media_fixture import MediaRequestHandler, smoke_media_files
+
+
+ROOT = Path(__file__).resolve().parent.parent
+SMOKE_TESTS = (
+    'smoke::real_media_queue_and_reopen',
+    'smoke::native_download_archive_import_export_skip_and_explicit_retry',
+)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('resources', type=Path, help='Directory containing the tools directory')
+    args = parser.parse_args()
+    resources = args.resources.resolve()
+    suffix = '.exe' if os.name == 'nt' else ''
+    ffmpeg = resources / 'tools' / f'ffmpeg{suffix}'
+    for executable in (ffmpeg, resources / 'tools' / f'ffprobe{suffix}',
+                       resources / 'tools' / 'yt-dlp-runtime' / f'yt-dlp{suffix}'):
+        if not executable.is_file():
+            parser.error(f'Missing staged media tool: {executable}')
+
+    with TemporaryDirectory(prefix='quickdownload-smoke-media-') as directory:
+        handler = partial(MediaRequestHandler, directory=directory)
+        with ThreadingHTTPServer(('127.0.0.1', 0), handler) as server:
+            smoke_media_files(Path(directory), server.server_port, str(ffmpeg))
+            server.daemon_threads = False
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                env = dict(os.environ, QD_TEST_RESOURCES=str(resources),
+                           QD_TEST_BASE_URL=f'http://127.0.0.1:{server.server_port}')
+                return subprocess.run(
+                    ['cargo', 'test', '--manifest-path', 'src-tauri/Cargo.toml', '--locked', '--',
+                     '--ignored', '--exact', *SMOKE_TESTS], cwd=ROOT, env=env,
+                ).returncode
+            finally:
+                server.shutdown()
+                thread.join()
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

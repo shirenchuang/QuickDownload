@@ -1,0 +1,51 @@
+name: Pull request checks
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-arm64
+            runner: macos-15
+          - platform: macos-x64
+            runner: macos-15-intel
+          - platform: windows-x64
+            runner: windows-2025
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Build frontend
+        run: |
+          npm ci
+          npm run build
+      - name: Test browser extension
+        run: node --test tests/browser-extension.mjs
+      - name: Run Rust tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+      - name: Stage locked media tools
+        run: python scripts/stage-tools.py --target ${{ matrix.platform }} --media-only --output "${{ runner.temp }}/quickdownload-media/tools"
+      - name: Download and reopen local media tasks
+        run: python tests/run_media_smoke.py "${{ runner.temp }}/quickdownload-media"
