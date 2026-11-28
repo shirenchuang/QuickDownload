@@ -35,6 +35,10 @@ type Background = {
 
 const BackgroundContext = createContext<Background | null>(null)
 
+export function isActiveTranscriptionJob(job: Pick<Job, 'state'>) {
+  return job.state === 'starting' || job.state === 'running' || job.state === 'stopping'
+}
+
 function sourceKey(source: BatchMediaSource) {
   return JSON.stringify('taskId' in source ? ['task', source.taskId, source.name] : ['local', source.localId, source.name])
 }
@@ -64,7 +68,9 @@ function CurrentProgress({ progress, stopping = false }: { progress: BatchTransc
   </>
 }
 
-export function BackgroundTranscriptionProvider({ children, tasks }: { children: ReactNode; tasks: Task[] }) {
+export function BackgroundTranscriptionProvider({ children, tasks, onOpenVersions }: {
+  children: ReactNode; tasks: Task[]; onOpenVersions: (id: string) => void
+}) {
   const [jobs, setJobs] = useState<Job[]>([])
   const [open, setOpen] = useState(false)
   const [focusedAutomatic, setFocusedAutomatic] = useState<string>()
@@ -153,7 +159,12 @@ export function BackgroundTranscriptionProvider({ children, tasks }: { children:
     }
   }
 
-  const active = Boolean(runningAutomatic) || jobs.some(job => job.state === 'starting' || job.state === 'running' || job.state === 'stopping')
+  const active = Boolean(runningAutomatic) || jobs.some(isActiveTranscriptionJob)
+  const historyIds = open ? new Set(tasks.filter(task => task.status === 'done').map(task => task.id)) : undefined
+  function openVersions(id: string) {
+    setOpen(false)
+    onOpenVersions(id)
+  }
   function showAutomatic(id: string) {
     setFocusedAutomatic(id)
     setAutomaticError('')
@@ -178,7 +189,11 @@ export function BackgroundTranscriptionProvider({ children, tasks }: { children:
             <h3>{task.item.title}</h3>
             {!state && <p role="status">{task.status === 'done' ? '已下载，等待转写' : '等待下载完成'}</p>}
             {running && (progress ? <CurrentProgress progress={progress} /> : <p role="status">正在准备转写…</p>)}
-            {state?.kind === 'finished' && <p role="status">转写完成 · 从原任务打开「转写版本」</p>}
+            {state?.kind === 'finished' && <div className="transcription-job-result">
+              <p role="status">转写完成</p>
+              {!!task.transcriptionFiles?.length && <button type="button" className="secondary-button"
+                aria-label={'查看转写版本 ' + task.item.title} onClick={() => openVersions(task.id)}>查看转写版本</button>}
+            </div>}
             {state?.kind === 'cancelled' && <p role="status">已停止自动转写</p>}
             {state?.kind === 'interrupted' && <p role="status">转写已中断</p>}
             {state?.kind === 'failed' && <p className="dialog-error" role="alert">{state.error}</p>}
@@ -191,15 +206,20 @@ export function BackgroundTranscriptionProvider({ children, tasks }: { children:
         })}
         {automaticError && <p className="dialog-error" role="alert">{automaticError}</p>}
         {!focusedAutomatic && jobs.map(job => {
-          const outputs = job.receipt?.results.flatMap(item => [
-            { name: item.output, index: item.outputIndex },
-            { name: item.transcript, index: item.transcriptIndex },
-          ]).filter(file => file.name != null) ?? []
+          const translating = job.work.kind === 'translation'
+          const outputs = job.receipt?.results.flatMap(item => {
+            const taskId = !translating && !job.receipt?.directory && 'taskId' in item && historyIds?.has(item.taskId)
+              ? item.taskId : undefined
+            return [
+              { name: item.output, index: item.outputIndex, taskId },
+              { name: item.transcript, index: item.transcriptIndex, taskId: undefined },
+            ]
+          }).filter(file => file.name != null) ?? []
+          const versionTasks = [...new Set(outputs.flatMap(file => file.taskId ? [file.taskId] : []))]
           const failures = job.receipt?.results.filter(item => item.error) ?? []
           const saved = new Set(job.receipt?.results.filter(item => item.output).map(sourceKey))
           const remaining = job.receipt ? job.sources.filter(source => !saved.has(sourceKey(source))) : []
           const progress = job.progress
-          const translating = job.work.kind === 'translation'
           const verb = translating ? '翻译' : '转写'
           return <article className="transcription-job" key={job.id}>
             <h3>{job.name}</h3>
@@ -208,13 +228,19 @@ export function BackgroundTranscriptionProvider({ children, tasks }: { children:
               <CurrentProgress progress={progress} stopping={job.state === 'stopping'} />}
             {job.state === 'running' && <button type="button" className="media-link-button" onClick={() => void stop(job)}>停止{verb}</button>}
             {job.receipt && <>
-              <p role="status">{job.receipt.cancelled ? '已停止' : '已结束'} · {translating ? '已保存' : '已生成'} {outputs.length} 个文件{failures.length > 0 && ` · ${failures.length} 项失败`}</p>
+              <div className="transcription-job-result">
+                <p role="status">{job.receipt.cancelled ? '已停止' : '已结束'} · {translating ? '已保存' : '已生成'} {outputs.length} 个文件{failures.length > 0 && ` · ${failures.length} 项失败`}</p>
+                {versionTasks.length === 1 && <button type="button" className="secondary-button"
+                  onClick={() => openVersions(versionTasks[0])}>查看转写版本</button>}
+              </div>
               {outputs.length > 0 && <details>
                 <summary>查看生成的文件</summary>
                 <ul>{outputs.map((file, index) => <li key={index}>
                   <span>{file.name}</span>
                   {file.index != null && <button type="button" className="media-link-button" aria-label={'定位 ' + file.name}
                     onClick={() => void reveal(job, file.index!)}>定位</button>}
+                  {versionTasks.length > 1 && file.taskId && <button type="button" className="media-link-button"
+                    aria-label={'查看转写版本 ' + file.name} onClick={() => openVersions(file.taskId!)}>查看转写版本</button>}
                 </li>)}</ul>
               </details>}
               {failures.length > 0 && <ul>{failures.map((item, index) => <li key={index}>{item.name} · {item.error}</li>)}</ul>}

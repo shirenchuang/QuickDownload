@@ -91,6 +91,7 @@ dialog.batch-media-dialog[open] { display: flex; flex-direction: column; max-hei
 .transcription-job { padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere; font-size: 12px; }
 .transcription-job h3 { font-size: 13px; }
 .transcription-job :is(p, details) { margin-block: 6px; }
+.transcription-job-result { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; }
 .transcription-job-progress { display: flex; align-items: center; gap: 8px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .transcription-job-progress progress { flex: 1; min-width: 0; accent-color: var(--accent); }
 .batch-transcription-options summary { color: var(--accent); cursor: pointer; font-size: 12px; }

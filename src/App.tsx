@@ -28,6 +28,7 @@ import { Settings } from './Settings'
 import { SourceInfoPicker, type SavedPlaylistRun } from './SourceInfoPicker'
 import { SourceSearch } from './SourceSearch'
 import { TaskFiles } from './TaskFiles'
+import { TaskOutputs } from './TaskOutputs'
 import { TranscriptionPage } from './TranscriptionPage'
 import { belongsToSubscription, canMoveTask, canRestartTask } from './task-origin'
 import type { SubscriptionTaskView } from './task-origin'
@@ -90,6 +91,7 @@ export function App() {
   const [queueQuery, setQueueQuery] = useState('')
   const [batchScope, setBatchScope] = useState<string>()
   const [libraryTask, setLibraryTask] = useState<LibraryTaskMatch>()
+  const [transcriptionVersionTaskId, setTranscriptionVersionTaskId] = useState<string>()
   const [batchResultsOpen, setBatchResultsOpen] = useState(false)
   const [subscriptionScope, setSubscriptionScope] = useState<SubscriptionOrigin>()
   const [historyQuery, setHistoryQuery] = useState('')
@@ -1228,6 +1230,7 @@ export function App() {
     warnings.some(warning => warning.includes('「设置 → 网络与登录」'))
   const [recoveryUrl] = loginRecovery ? linksInText(link) : []
   const tasks = snapshot?.tasks ?? []
+  const transcriptionVersionTask = transcriptionVersionTaskId ? tasks.find(task => task.id === transcriptionVersionTaskId) : undefined
   const failedTask = taskError && (tasks.find(task => task.id === taskError.id) ?? taskError)
   const taskRetryAt = failedTask?.rateLimitedUntil ?? undefined
   const recoveryRetryAt = websiteRecovery?.target === 'task' ? taskRetryAt :
@@ -1297,7 +1300,7 @@ export function App() {
     </div>
   </div>
 
-  return <BackgroundTranscriptionProvider tasks={tasks}>
+  return <BackgroundTranscriptionProvider tasks={tasks} onOpenVersions={setTranscriptionVersionTaskId}>
     <div className="window"
       onDragEnter={event => {
         if (!desktop || analyzing || enqueueing || !hasLinkText(event.dataTransfer)) return
@@ -1653,6 +1656,9 @@ export function App() {
         </button>
       </div>
     </Modal>}
+    {transcriptionVersionTask && <TaskOutputs key={transcriptionVersionTask.id} task={transcriptionVersionTask} transcriptionOnly
+      transcription={snapshot?.settings.transcription} onTranscriptionConfigured={transcriptionInstalled}
+      onClose={() => setTranscriptionVersionTaskId(undefined)} />}
     {toast && <div className="toast" data-error={toast.error} role={toast.error ? 'alert' : 'status'}>{toast.text}</div>}
   </BackgroundTranscriptionProvider>
 }

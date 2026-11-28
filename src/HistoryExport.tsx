@@ -6,28 +6,28 @@ import { Icon, Modal } from './ui'
 
 type Props = {
   total: number
-  searchIds: string[] | null
+  filteredIds: string[] | null
   scope?: { label: string; ids: string[] }
   onExported: (count: number) => void
 }
 
-export function HistoryExport({ total, searchIds, scope, onExported }: Props) {
+export function HistoryExport({ total, filteredIds, scope, onExported }: Props) {
   const [open, setOpen] = useState(false)
   return <>
     <button className="secondary-button" type="button" disabled={total === 0} onClick={() => setOpen(true)}>
       <Icon name="arrow" />导出历史
     </button>
-    {open && <ExportDialog total={total} searchIds={searchIds} scope={scope}
+    {open && <ExportDialog total={total} filteredIds={filteredIds} scope={scope}
       onExported={onExported} onClose={() => setOpen(false)} />}
   </>
 }
 
-function ExportDialog({ total, searchIds, scope, onExported, onClose }: Props & { onClose: () => void }) {
+function ExportDialog({ total, filteredIds, scope, onExported, onClose }: Props & { onClose: () => void }) {
   const [format, setFormat] = useState<HistoryExportFormat>('csv')
-  const [searchOnly, setSearchOnly] = useState(Boolean(searchIds?.length))
+  const [filteredOnly, setFilteredOnly] = useState(filteredIds !== null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const count = searchOnly ? searchIds?.length ?? 0 : total
+  const count = filteredOnly ? filteredIds?.length ?? 0 : total
 
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -35,7 +35,7 @@ function ExportDialog({ total, searchIds, scope, onExported, onClose }: Props & 
     setSaving(true)
     setError('')
     try {
-      const exported = await api.exportHistory(format, searchOnly ? searchIds ?? [] : scope?.ids)
+      const exported = await api.exportHistory(format, filteredOnly ? filteredIds ?? [] : scope?.ids)
       if (exported !== null) {
         onClose()
         onExported(exported)
@@ -51,9 +51,9 @@ function ExportDialog({ total, searchIds, scope, onExported, onClose }: Props & 
     <form onSubmit={event => void submit(event)}>
       <div className="history-export-fields">
         <label>导出范围
-          <select value={searchOnly ? 'search' : 'all'} onChange={event => setSearchOnly(event.target.value === 'search')} disabled={saving} data-autofocus>
+          <select value={filteredOnly ? 'filtered' : 'all'} onChange={event => setFilteredOnly(event.target.value === 'filtered')} disabled={saving} data-autofocus>
             <option value="all">{scope?.label ?? '全部历史'} · {total} 项</option>
-            {searchIds !== null && <option value="search" disabled={searchIds.length === 0}>当前搜索结果 · {searchIds.length} 项</option>}
+            {filteredIds !== null && <option value="filtered">当前筛选结果 · {filteredIds.length} 项</option>}
           </select>
         </label>
         <label>文件格式
