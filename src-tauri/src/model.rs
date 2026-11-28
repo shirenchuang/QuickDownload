@@ -842,6 +842,8 @@ pub struct Task {
     pub media_files: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub subtitle_files: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) subtitle_translations: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub transcription_files: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

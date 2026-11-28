@@ -340,6 +340,7 @@ mod tests {
             ignore_archive: false,
             media_files: vec![],
             subtitle_files: vec![],
+            subtitle_translations: Default::default(),
             transcription_files: vec![],
             transcription_sources: Default::default(),
             automatic_transcription: None,

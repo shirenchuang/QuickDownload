@@ -11,6 +11,7 @@ import { AddSubtitles } from './AddSubtitles'
 import { ChapterExport } from './ChapterExport'
 import { SourceOutputReview } from './SourceOutputReview'
 import { SubtitleOutputReview } from './SubtitleOutputReview'
+import { SubtitleTranslation } from './SubtitleTranslation'
 import { SavedComments } from './SavedComments'
 import { ReplayChatPanel } from './ReplayChatPanel'
 import { ConvertHistoryVideo } from './ConvertHistoryVideo'
@@ -83,9 +84,10 @@ function FileRow({ file, disabled, showTime, onLocate, onReview, onPlay }: {
     <span className="output-file-icon"><Icon name={icon} /></span>
     <div className="output-file-info">
       <strong title={file.name}>{file.name}</strong>
-      <small>{transcriptionLabel(file) ?? (file.editingSource ? '转换前媒体' : file.sourceTrack ?
+      <small>{(file.translationSource ? '简体中文译文' : transcriptionLabel(file)) ?? (file.editingSource ? '转换前媒体' : file.sourceTrack ?
         (file.kind === 'audio' ? '原始音轨' : '原始视频轨') : label)}{extension && ' · ' + extension} · {formatSize(file.bytes)}{file.primary && ' · 主成品'}</small>
       {file.transcriptionOrigin && <small className="output-transcription-source">原文件 · {file.transcriptionOrigin.name}</small>}
+      {file.translationSource && <small className="output-transcription-source">原字幕 · {file.translationSource}</small>}
       {showTime && file.modifiedAt !== undefined && <small><ModifiedTime seconds={file.modifiedAt} /></small>}
     </div>
     <div className="output-file-actions">
@@ -223,11 +225,16 @@ function ReviewContents({ taskId, item, file, onBack, locked, transcription, onT
 
     </>}
     {result?.kind === 'subtitle' && <>
+      {file.translationSource && <p className="detail-text output-transcription-source" title={file.translationSource}>
+        原字幕 · {file.translationSource}
+      </p>}
       {origin && <p className="detail-text output-transcription-source" title={origin.name}>
         原文件 · {origin.name}{!origin.verified && ' · 已变更或暂不可用'}
       </p>}
       <SubtitleOutputReview review={result} transcript={extensionOf(file.name) === 'TXT'}
         onClip={origin?.verified && !locked ? setClipRange : undefined} />
+      {!file.translationSource && ['SRT', 'VTT', 'ASS', 'SSA'].includes(extensionOf(file.name) ?? '') &&
+        <SubtitleTranslation taskId={taskId} name={file.name} locked={locked} />}
       {origin?.verified && clipRange && <SubtitleClipDialog taskId={taskId} name={origin.name} subtitle={file.name}
         range={clipRange} onClose={() => setClipRange(undefined)} />}
     </>}
@@ -269,6 +276,7 @@ export function TaskOutputs({ task, chooseFile, transcriptionOnly, transcription
   const [showRelink, setShowRelink] = useState(false)
   const [relinking, setRelinking] = useState(false)
   const reviewOrigin = useRef<HTMLButtonElement>(null)
+  const translationCount = Object.keys(task.subtitleTranslations ?? {}).length
 
   useEffect(() => {
     if (!reviewing) reviewOrigin.current?.focus()
@@ -285,7 +293,7 @@ export function TaskOutputs({ task, chooseFile, transcriptionOnly, transcription
       }
     }).finally(() => { if (current) setLoading(false) })
     return () => { current = false }
-  }, [task.id, task.transcriptionFiles?.length, refreshKey])
+  }, [task.id, task.transcriptionFiles?.length, translationCount, refreshKey])
 
   function refresh() {
     setError('')

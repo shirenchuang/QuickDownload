@@ -397,7 +397,7 @@ function useCompletionActions(props: Props, options: CompletionProps, media: Tas
       (task.options.mode === 'pack' && task.options.packVideo) ? () => void play(task) : undefined}
     onTranscribe={transcriptionAvailable && isTranscribableTask(task) ? () => setTranscribing({ task }) : undefined}
     transcriptionStatus={affected.has(task.id) ? activeTask && 'taskId' in activeTask && activeTask.taskId === task.id ?
-      '正在转写' : '本批转写中' : automaticTranscriptionLabel(task)}
+      (job?.work.kind === 'translation' ? '正在翻译字幕' : '正在转写') : '本批转写中' : automaticTranscriptionLabel(task)}
     onTranscriptionProgress={affected.has(task.id) ? background.show : () => background.showAutomatic(task.id)}
     onVersions={task.transcriptionFiles?.length ? () => setInspecting({ task, transcriptionOnly: true }) : undefined}
     opening={opening === task.id} playDisabled={opening !== null} />

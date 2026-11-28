@@ -1635,6 +1635,74 @@ impl Queue {
         runtime.commit(next)
     }
 
+    pub(crate) fn save_subtitle_translation(
+        &self,
+        id: &str,
+        source: &str,
+        original_path: &Path,
+        stamp: crate::automatic_transcription::SourceStamp,
+        translation: &str,
+    ) -> Result<PathBuf, String> {
+        use crate::{automatic_transcription::SourceStamp, output_inventory};
+        use std::io::{ErrorKind, Write};
+
+        let mut runtime = self.state.lock().expect("queue lock");
+        let mut next = runtime.snapshot.clone();
+        let task = next
+            .tasks
+            .iter_mut()
+            .find(|task| task.id == id && task.status == Status::Done)
+            .ok_or("原下载任务已移除。")?;
+        let (current, kind) = output_inventory::review_file(task, source)?;
+        let current_stamp = fs::symlink_metadata(&current)
+            .ok()
+            .filter(|info| info.is_file())
+            .and_then(|info| SourceStamp::from_metadata(&info));
+        if kind != output_inventory::ReviewKind::Subtitle
+            || current != original_path
+            || current_stamp != Some(stamp)
+        {
+            return Err("原字幕在翻译期间已移动或变更，请刷新清单后重试。".into());
+        }
+        let parent = current.parent().ok_or("无法访问原字幕文件夹。")?;
+        let stem = current
+            .file_stem()
+            .and_then(|name| name.to_str())
+            .ok_or("原字幕文件名无效。")?;
+        let stem = crate::engine::safe_component(stem);
+        let save_error = "无法在原字幕所在文件夹保存中文译文。";
+        let mut staged = tempfile::NamedTempFile::new_in(parent).map_err(|_| save_error)?;
+        staged
+            .write_all(translation.as_bytes())
+            .and_then(|_| staged.as_file().sync_all())
+            .map_err(|_| save_error)?;
+        for attempt in 1..=1000 {
+            let name = if attempt == 1 {
+                format!("{stem} - 简体中文.srt")
+            } else {
+                format!("{stem} - 简体中文 ({attempt}).srt")
+            };
+            let path = parent.join(&name);
+            match staged.persist_noclobber(&path) {
+                Ok(_) => {
+                    let relative = source
+                        .rsplit_once('/')
+                        .map_or_else(|| name.clone(), |(folder, _)| format!("{folder}/{name}"));
+                    task.subtitle_translations
+                        .insert(relative, source.to_owned());
+                    if let Err(error) = runtime.commit(next) {
+                        let _ = fs::remove_file(&path);
+                        return Err(error);
+                    }
+                    return Ok(path);
+                }
+                Err(error) if error.error.kind() == ErrorKind::AlreadyExists => staged = error.file,
+                Err(_) => return Err(save_error.into()),
+            }
+        }
+        Err("同名译文过多，请整理原字幕文件夹后重试。".into())
+    }
+
     pub(crate) fn apply_relinked_outputs(
         &self,
         changes: Vec<crate::history_relink::Change>,
@@ -3146,6 +3214,7 @@ fn new_task(
         ignore_archive: false,
         media_files: Vec::new(),
         subtitle_files: Vec::new(),
+        subtitle_translations: BTreeMap::new(),
         transcription_files: Vec::new(),
         transcription_sources: BTreeMap::new(),
         automatic_transcription: None,
@@ -5449,6 +5518,60 @@ mod tests {
             assert_eq!(fs::read(local).unwrap(), original);
             assert!(silent.is_file());
         });
+    }
+
+    #[test]
+    fn translated_subtitles_survive_reopening_and_never_overwrite_a_file() {
+        use crate::{automatic_transcription::SourceStamp, output_inventory};
+
+        let root = tempfile::tempdir().unwrap();
+        let queue = paused_queue(root.path());
+        queue.enqueue(vec![media(1)], options(Mode::Subs)).unwrap();
+        let id = queue.snapshot().tasks[0].id.clone();
+        let name = "example.en.srt";
+        let source = root.path().join(name);
+        let collision = root.path().join("example.en - 简体中文.srt");
+        let input = "1\n00:00:00,500 --> 00:00:01,000\nHello.\n";
+        let translated = "1\n00:00:00,500 --> 00:00:01,000\n你好。\n";
+        fs::write(&source, input).unwrap();
+        fs::write(&collision, "existing subtitle").unwrap();
+        {
+            let mut runtime = queue.state.lock().unwrap();
+            let mut next = runtime.snapshot.clone();
+            let task = &mut next.tasks[0];
+            task.status = Status::Done;
+            task.output_path = Some(source.to_string_lossy().into_owned());
+            task.subtitle_files = vec![name.into()];
+            runtime.commit(next).unwrap();
+        }
+        let stamp = SourceStamp::from_metadata(&source.metadata().unwrap()).unwrap();
+        let path = queue
+            .save_subtitle_translation(&id, name, &source, stamp, translated)
+            .unwrap();
+        let result = path.file_name().unwrap().to_str().unwrap();
+        assert_eq!(result, "example.en - 简体中文 (2).srt");
+        assert_eq!(path.parent(), source.parent());
+        assert_eq!(fs::read_to_string(&source).unwrap(), input);
+        assert_eq!(fs::read_to_string(&collision).unwrap(), "existing subtitle");
+        assert_eq!(fs::read_to_string(&path).unwrap(), translated);
+        drop(queue);
+
+        let queue = paused_queue(root.path());
+        let task = queue.finished_task(&id).unwrap();
+        let inventory = json!(output_inventory::inventory(&task).unwrap());
+        let files = inventory["files"].as_array().unwrap();
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[0]["name"], name);
+        assert_eq!(files[1]["name"], result);
+        assert_eq!(files[1]["translationSource"], name);
+        assert_eq!(files[1]["primary"], false);
+        assert_eq!(output_inventory::file(&task, result).unwrap(), path);
+
+        fs::write(&source, "Modified subtitle").unwrap();
+        assert!(queue
+            .save_subtitle_translation(&id, name, &source, stamp, translated)
+            .is_err());
+        assert!(!root.path().join("example.en - 简体中文 (3).srt").exists());
     }
 
     #[test]

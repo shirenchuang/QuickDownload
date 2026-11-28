@@ -1887,6 +1887,7 @@ fn main() {
             automatic_transcription::resume_automatic_transcription,
             subtitle_translation::deepseek_translation_status,
             subtitle_translation::save_deepseek_translation_key,
+            merge_history_command::translate_history_subtitle,
             merge_history_command::reveal_history_track_export,
             download_archive_info,
             set_archive_skipping,
