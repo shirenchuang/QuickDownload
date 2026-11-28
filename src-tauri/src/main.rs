@@ -1440,6 +1440,24 @@ async fn export_download_archive(
 }
 
 #[tauri::command]
+async fn prepare_browser_extension(
+    app: AppHandle,
+    queue: State<'_, Queue>,
+    open_folder: bool,
+) -> Result<String, String> {
+    let data = queue.tools.data_dir().to_path_buf();
+    let directory = tauri::async_runtime::spawn_blocking(move || browser_extension::prepare(&data))
+        .await
+        .map_err(|_| "准备浏览器扩展时中断。")??;
+    if open_folder {
+        app.opener()
+            .open_path(directory.to_string_lossy().into_owned(), None::<&str>)
+            .map_err(|error| format!("无法打开扩展文件夹。{error}"))?;
+    }
+    Ok(directory.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
 async fn export_browser_extension(app: AppHandle, window: WebviewWindow) -> Result<bool, String> {
     let (send, receive) = tokio::sync::oneshot::channel();
     app.dialog()
@@ -1953,6 +1971,7 @@ fn main() {
             import_download_archive,
             export_download_archive,
             export_browser_extension,
+            prepare_browser_extension,
             open_download_folder,
             resolve_login_site,
             open_source_page,
