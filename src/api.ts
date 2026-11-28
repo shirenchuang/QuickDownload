@@ -111,6 +111,8 @@ export type LinkFailure = {
   passwordRequired?: boolean
   resolvedUrl?: string
   rateLimitedUntil?: number
+  siteProbeDeferred?: boolean
+  scheduledRetryAt?: number
 }
 
 export type LinkAnalysis = {

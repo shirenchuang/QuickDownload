@@ -1,4 +1,9 @@
-import { mediaIdentity, safeWebUrl, type MediaItem, type PlaylistPageInfo } from './api'
+import { mediaIdentity, safeWebUrl, type LinkFailure, type MediaItem, type PlaylistPageInfo } from './api'
+
+export function nextLinkRetryAt(failure: LinkFailure): number | undefined {
+  if (failure.scheduledRetryAt === undefined) return undefined
+  return Math.max(failure.scheduledRetryAt, failure.rateLimitedUntil ?? 0)
+}
 
 export function linksInText(text: string) {
   const value = text.trim().replace(/[。！？；，、）》】]+$/, '')

@@ -807,7 +807,9 @@ impl Tools {
                 } else {
                     wait.message
                 };
-                failure(message.into(), wait.until)
+                let mut error = failure(message.into(), wait.until);
+                error.site_probe_deferred = true;
+                error
             })?;
         let mut result = self
             .probe(

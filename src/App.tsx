@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import type { DragEvent, FormEvent } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { api, batchLinkLimit, mediaIdentity, message, rateLimitedUntil, safeWebUrl } from './api'
@@ -13,7 +13,7 @@ import { ReplacementSourceDialog } from './ReplacementSourceDialog'
 import { replacementSettings } from './retry-suggestion'
 import { BatchWorkbookPicker } from './BatchWorkbookPicker'
 import { BackgroundTranscriptionProvider, TranscriptionStatus } from './BackgroundTranscription'
-import { insertRecovered, linksInText, mergePlaylistMembers, mergePlaylistPage, playlistPageSize, recordInputPositions, type PlaylistLoading } from './link-analysis'
+import { insertRecovered, linksInText, mergePlaylistMembers, mergePlaylistPage, nextLinkRetryAt, playlistPageSize, recordInputPositions, type PlaylistLoading } from './link-analysis'
 import { mergeLinkTimes } from './clips'
 import { Inspector } from './Inspector'
 import { useDownloadDraft } from './download-draft'
@@ -152,6 +152,7 @@ export function App() {
   const request = useRef(0)
   const snapshotRevision = useRef<number>(undefined)
   const analysisRevision = useRef(0)
+  const activeLinkRetry = useRef<number>(undefined)
   const itemOrigins = useRef(new Map<string, number>())
   const playlistOrigins = useRef(new Map<string, number>())
   const retainedBatchText = useRef('')
@@ -160,7 +161,8 @@ export function App() {
   const submittedItems = useRef(new Set<string>())
   const toastTimer = useRef<number | undefined>(undefined)
   const desktop = isTauri()
-  const { saved: savedDownloadDraft, save: saveDownloadDraft, error: draftError } = useDownloadDraft(desktop)
+  const { saved: savedDownloadDraft, save: saveDownloadDraft, error: draftError, cancelScheduledRetries } = useDownloadDraft(desktop)
+  const hasSnapshot = snapshot !== null
   const shortcut = /Mac/i.test(navigator.platform) ? '⌘' : 'Ctrl+'
 
   const persistDownloadDraft = useCallback((editedItems: MediaItem[], editor?: DownloadDraftEditor) => {
@@ -190,10 +192,10 @@ export function App() {
   }, [items, persistDownloadDraft])
 
   useEffect(() => {
-    if (desktop && !items.length && !analyzing && (failures.length || playlists.some(playlist => playlist.nextStart !== null))) {
+    if (desktop && !items.length && (!analyzing || retryingLinks.length > 0) && (failures.length || playlists.some(playlist => playlist.nextStart !== null))) {
       void persistDownloadDraft([], restoredDraft)
     }
-  }, [desktop, items.length, analyzing, failures.length, playlists, persistDownloadDraft, restoredDraft])
+  }, [desktop, items.length, analyzing, retryingLinks.length, failures.length, playlists, persistDownloadDraft, restoredDraft])
 
   const finishDownloadDraft = useCallback(() => saveDownloadDraft(null), [saveDownloadDraft])
 
@@ -315,7 +317,8 @@ export function App() {
     toastTimer.current = window.setTimeout(() => setToast(null), error ? 6500 : 3500)
   }
 
-  const editLink = useCallback((next: string) => {
+  const editLink = useCallback((next: string, restoringDraft = false) => {
+    if (!restoringDraft) cancelScheduledRetries()
     analysisRevision.current++
     setRecoveryTask(null)
     setRestoredDraft(undefined)
@@ -335,7 +338,7 @@ export function App() {
     playlistOrigins.current.clear()
     inboxOrigins.current = []
     submittedItems.current.clear()
-  }, [])
+  }, [cancelScheduledRetries])
 
   const openBatch = useCallback((text?: string) => {
     setBatchDraft(text ?? retainedBatchText.current)
@@ -397,7 +400,7 @@ export function App() {
   function restoreDownloadDraft() {
     if (!savedDownloadDraft || analyzing || enqueueing || loadingPlaylist !== null) return
     const draft = savedDownloadDraft
-    editLink(draft.link)
+    editLink(draft.link, true)
     itemOrigins.current = new Map(draft.itemPositions)
     playlistOrigins.current = new Map(draft.playlistPositions)
     inboxOrigins.current = draft.inboxIds?.map(id => id ?? undefined) ?? []
@@ -416,6 +419,14 @@ export function App() {
     setRestoredDraft(draft.editor)
     setPreparedRevision(previous => previous + 1)
   }
+
+  const resumeScheduledDraft = useEffectEvent(restoreDownloadDraft)
+  useEffect(() => {
+    if (desktop && hasSnapshot && analysisRevision.current === 0 &&
+      savedDownloadDraft?.failures.some(failure => failure.scheduledRetryAt !== undefined)) {
+      resumeScheduledDraft()
+    }
+  }, [desktop, hasSnapshot, savedDownloadDraft])
 
   async function viewExternalLinks() {
     if (openingExternal || document.querySelector('dialog[open]')) return
@@ -462,6 +473,7 @@ export function App() {
   }
 
   async function analyze(urls: string[], quick = false, inbox: ExternalLink[] = []) {
+    cancelScheduledRetries()
     const revision = ++analysisRevision.current
     setInitialPreset(defaultPreset)
     setRestoredDraft(undefined)
@@ -515,14 +527,19 @@ export function App() {
   }
 
   async function retryLinks(toRetry: LinkFailure[]) {
-    if (analyzing || enqueueing || loadingPlaylist !== null) return
     const revision = analysisRevision.current
+    if (!toRetry.length || analyzing || enqueueing || loadingPlaylist !== null || activeLinkRetry.current === revision) return
+    activeLinkRetry.current = revision
     const positions = toRetry.map(failure => failure.position).sort((first, second) => first - second)
     const urls = positions.map(position => analysisInputs[position - 1])
     const retried = new Set(positions)
+    const scheduled = new Set(failures.filter(failure => retried.has(failure.position) && failure.scheduledRetryAt !== undefined)
+      .map(failure => failure.position))
     setLinkError('')
     setRetryingLinks(positions)
     setAnalyzing(true)
+    if (scheduled.size) setFailures(previous => previous.map(failure => scheduled.has(failure.position)
+      ? { ...failure, scheduledRetryAt: undefined } : failure))
     try {
       const result = await api.analyze(urls, positions)
       if (analysisRevision.current !== revision) return
@@ -530,7 +547,11 @@ export function App() {
       setFailures(previous => previous.flatMap(failure => {
         if (!retried.has(failure.position)) return [failure]
         const updated = remaining.get(failure.position)
-        return updated ? [updated] : []
+        if (!updated) return []
+        if (updated.siteProbeDeferred && scheduled.has(updated.position)) {
+          return [{ ...updated, scheduledRetryAt: updated.rateLimitedUntil ?? Math.floor(Date.now() / 1000) + 5 }]
+        }
+        return [updated]
       }))
       recordAnalysisOrigins(result)
       const mediaPositions = new Map(itemOrigins.current)
@@ -560,12 +581,50 @@ export function App() {
     } catch (failure) {
       if (analysisRevision.current === revision) setLinkError(message(failure))
     } finally {
+      if (activeLinkRetry.current === revision) activeLinkRetry.current = undefined
       if (analysisRevision.current === revision) {
         setRetryingLinks([])
         setAnalyzing(false)
       }
     }
   }
+
+  function scheduleLinkRetries(entries: LinkFailure[]) {
+    const positions = new Set(entries.map(failure => failure.position))
+    const now = Date.now() / 1000
+    setFailures(previous => previous.map(failure => {
+      if (!positions.has(failure.position) || failure.rateLimitedUntil === undefined) return failure
+      return { ...failure, scheduledRetryAt: Math.max(failure.rateLimitedUntil, Math.ceil(now)) }
+    }))
+  }
+
+  function cancelLinkRetry(position: number) {
+    setFailures(previous => previous.map(failure => failure.position === position
+      ? { ...failure, scheduledRetryAt: undefined } : failure))
+  }
+
+  const runScheduledLinkRetry = useEffectEvent(() => {
+    const now = Date.now() / 1000
+    const due = failures.filter(failure => (nextLinkRetryAt(failure) ?? Infinity) <= now)
+    if (due.length) void retryLinks(due)
+  })
+
+  useEffect(() => {
+    if (!desktop || !hasSnapshot || analyzing || enqueueing || loadingPlaylist !== null) return
+    const next = Math.min(...failures.map(failure => nextLinkRetryAt(failure) ?? Infinity))
+    if (!Number.isFinite(next)) return
+    const revision = analysisRevision.current
+    const deadline = next * 1000
+    const delay = () => Math.max(0, Math.min(deadline - Date.now() + 10, 2_147_483_647))
+    let timer = window.setTimeout(check, delay())
+    function check() {
+      if (analysisRevision.current !== revision) return
+      if (Date.now() < deadline) timer = window.setTimeout(check, delay())
+      else if (document.querySelector('dialog[open]')) timer = window.setTimeout(check, 1000)
+      else runScheduledLinkRetry()
+    }
+    return () => window.clearTimeout(timer)
+  }, [desktop, hasSnapshot, failures, analyzing, enqueueing, loadingPlaylist])
 
   function appendPlaylistItems(results: MediaItem[], url: string, prioritize = false) {
     const position = playlistOrigins.current.get(url)
@@ -696,6 +755,7 @@ export function App() {
   }
 
   function prepareSearchResults(results: MediaItem[], searchWarnings: string[]) {
+    cancelScheduledRetries()
     analysisRevision.current++
     setInitialPreset(defaultPreset)
     setRestoredDraft(undefined)
@@ -1375,6 +1435,7 @@ export function App() {
               </div>}
               <AnalysisFailures failures={failures} urls={analysisInputs} retrying={retryingLinks}
                 disabled={analyzing || enqueueing || loadingPlaylist !== null} onRetry={entries => void retryLinks(entries)}
+                onSchedule={scheduleLinkRetries} onCancelScheduled={cancelLinkRetry}
                 onOpen={url => void openSourcePage(url)} onSettings={(url, failure, field) => setWebsiteRecovery({
                   target: 'link', url, field, label: analysisInputs.length === 1 ? '当前链接' : `第 ${failure.position} 条链接`,
                   revision: analysisRevision.current, position: failure.position,

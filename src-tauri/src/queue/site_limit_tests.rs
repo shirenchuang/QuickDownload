@@ -367,6 +367,7 @@ esac
             .await
             .unwrap();
         assert_eq!(blocked_link.failures[0].rate_limited_until, Some(until));
+        assert!(blocked_link.failures[0].site_probe_deferred);
         assert!(blocked_link.failures[0].login_settings);
         assert!(blocked_link.failures[0].message.contains("YouTube"));
         assert!(blocked_link.failures[0].resolved_url.is_none());
@@ -387,6 +388,17 @@ esac
 
         move_deadline(&queue, "youtube.com", now_seconds(), 1);
         let permit = queue.begin_site_probe("youtube.com".into()).unwrap();
+        let busy_link = tools
+            .analyze_links(
+                vec![String::from("https://youtu.be/example")],
+                None,
+                &settings.connection,
+                Some(&queue),
+            )
+            .await
+            .unwrap();
+        assert!(busy_link.failures[0].site_probe_deferred);
+        assert!(busy_link.failures[0].rate_limited_until.is_none());
         assert!(search("youtube", "again")
             .await
             .err()
@@ -579,6 +591,8 @@ fn link_batches_and_subscriptions_share_persistent_site_waits() {
             .iter()
             .all(|failure| failure.rate_limited_until == Some(first_wait)));
         assert!(parsed.failures[0].message.contains("HTTP 429"));
+        assert!(!parsed.failures[0].site_probe_deferred);
+        assert!(parsed.failures[1].site_probe_deferred);
         let mut issued = false;
         let pagination = queue
             .gate_site_request(

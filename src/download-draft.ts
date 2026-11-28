@@ -63,7 +63,8 @@ function decode(raw: string): SavedDraft {
   for (const failure of value.failures) {
     const url = value.urls[failure?.position - 1]
     if (!Number.isInteger(failure?.position) || failure.position < 1 || positions.has(failure.position) ||
-      typeof url !== 'string' || !safeWebUrl(url) || typeof failure.message !== 'string') {
+      typeof url !== 'string' || !safeWebUrl(url) || typeof failure.message !== 'string' ||
+      (failure.scheduledRetryAt !== undefined && (!Number.isSafeInteger(failure.scheduledRetryAt) || failure.scheduledRetryAt <= 0))) {
       throw new Error('无法读取草稿中待重试的链接。')
     }
     positions.add(failure.position)
@@ -75,27 +76,22 @@ function decode(raw: string): SavedDraft {
   return value
 }
 
+function withoutScheduledRetries(draft: SavedDraft): DraftContent {
+  return { ...draft, failures: draft.failures.map(failure => ({ ...failure, scheduledRetryAt: undefined })) }
+}
+
 export function useDownloadDraft(enabled: boolean) {
   const [saved, setSaved] = useState<SavedDraft | null>(null)
   const [error, setError] = useState('')
   const revision = useRef(0)
   const writer = useRef(Promise.resolve())
-
-  useEffect(() => {
-    if (!enabled) return
-    let active = true
-    const started = revision.current
-    void api.readDownloadDraft().then(raw => {
-      if (active && started === revision.current && raw) setSaved(decode(raw))
-    }).catch(failure => {
-      if (active && started === revision.current) setError(message(failure))
-    })
-    return () => { active = false }
-  }, [enabled])
+  const latest = useRef<SavedDraft | null>(null)
+  const cancelOnLoad = useRef(false)
 
   const save = useCallback((content: DraftContent | null) => {
     const version = ++revision.current
-    const entry: SavedDraft | null = content && { version: 2, savedAt: Date.now(), ...content }
+    const entry: SavedDraft | null = content && { ...content, version: 2, savedAt: Date.now() }
+    latest.current = entry
     writer.current = writer.current.then(async () => {
       if (version !== revision.current) return
       try {
@@ -109,5 +105,32 @@ export function useDownloadDraft(enabled: boolean) {
     return writer.current
   }, [])
 
-  return { saved, save, error }
+  useEffect(() => {
+    if (!enabled) return
+    let active = true
+    const started = revision.current
+    void api.readDownloadDraft().then(raw => {
+      if (!active || started !== revision.current || !raw) return
+      const loaded = decode(raw)
+      if (cancelOnLoad.current && loaded.failures.some(failure => failure.scheduledRetryAt !== undefined)) {
+        void save(withoutScheduledRetries(loaded))
+        return
+      }
+      latest.current = loaded
+      setSaved(loaded)
+    }).catch(failure => {
+      if (active && started === revision.current) setError(message(failure))
+    })
+    return () => { active = false }
+  }, [enabled, save])
+
+  const cancelScheduledRetries = useCallback(() => {
+    cancelOnLoad.current = true
+    const draft = latest.current
+    if (draft?.failures.some(failure => failure.scheduledRetryAt !== undefined)) {
+      void save(withoutScheduledRetries(draft))
+    }
+  }, [save])
+
+  return { saved, save, error, cancelScheduledRetries }
 }
