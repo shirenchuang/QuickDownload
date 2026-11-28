@@ -292,15 +292,14 @@ pub(super) fn planned_files(
         if info_json {
             deferred |= !add(format!("{stem}.info.json"), SidecarKind::InfoJson, None);
         }
-        if link && metadata.has_source_link {
-            let extension = if cfg!(target_os = "macos") {
-                "webloc"
-            } else if cfg!(target_os = "linux") {
-                "desktop"
-            } else {
-                "url"
-            };
-            deferred |= !add(format!("{stem}.{extension}"), SidecarKind::Link, None);
+        if metadata.has_source_link {
+            for format in options.advanced.source_link_formats() {
+                deferred |= !add(
+                    format!("{stem}.{}", format.extension()),
+                    SidecarKind::Link,
+                    None,
+                );
+            }
         }
         if cover {
             let multiple = metadata.thumbnails.len() > 1;

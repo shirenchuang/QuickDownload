@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import {
   advancedCapabilities, advancedDefaults, advancedOptionsForTarget, filenameStyles, fileTimeChoices, formatCheckModes, sponsorCategories,
-  mediaFixupModes, taskFolderStyles, thumbnailFormats, thumbnailSelections,
+  mediaFixupModes, sourceLinkFormats, taskFolderStyles, thumbnailFormats, thumbnailSelections,
 } from './advanced'
 import type { AdvancedOptions, AdvancedTarget, SponsorCategory } from './advanced'
 import { FilenameCleanupEditor, FilenameTemplateEditor } from './FilenameTemplateEditor'
@@ -82,7 +82,7 @@ export function AdvancedOptionsPanel({ value: input, onChange, target, disabled,
       : subtitleEmbeddingHint(target.container, target.subtitleFormat)
     : null
   const enabled = Object.entries(active).filter(([key, option]) =>
-    key !== 'filenameTemplate' && (Array.isArray(option) ? option.length > 0 : Boolean(option)),
+    key !== 'filenameTemplate' && key !== 'linkFormats' && (Array.isArray(option) ? option.length > 0 : Boolean(option)),
   ).length
   const nameLimits = [...new Set([32, 48, 64, 96, 128, 160, value.filenameStemLimit ?? 160])].sort((a, b) => a - b)
   const filenameRules = value.filenameReplacements ?? []
@@ -217,6 +217,12 @@ export function AdvancedOptionsPanel({ value: input, onChange, target, disabled,
         <Toggle checked={active.writeComments} onChange={next => set('writeComments', next)}>在 JSON 中保存评论</Toggle>
         <Toggle checked={active.writeDescription} onChange={next => set('writeDescription', next)}>另存简介</Toggle>
         <Toggle checked={active.writeLink} onChange={next => set('writeLink', next)}>保存原链接快捷方式</Toggle>
+        {active.writeLink && <div className="source-link-formats" role="group" aria-label="快捷方式格式">
+          <p className="expert-note">默认随当前系统。可勾选一种或多种格式。</p>
+          {sourceLinkFormats.map(({ id, label }) => <Toggle key={id} checked={active.linkFormats?.includes(id) ?? false}
+            onChange={checked => set('linkFormats', sourceLinkFormats.map(format => format.id).filter(format =>
+              format === id ? checked : active.linkFormats?.includes(format)))}>{label}</Toggle>)}
+        </div>}
       </section>
 
       {capabilities.media && <section className="expert-group" aria-label="章节与片段">

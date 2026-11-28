@@ -4361,6 +4361,115 @@ fn simulation_names_subtitles_thumbnails_and_metadata_like_the_finished_files() 
 
 #[test]
 #[ignore = "requires bundled tools and tests/media_fixture.py"]
+fn portable_source_shortcuts_match_the_download_plan_and_open_the_original_source() {
+    use crate::advanced::SourceLinkFormat::{Desktop, Url, Webloc};
+    use std::collections::BTreeSet;
+
+    tauri::async_runtime::block_on(async {
+        let root = tempfile::tempdir().unwrap();
+        let base = std::env::var("QD_TEST_BASE_URL").unwrap();
+        let resources = PathBuf::from(std::env::var_os("QD_TEST_RESOURCES").unwrap());
+        let tools = Tools::discover(&resources, root.path().join("cache"));
+        let settings = Settings {
+            destination: root.path().join("downloads").to_string_lossy().into_owned(),
+            concurrency: 1,
+            connection: crate::connection::Connection {
+                direct: true,
+                ..Default::default()
+            },
+            transcription: Default::default(),
+            folder_by: Default::default(),
+        };
+        let analyzed = tools
+            .analyze(
+                vec![format!("{base}/page.html"), format!("{base}/fixture.mp4")],
+                &settings.connection,
+            )
+            .await
+            .unwrap();
+        let [page, direct] = analyzed.items.as_slice() else {
+            panic!("{:?}", analyzed.warnings)
+        };
+        let queue = Queue::open(
+            &root.path().join("queue.sqlite3"),
+            settings.clone(),
+            tools.clone(),
+        )
+        .unwrap();
+        queue.set_paused(true).unwrap();
+        let mut recipe = options(Mode::Pack);
+        recipe.pack_cover = false;
+        recipe.pack_description = false;
+        recipe.pack_subtitles = false;
+        recipe.advanced.write_link = true;
+        let mut expected = Vec::new();
+        for (source, with_video, formats) in [
+            (page, true, vec![Url, Webloc, Desktop]),
+            (direct, false, vec![Url, Webloc]),
+        ] {
+            recipe.pack_video = with_video;
+            recipe.advanced.link_formats = formats.iter().copied().collect();
+            let plan = tools
+                .simulate_download_plan(
+                    vec![source.clone()],
+                    recipe.clone(),
+                    settings.connection.clone(),
+                    None,
+                )
+                .await
+                .unwrap();
+            let row = &serde_json::to_value(plan).unwrap()["rows"][0];
+            let sidecars = row["sidecars"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{row}"));
+            assert_eq!(sidecars.len(), formats.len(), "{row}");
+            let names = sidecars
+                .iter()
+                .map(|item| {
+                    assert_eq!(item["kind"], "link", "{row}");
+                    item["name"].as_str().unwrap().to_owned()
+                })
+                .collect::<BTreeSet<_>>();
+            for format in formats {
+                assert!(
+                    names
+                        .iter()
+                        .any(|name| name.ends_with(&format!(".{}", format.extension()))),
+                    "{names:?}"
+                );
+            }
+            expected.push(names);
+            assert_eq!(
+                queue
+                    .enqueue(vec![source.clone()], recipe.clone())
+                    .unwrap()
+                    .added,
+                1
+            );
+        }
+        queue.set_paused(false).unwrap();
+        let tasks = wait_for_finished(&queue).await;
+        assert_eq!(tasks.len(), expected.len());
+        for (task, expected) in tasks.iter().zip(expected) {
+            assert_eq!(task.status, Status::Done, "{:?}", task.error);
+            let directory = crate::engine::published_dir(task);
+            let files = fs::read_dir(&directory)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .collect::<BTreeSet<_>>();
+            let outputs = expected.len() + usize::from(task.options.pack_video);
+            assert_eq!(files.len(), outputs, "{files:?}");
+            assert!(expected.is_subset(&files), "{files:?}");
+            for name in expected {
+                let contents = fs::read_to_string(directory.join(&name)).unwrap();
+                assert!(contents.contains(&task.item.url), "{name}: {contents}");
+            }
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires bundled tools and tests/media_fixture.py"]
 fn source_subtitle_format_preferences_match_the_preview_and_saved_bytes() {
     tauri::async_runtime::block_on(async {
         let dir = tempfile::tempdir().unwrap();

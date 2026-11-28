@@ -1,4 +1,4 @@
-"""Run native download and archive smoke tests with a local media server."""
+"""Run download, archive and source shortcut smoke tests with a local media server."""
 
 import argparse
 import os
@@ -17,6 +17,7 @@ SMOKE_TESTS = (
     'batch_import::tests::imports_real_yt_dlp_shortcuts_and_resolves_the_source',
     'smoke::real_media_queue_and_reopen',
     'smoke::native_download_archive_import_export_skip_and_explicit_retry',
+    'smoke::portable_source_shortcuts_match_the_download_plan_and_open_the_original_source',
 )
 
 
