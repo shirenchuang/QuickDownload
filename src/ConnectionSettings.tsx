@@ -204,7 +204,10 @@ function WeChatChannelsSettings({ value, onChange, initialLink = '' }: Pick<Prop
   </details>
 }
 
-function WebsiteSettings({ value, onChange, initialLoginSite = '' }: Props) {
+export function WebsiteSettings({ value, onChange, initialLoginSite = '', disabled, focus, onWorkingChange }: Omit<Props, 'initialWeChatLink'> & {
+  focus?: 'login' | 'network'
+  onWorkingChange?: (working: boolean) => void
+}) {
   const [site, setSite] = useState(initialLoginSite)
   const [adding, setAdding] = useState(false)
   const [siteInput, setSiteInput] = useState('')
@@ -300,6 +303,7 @@ function WebsiteSettings({ value, onChange, initialLoginSite = '' }: Props) {
   async function chooseLoginFile(mode: 'file' | 'netrc') {
     setError('')
     setWorking(true)
+    onWorkingChange?.(true)
     try {
       const path = await open({
         title: mode === 'netrc' ? '选择账号文件（.netrc）' : '选择 Netscape Cookies 文件',
@@ -312,6 +316,7 @@ function WebsiteSettings({ value, onChange, initialLoginSite = '' }: Props) {
       setError(message(failure))
     } finally {
       setWorking(false)
+      onWorkingChange?.(false)
     }
   }
 
@@ -342,10 +347,10 @@ function WebsiteSettings({ value, onChange, initialLoginSite = '' }: Props) {
     }
   }
 
-  return <fieldset className="website-login" disabled={working}>
-    <legend>网站连接与登录</legend>
-    <div className="connection-fields">
-      <label htmlFor="login-website">应用到
+  return <fieldset className="website-login" disabled={disabled || working}>
+    <legend>{focus ? site : '网站连接与登录'}</legend>
+    {focus !== 'network' && <div className={focus ? undefined : 'connection-fields'}>
+      {!focus && <label htmlFor="login-website">应用到
         <select id="login-website" value={site} onChange={event => {
           setSite(event.currentTarget.value)
           setError('')
@@ -358,9 +363,9 @@ function WebsiteSettings({ value, onChange, initialLoginSite = '' }: Props) {
             {Object.hasOwn(extractorArguments, host) ? ' · 自定义解析参数' : ''}
           </option>)}
         </select>
-      </label>
+      </label>}
       <label htmlFor="website-login">登录来源
-        <select id="website-login" value={choice} onChange={event => chooseLogin(event.currentTarget.value as LoginChoice)}>
+        <select id="website-login" data-autofocus={focus === 'login' || undefined} value={choice} onChange={event => chooseLogin(event.currentTarget.value as LoginChoice)}>
           {site && <option value="inherit">使用默认设置</option>}
           <option value="anonymous">{site ? '不使用登录信息' : '不使用 Cookies'}</option>
           {cookieBrowsers.filter(([id]) => id !== 'safari' || isMac).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
@@ -368,10 +373,10 @@ function WebsiteSettings({ value, onChange, initialLoginSite = '' }: Props) {
           {site && <option value="netrc">使用账号文件（.netrc）…</option>}
         </select>
       </label>
-    </div>
-    {site && <div className="connection-fields">
+    </div>}
+    {site && focus !== 'login' && <div className={focus ? 'connection-auth' : 'connection-fields'}>
       <label>此网站的连接方式
-        <select id="website-network" value={network?.mode ?? 'inherit'} onChange={event => {
+        <select id="website-network" data-autofocus={focus === 'network' || undefined} value={network?.mode ?? 'inherit'} onChange={event => {
           const next = event.currentTarget.value
           if (next === 'proxy') updateNetwork({ mode: 'proxy', url: '' })
           else if (next === 'direct' || next === 'system') updateNetwork({ mode: next })
@@ -381,20 +386,20 @@ function WebsiteSettings({ value, onChange, initialLoginSite = '' }: Props) {
           {Object.entries(siteNetworkLabels).map(([mode, label]) => <option value={mode} key={mode}>{label}</option>)}
         </select>
       </label>
-      <label>此网站同时下载上限
+      {!focus && <label>此网站同时下载上限
         <select value={downloadLimit ?? ''} onChange={event => updateDownloadLimit(event.currentTarget.value)}>
           <option value="">沿用队列总并发数</option>
           {[1, 2, 3, 4].map(count => <option key={count} value={count}>{count} 项</option>)}
         </select>
         <span className="connection-hint">到达上限后，同站任务排队，其他网站可继续下载。</span>
-      </label>
+      </label>}
       {network?.mode === 'proxy' && <label>此网站的代理地址
         <input type="url" required autoCapitalize="off" autoComplete="off" spellCheck={false}
           placeholder="http://127.0.0.1:7890" value={network.url}
           onChange={event => updateNetwork({ mode: 'proxy', url: event.currentTarget.value })} />
       </label>}
     </div>}
-    {site && <details className="website-request-headers" key={`headers-${site}`}>
+    {site && !focus && <details className="website-request-headers" key={`headers-${site}`}>
       <summary>自定义请求头</summary>
       <div className="connection-fields">
         <label>来源页地址（Referer）
@@ -410,9 +415,9 @@ function WebsiteSettings({ value, onChange, initialLoginSite = '' }: Props) {
       </div>
       <p className="connection-hint">网站要求提供播放页时，填入该网页的 HTTP 或 HTTPS 地址。保存后用于此来源的 yt-dlp 请求，清空字段即可恢复默认。</p>
     </details>}
-    {site && <ExtractorRetryControls key={site} label="此网站的解析重试" inheritLabel="沿用全局设置" value={retry}
+    {site && !focus && <ExtractorRetryControls key={site} label="此网站的解析重试" inheritLabel="沿用全局设置" value={retry}
       inherited={value.extractorRetry} onChange={updateRetry} />}
-    {site === 'youtube.com' && <label htmlFor="youtube-metadata-language">YouTube 标题与简介语言
+    {site === 'youtube.com' && !focus && <label htmlFor="youtube-metadata-language">YouTube 标题与简介语言
       <select id="youtube-metadata-language" value={value.youtubeMetadataLanguage ?? ''}
         onChange={event => {
           const language = event.currentTarget.value as YoutubeMetadataLanguage | ''
@@ -423,7 +428,7 @@ function WebsiteSettings({ value, onChange, initialLoginSite = '' }: Props) {
       </select>
       <span className="connection-hint">优先使用 YouTube 提供的该语种标题和简介。自定义的 youtube:lang 优先。</span>
     </label>}
-    {site && <details className="website-extractor-arguments" key={site}>
+    {site && !focus && <details className="website-extractor-arguments" key={site}>
       <summary>高级解析参数</summary>
       <label>自定义提取器参数
         <textarea rows={3} maxLength={8192} autoCapitalize="off" autoComplete="off" spellCheck={false}
@@ -433,17 +438,18 @@ function WebsiteSettings({ value, onChange, initialLoginSite = '' }: Props) {
       </label>
       <p className="connection-hint">每行填写一个提取器，多个参数用分号分隔。清空后恢复默认。保存后用于此网站的新请求。</p>
     </details>}
-    <p className="connection-hint">按来源网站应用连接和登录设置，用于解析、搜索、下载计划、订阅和下载。</p>
-    {browser && browser !== 'safari' && <label>浏览器配置名称
+    {!focus && <p className="connection-hint">按来源网站应用连接和登录设置，用于解析、搜索、下载计划、订阅和下载。</p>}
+    {focus === 'login' && browser && <p className="connection-hint">请先在所选浏览器登录这个网站。</p>}
+    {focus !== 'network' && browser && browser !== 'safari' && <label>浏览器配置名称
       <input placeholder="留空自动选择" autoComplete="off" maxLength={255} value={profile ?? ''}
         onChange={event => update({ mode: 'browser', browser, profile: event.currentTarget.value || undefined })} />
     </label>}
-    {(file || netrc) && <div className="connection-cookie-file">
+    {focus !== 'network' && (file || netrc) && <div className="connection-cookie-file">
       <span title={file ?? undefined}>{(file ?? netrc)?.split(/[\\/]/).pop()}</span>
       <button type="button" className="secondary-button" onClick={() => void chooseLoginFile(netrc ? 'netrc' : 'file')}>更换文件</button>
     </div>}
-    {netrc && <p className="connection-hint">适用于支持账号登录的提取器。按提取器的 machine 名称填写文件，Vimeo 使用 vimeo。设置只保存文件路径。</p>}
-    {adding ? <div className="connection-auth">
+    {focus !== 'network' && netrc && <p className="connection-hint">适用于支持账号登录的提取器。按提取器的 machine 名称填写文件，Vimeo 使用 vimeo。设置只保存文件路径。</p>}
+    {!focus && (adding ? <div className="connection-auth">
       <label>网站域名或链接
         <input value={siteInput} placeholder="example.com" autoComplete="off" onChange={event => setSiteInput(event.currentTarget.value)}
           onKeyDown={event => {
@@ -457,7 +463,7 @@ function WebsiteSettings({ value, onChange, initialLoginSite = '' }: Props) {
         <button type="button" className="secondary-button" disabled={!siteInput.trim()} onClick={() => void selectOtherSite()}>选择网站</button>
         <button type="button" className="media-link-button" onClick={() => { setAdding(false); setError('') }}>取消</button>
       </div>
-    </div> : <button type="button" className="media-link-button connection-add-site" onClick={() => setAdding(true)}>添加其他网站</button>}
+    </div> : <button type="button" className="media-link-button connection-add-site" onClick={() => setAdding(true)}>添加其他网站</button>)}
     {error && <p className="dialog-error" role="alert">{error}</p>}
   </fieldset>
 }

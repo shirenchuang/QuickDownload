@@ -418,6 +418,34 @@ pub enum SiteNetwork {
     Proxy { url: String },
 }
 
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub(crate) enum WebsiteSetting {
+    Login { value: Option<SiteLogin> },
+    Network { value: Option<SiteNetwork> },
+}
+
+impl WebsiteSetting {
+    pub(crate) fn apply(self, connection: &mut Connection, site: String) {
+        match self {
+            Self::Login { value: Some(login) } => {
+                connection.site_logins.insert(site, login);
+            }
+            Self::Login { value: None } => {
+                connection.site_logins.remove(&site);
+            }
+            Self::Network {
+                value: Some(network),
+            } => {
+                connection.site_networks.insert(site, network);
+            }
+            Self::Network { value: None } => {
+                connection.site_networks.remove(&site);
+            }
+        }
+    }
+}
+
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct SiteRequestHeaders {

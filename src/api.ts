@@ -1,6 +1,6 @@
 import { Channel, invoke } from '@tauri-apps/api/core'
 import type { AdvancedOptions } from './advanced'
-import type { Connection, DownloadTransfer } from './connection'
+import type { Connection, DownloadTransfer, WebsiteSetting } from './connection'
 import type { TranscriptionLanguage, TranscriptionQuality, TranscriptionSettingsValue, TranscriptionSetup } from './transcription'
 import type { SizeLimits, SizeResult } from './size-limits'
 import type { AudioFormat, LoudnessTarget } from './audio-formats'
@@ -698,6 +698,7 @@ export const api = {
     invoke<number | null>('export_download_presets', { presets }),
   analyze: (urls: string[], positions?: number[]) => invoke<LinkAnalysis>('analyze_links', { urls, positions }),
   resolveLoginSite: (url: string) => invoke<string>('resolve_login_site', { url }),
+  saveWebsiteSetting: (site: string, setting: WebsiteSetting) => invoke<void>('save_website_setting', { site, setting }),
   openSourcePage: (url: string) => invoke<void>('open_source_page', { url }),
   batchMediaDetails: (items: MediaItem[]) =>
     invoke<MediaDetailsReport>('batch_media_details', { items }),

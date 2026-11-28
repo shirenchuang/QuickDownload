@@ -797,6 +797,15 @@ fn save_settings(queue: State<'_, Queue>, settings: Settings) -> Result<(), Stri
 }
 
 #[tauri::command]
+fn save_website_setting(
+    queue: State<'_, Queue>,
+    site: String,
+    setting: connection::WebsiteSetting,
+) -> Result<(), String> {
+    queue.save_website_setting(&site, setting)
+}
+
+#[tauri::command]
 fn reveal_task(app: AppHandle, queue: State<'_, Queue>, id: String) -> Result<(), String> {
     let path = queue.output_path(&id)?;
     if path.is_dir() {
@@ -1813,6 +1822,7 @@ fn main() {
             set_prevent_idle_sleep,
             resume_download_batch,
             save_settings,
+            save_website_setting,
             transcription_setup::transcription_setup,
             transcription_setup::apply_transcription_settings,
             transcription_setup::install_transcription_model,

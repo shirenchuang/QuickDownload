@@ -16,6 +16,7 @@ export type SiteLogin = { mode: 'anonymous' } |
   { mode: 'file'; path: string } |
   { mode: 'netrc'; path: string }
 export type SiteNetwork = { mode: 'system' } | { mode: 'direct' } | { mode: 'proxy'; url: string }
+export type WebsiteSetting = { kind: 'login'; value: SiteLogin | null } | { kind: 'network'; value: SiteNetwork | null }
 export type SiteRequestHeaders = { referer?: string; userAgent?: string }
 export type IpFamily = 'automatic' | 'ipv4' | 'ipv6'
 

@@ -1026,6 +1026,23 @@ impl Queue {
         Ok(())
     }
 
+    pub(crate) fn save_website_setting(
+        &self,
+        site: &str,
+        setting: crate::connection::WebsiteSetting,
+    ) -> Result<(), String> {
+        let site = crate::connection::login_site(site).ok_or("无法识别此网站的域名。")?;
+        {
+            let mut runtime = self.state.lock().expect("queue lock");
+            let mut next = runtime.snapshot.clone();
+            setting.apply(&mut next.settings.connection, site);
+            next.settings.connection.validate()?;
+            runtime.commit(next)?;
+        }
+        self.kick();
+        Ok(())
+    }
+
     pub(crate) fn set_transcription_settings(
         &self,
         settings: crate::transcription::TranscriptionSettings,
@@ -3443,6 +3460,60 @@ fn publish_in_queue(
 mod tests {
     use super::*;
     use crate::{model::Subtitle, smoke::options};
+
+    #[test]
+    fn website_recovery_updates_one_setting_and_preserves_the_rest() {
+        use crate::connection::WebsiteSetting;
+        use serde_json::{json, to_value};
+
+        let temp = tempfile::tempdir().unwrap();
+        let queue = paused_queue(temp.path());
+        let tools = queue.tools.clone();
+        let initial = queue.settings();
+        let deserialize = |value| serde_json::from_value::<WebsiteSetting>(value).unwrap();
+        queue
+            .save_website_setting(
+                "https://www.youtube.com/watch?v=fixture",
+                deserialize(json!({"kind": "login", "value": {"mode": "anonymous"}})),
+            )
+            .unwrap();
+        queue
+            .save_website_setting(
+                "youtube.com",
+                deserialize(json!({"kind": "network", "value": {"mode": "direct"}})),
+            )
+            .unwrap();
+        queue
+            .save_website_setting(
+                "bilibili.com",
+                deserialize(
+                    json!({"kind": "login", "value": {"mode": "browser", "browser": "chrome"}}),
+                ),
+            )
+            .unwrap();
+        queue
+            .save_website_setting(
+                "youtube.com",
+                deserialize(json!({"kind": "login", "value": null})),
+            )
+            .unwrap();
+        assert!(queue
+            .save_website_setting(
+                "youtube.com",
+                deserialize(
+                    json!({"kind": "network", "value": {"mode": "proxy", "url": "invalid"}})
+                ),
+            )
+            .is_err());
+        drop(queue);
+
+        let mut expected = to_value(&initial).unwrap();
+        expected["connection"]["siteNetworks"] = json!({"youtube.com": {"mode": "direct"}});
+        expected["connection"]["siteLogins"] =
+            json!({"bilibili.com": {"mode": "browser", "browser": "chrome"}});
+        let reopened = Queue::open(&temp.path().join("queue.sqlite3"), initial, tools).unwrap();
+        assert_eq!(to_value(reopened.settings()).unwrap(), expected);
+    }
 
     #[test]
     fn download_draft_reopens_and_clears_without_creating_queue_tasks() {

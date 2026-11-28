@@ -11,7 +11,7 @@ type Props = {
   retrying: readonly number[]
   onRetry: (failures: LinkFailure[]) => void
   onOpen: (url: string) => void
-  onSettings: (url: string | null) => void
+  onSettings: (url: string, failure: LinkFailure) => void
   onExtension: () => void
   onWeChat: (url: string, failure: LinkFailure) => void
   onCheckSite: (url: string, failure: LinkFailure) => void
@@ -72,8 +72,8 @@ export function AnalysisFailures({ failures, urls, disabled, retrying, onRetry, 
           })
         }
         if (creator) actions.push({ key: 'extension', icon: 'settings', label: '浏览器扩展设置', run: onExtension })
-        if (failure.loginSettings) actions.push({
-          key: 'login', icon: 'settings', label: '设置网站登录状态', run: () => onSettings(url),
+        if (failure.loginSettings && url) actions.push({
+          key: 'login', icon: 'settings', label: '设置网站登录状态', run: () => onSettings(url, failure), disabled,
         })
         const next = cooling ? undefined : until !== undefined ? 'retry' :
           failure.passwordRequired ? 'password' : wechatShare ? 'wechat' : failure.loginSettings ? 'login' :
