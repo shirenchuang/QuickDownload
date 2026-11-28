@@ -66,3 +66,7 @@ qd_yt --no-playlist --no-overwrites --max-filesize 2M --windows-filenames \
 - 0.11 macOS 开发构建使用「全部平台」搜索 `Blender Studio`，每个平台请求最多 10 条。实测 YouTube 和 SoundCloud 各返回 10 条，哔哩哔哩返回 HTTP 412。界面分别显示三个来源状态，并可继续查看和筛选全部 20 条有效结果。 [跨平台搜索实现与测试](../src-tauri/src/engine.rs)
 - 0.22 用随附引擎复查用户报告的链接。抖音 [精选页链接](https://www.douyin.com/jingxuan?modal_id=7687104957715156287) 转成 [视频详情页](https://www.douyin.com/video/7687104957715156287) 后进入 Douyin 提取器并识别 ID。无 Cookies 时详情请求返回 HTTP 403，提取器提示需要当前 Cookies。[YouTube 样本](https://www.youtube.com/watch?v=5eON_8rgKzk) 在解析阶段返回 HTTP 429，随后要求在浏览器确认身份。两项的单条解析提示可打开浏览器和网站登录设置。 [解析错误处理](../src-tauri/src/engine.rs)
 - 0.47.0 随附引擎在同一网络无 Cookies 复测这两个链接。抖音已识别视频 ID，详情请求仍返回 HTTP 403 并要求 Cookies。YouTube 仍返回 HTTP 429 并要求确认身份。界面使用模拟响应验证了打开抖音详情页、保存网站登录状态后重试、YouTube 等待结束后恢复重试，以及默认合并分离音视频轨的队列参数。 [下载选项](../src/MediaDetails.tsx)
+
+## yt-dlp 2026.11.23 复测
+
+2026-11-29（北京时间），Apple Silicon。使用新版官方归档、现有随附的 Deno 和 FFmpeg、临时解析缓存及默认网络，无登录状态。哔哩哔哩 `BV13x41117TL` 返回 11 个格式，The Changelog RSS 按 `1,3,5` 返回 3 个条目。此前报告的 YouTube 视频仍返回 HTTP 429 并要求确认身份。用新版引擎执行本地媒体回归，9 项通过，覆盖分离轨道合并、软字幕 MP4 和任务重开。 [官方发布说明](https://github.com/yt-dlp/yt-dlp/releases/tag/2026.11.23)
