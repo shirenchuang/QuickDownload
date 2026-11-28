@@ -86,10 +86,10 @@ function Invoke-Button($process, [string]$name) {
 $applicationProcess = $null
 try {
     $applicationProcess = Start-TestApp
-    $link = Wait-Control $applicationProcess '视频链接' ([System.Windows.Automation.ControlType]::Edit)
+    $link = Wait-Control $applicationProcess '媒体链接' ([System.Windows.Automation.ControlType]::Edit)
     $link.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($fixtureUrl)
     Invoke-Button $applicationProcess '解析链接'
-    Invoke-Button $applicationProcess '加入队列'
+    Invoke-Button $applicationProcess '下载视频'
     Invoke-Button $applicationProcess '历史记录'
     $null = Wait-Control $applicationProcess '查看文件 fixture' ([System.Windows.Automation.ControlType]::Button)
 
