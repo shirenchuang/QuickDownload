@@ -56,8 +56,8 @@ struct PlanRow {
     files: Vec<PlannedFile>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     sidecars: Vec<PlannedSidecar>,
-    source_bytes: Option<u64>,
-    approximate: bool,
+    #[serde(flatten)]
+    source_size: SourceSize,
     source_id: Option<String>,
     format_ids: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -79,8 +79,7 @@ impl PlanRow {
             key,
             files: Vec::new(),
             sidecars: Vec::new(),
-            source_bytes: None,
-            approximate: false,
+            source_size: SourceSize::default(),
             source_id: None,
             format_ids: Vec::new(),
             tracks: Vec::new(),
@@ -91,6 +90,15 @@ impl PlanRow {
             rate_limited_until: None,
         }
     }
+}
+
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SourceSize {
+    source_bytes: Option<u64>,
+    approximate: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    source_size_incomplete: bool,
 }
 
 #[derive(Serialize)]
@@ -769,26 +777,25 @@ fn summarize(
     if options.wants_pack_audio() {
         warnings.push("独立音轨从最终视频导出，文件数量、名称与大小在处理后确认。");
     }
-    let (source_bytes, approximate) = if !includes_media {
-        (None, false)
+    let source_size = if !includes_media {
+        SourceSize::default()
     } else if options.has_clips() || options.advanced.chapter_filter().is_some() {
         warnings.push("截取时的源大小取决于切点和媒体协议。");
-        (None, false)
+        SourceSize::default()
     } else if !options.hls_sections.is_empty() {
         warnings.push("各 HLS 分段的大小会在实际下载时确认。");
-        (None, false)
+        SourceSize::default()
     } else if source_id.is_some() {
         source_size(&tracks)
     } else {
-        (None, false)
+        SourceSize::default()
     };
     processing.extend(extras);
     PlanRow {
         key,
         files,
         sidecars,
-        source_bytes,
-        approximate,
+        source_size,
         source_id,
         format_ids,
         tracks: track_details,
@@ -804,8 +811,9 @@ fn safe_identifier(id: &str) -> bool {
     !id.is_empty() && id.len() <= 120 && !id.chars().any(char::is_control)
 }
 
-fn source_size(tracks: &[&SourceTrack]) -> (Option<u64>, bool) {
-    let mut estimate = false;
+fn source_size(tracks: &[&SourceTrack]) -> SourceSize {
+    let mut approximate = false;
+    let mut incomplete = false;
     let bytes = tracks
         .iter()
         .try_fold(0_u64, |total, track| {
@@ -813,24 +821,31 @@ fn source_size(tracks: &[&SourceTrack]) -> (Option<u64>, bool) {
                 .filesize
                 .as_ref()
                 .and_then(Number::as_u64)
-                .filter(|size| *size > 0);
-            let size = match exact {
-                Some(bytes) => bytes,
-                None => {
-                    estimate = true;
-                    let approximation = track.filesize_approx.as_ref()?.as_f64()?;
-                    if !(1.0..=MAX_SAFE_BYTES as f64).contains(&approximation) {
-                        return None;
-                    }
-                    approximation.round() as u64
-                }
+                .filter(|size| (1..=MAX_SAFE_BYTES).contains(size));
+            let size = if let Some(bytes) = exact {
+                bytes
+            } else if let Some(estimate) = track
+                .filesize_approx
+                .as_ref()
+                .and_then(Number::as_f64)
+                .filter(|value| (1.0..=MAX_SAFE_BYTES as f64).contains(value))
+            {
+                approximate = true;
+                estimate.round() as u64
+            } else {
+                incomplete = true;
+                return Some(total);
             };
             total
                 .checked_add(size)
                 .filter(|value| *value <= MAX_SAFE_BYTES)
         })
         .filter(|bytes| *bytes > 0);
-    (bytes, bytes.is_some() && estimate)
+    SourceSize {
+        source_bytes: bytes,
+        approximate: bytes.is_some() && approximate,
+        source_size_incomplete: bytes.is_some() && incomplete,
+    }
 }
 
 fn source_filename_parts(media: &SelectedMedia) -> Option<(&str, &str)> {
@@ -902,8 +917,9 @@ mod tests {
         let exact =
             selection(json!([{"format_id":"v","filesize":1000}, {"format_id":"a","filesize":300}]));
         let exact = summarize("test".into(), &options, &[exact], false, false);
-        assert_eq!(exact.source_bytes, Some(1300));
-        assert!(!exact.approximate);
+        assert_eq!(exact.source_size.source_bytes, Some(1300));
+        assert!(!exact.source_size.approximate);
+        assert!(!exact.source_size.source_size_incomplete);
         assert_eq!(exact.files[0].bytes, None);
         assert_eq!(exact.format_ids, ["v", "a"]);
         assert_eq!(exact.source_id.as_deref(), Some("test"));
@@ -914,14 +930,29 @@ mod tests {
             {"format_id":"v","filesize":1000}
         ]));
         let mixed = summarize("test".into(), &options, &[mixed], true, false);
-        assert_eq!(mixed.source_bytes, Some(1301));
-        assert!(mixed.approximate);
+        assert_eq!(mixed.source_size.source_bytes, Some(1301));
+        assert!(mixed.source_size.approximate);
+        assert!(!mixed.source_size.source_size_incomplete);
         assert!(mixed.warning.unwrap().contains("可下载性"));
 
-        let partial = selection(json!([{"format_id":"v","filesize":1000}, {"format_id":"a"}]));
-        let partial = summarize("test".into(), &options, &[partial], false, false);
-        assert_eq!(partial.source_bytes, None);
-        assert!(!partial.approximate);
+        let partial = |track: serde_json::Value| {
+            let selected = selection(json!([{"format_id":"a"}, track]));
+            let row = summarize("test".into(), &options, &[selected], false, false);
+            serde_json::to_value(row).unwrap()
+        };
+        let exact_partial = partial(json!({"format_id":"v","filesize":1000}));
+        assert_eq!(exact_partial["sourceBytes"], 1000);
+        assert_eq!(exact_partial["approximate"], false);
+        assert_eq!(exact_partial["sourceSizeIncomplete"], true);
+
+        let approx_partial = partial(json!({"format_id":"v","filesize_approx":1300.7}));
+        assert_eq!(approx_partial["sourceBytes"], 1301);
+        assert_eq!(approx_partial["approximate"], true);
+        assert_eq!(approx_partial["sourceSizeIncomplete"], true);
+
+        let unknown = partial(json!({"format_id":"v","filesize":0,"filesize_approx":-1}));
+        assert!(unknown["sourceBytes"].is_null());
+        assert!(unknown.get("sourceSizeIncomplete").is_none());
     }
 
     #[test]
@@ -1025,7 +1056,7 @@ mod tests {
             false,
         );
         assert!(outcome.files.is_empty());
-        assert_eq!(outcome.source_bytes, None);
+        assert_eq!(outcome.source_size.source_bytes, None);
         let outcome = summarize(
             "test".into(),
             &options,
@@ -1034,7 +1065,7 @@ mod tests {
             false,
         );
         assert!(outcome.files.is_empty());
-        assert_eq!(outcome.source_bytes, Some(1000));
+        assert_eq!(outcome.source_size.source_bytes, Some(1000));
 
         options.mode = Mode::Audio;
         options.audio_format = "original".into();

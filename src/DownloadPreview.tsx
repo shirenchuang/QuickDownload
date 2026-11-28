@@ -21,7 +21,7 @@ import { formatDuration, Icon, Modal, Platform } from './ui'
 import { videoCodecLabels } from './video-codecs'
 import { loudnessLabels, activeAudioLoudness } from './audio-formats'
 import { fpsLabel, videoPictureLabel } from './video-picture'
-import { storageGroups, storageLabel, storageNeedsAttention } from './download-storage'
+import { storageCoverage, storageGroups, storageLabel, storageNeedsAttention } from './download-storage'
 import { automaticTranscriptionOutputs } from './transcription'
 import { TaskPages } from './TaskPages'
 import './download-preview.css'
@@ -120,7 +120,9 @@ function PlannedFiles({ row }: { row: SimulatedPlanRow }) {
       {row.tracks.map(track => <li key={track.id}>{trackDescription(track)}</li>)}
     </ul> : row.formatIds.length > 0 && <p>格式 ID {row.formatIds.join(' + ')}</p>}
     {row.subtitleFormats?.length ? <p>选中的来源字幕格式 · {row.subtitleFormats.map(format => format.toUpperCase()).join(' / ')}</p> : null}
-    {row.sourceBytes !== null ? <p>源媒体大小 {row.approximate ? '约 ' : ''}{formatSize(row.sourceBytes)}</p>
+    {row.sourceBytes !== null ? <p>{row.sourceSizeIncomplete ? '已知轨道大小' : '源媒体大小'}{' '}
+      {row.approximate ? '约 ' : ''}{formatSize(row.sourceBytes)}
+      {row.sourceSizeIncomplete && '，其余轨道大小未知。'}</p>
       : row.formatIds.length > 0 && <p>源媒体大小未知</p>}
     {row.warning && <p className="download-plan-warning">{row.warning}</p>}
     {row.rateLimitedUntil !== undefined && <p className="download-plan-warning">最早可重试时间{' '}
@@ -235,20 +237,20 @@ export default function DownloadPreview({ draft, defaultDestination, onClose, on
   const mediaTags = draft.options.advanced?.mediaTags
   const tagByCollection = draft.options.advanced?.tagByCollection
   const reviewedMedia = checkedRows.filter(row => !row.filtered && !missingPlanDetails(row))
-  const knownSizes = reviewedMedia.filter(row => row.sourceBytes !== null)
   const processingCount = reviewedMedia.filter(row => row.processing?.some(step => encodingSteps.has(step))).length
   const filteredKeys = new Set(checkedRows.filter(row => row.filtered).map(row => row.key))
   const excluded = omitFiltered && !mergeRequested ? filteredKeys : undefined
-  const targets = rows
-    .filter(row => (duplicateOnly || (!row.duplicate && !row.archived)) && !filteredKeys.has(row.key))
-    .map(row => ({ directory: row.destination, detail: simulatedRows.get(row.key) }))
-  if (merge) targets.push({ directory: merge.destination, detail: undefined })
-  const storage = loading ? [] : storageGroups(plan?.storage ?? [], targets)
   const exportItems = excluded?.size ? draft.items.filter(item => !excluded.has(mediaIdentity(item))) : draft.items
   const toEnqueue = (duplicateOnly ? duplicates : ready) - (excluded?.size ?? 0)
   const stopOnFiltered = draft.preferences.batchStopOnFiltered === true && toEnqueue > 1
   const firstBoundary = rows.findIndex((row, index) => index === firstArchive ||
     (stopOnFiltered && filteredKeys.has(row.key) && !excluded?.has(row.key)))
+  const targets = rows
+    .filter((row, index) => (firstBoundary < 0 || index < firstBoundary) &&
+      (duplicateOnly || (!row.duplicate && !row.archived)) && !filteredKeys.has(row.key))
+    .map(row => ({ directory: row.destination, includesMedia, detail: simulatedRows.get(row.key) }))
+  if (merge) targets.push({ directory: merge.destination, includesMedia: false, detail: undefined })
+  const storage = loading ? [] : storageGroups(plan?.storage ?? [], targets)
   const reviewLabel = simulationRun ? '正在核对…' : !checkedRows.length ?
     (selectionRules.length ? '核对筛选和文件' : '核对成品与处理方式') : pendingReview.length ?
       `核对下一批 · ${Math.min(pendingReview.length, simulationPageSize)} 项` :
@@ -378,6 +380,7 @@ export default function DownloadPreview({ draft, defaultDestination, onClose, on
       sidecars: detail?.sidecars?.map(file => `${sidecarDescription(file)} · ${file.name}`),
       tracks, processing: detail?.processing?.map(step => processingLabels[step]),
       sourceBytes: detail?.sourceBytes, approximate: detail?.approximate,
+      sourceSizeIncomplete: detail?.sourceSizeIncomplete,
       rateLimitedUntil: detail?.rateLimitedUntil, warning: detail?.warning,
     }
   }
@@ -432,11 +435,16 @@ export default function DownloadPreview({ draft, defaultDestination, onClose, on
           }}>刷新可用空间</button>}
       </div>
       {storage.length > 0 && <ul className="download-plan-storage" aria-label="保存位置检查">
-        {storage.map(group => <li key={group.path} data-warning={storageNeedsAttention(group.storage) || group.mayRunOut}>
-          {storage.length > 1 && <span className="download-plan-path" title={group.path}>{group.path}</span>}
-          <span>{storageLabel(group.storage)}</span>
-          {group.mayRunOut && <p>已核对的 {group.count} 项源文件{group.approximate ? '约' : '合计'} {formatSize(group.sourceBytes)}，空间可能不足。</p>}
-        </li>)}
+        {storage.map(group => {
+          const coverage = storageCoverage(group)
+          return <li key={group.path} data-warning={storageNeedsAttention(group.storage) || group.mayRunOut}>
+            {storage.length > 1 && <span className="download-plan-path" title={group.path}>{group.path}</span>}
+            <span>{storageLabel(group.storage)}</span>
+            {group.sourceBytes > 0 && <p>已知源文件{group.approximate ? '约' : '合计'} {formatSize(group.sourceBytes)}
+              {group.mayRunOut && '，空间可能不足。'}</p>}
+            {coverage && <span>{coverage}</span>}
+          </li>
+        })}
       </ul>}
     </div>
     {restored && <div className="download-plan-restored">
@@ -547,10 +555,8 @@ export default function DownloadPreview({ draft, defaultDestination, onClose, on
         <p className="detail-text" role="status">
           已查询 {checkedRows.length} / {reviewItems.length} 项。
           {incomplete.length > 0 && `${incomplete.length} 项未取得详情。`}
-          {knownSizes.length > 0 && `${knownSizes.length} 项的已知源大小合计 ${knownSizes.some(row => row.approximate) ? '约 ' : ''}${formatSize(knownSizes.reduce((total, row) => total + (row.sourceBytes ?? 0), 0))}。`}
-          {includesMedia && reviewedMedia.length > knownSizes.length && `${reviewedMedia.length - knownSizes.length} 项源大小未知。`}
           {rows.length > 1 && processingCount > 0 && `${processingCount} 项涉及转码、精确截取或转写。`}
-          {includesMedia && '成品大小在处理后确定。'}
+          {includesMedia && '成品大小在处理后确定。合并、转码及临时文件可能需要额外空间。'}
         </p>
         {incomplete.length > 0 && <button className="media-link-button" type="button" disabled={!canReorder || !readyToRetry.length}
           onClick={() => void simulate(readyToRetry, readyToRetry.length > simulationPageSize)}>
