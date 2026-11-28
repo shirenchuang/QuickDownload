@@ -1375,8 +1375,8 @@ export function App() {
               </div>}
               <AnalysisFailures failures={failures} urls={analysisInputs} retrying={retryingLinks}
                 disabled={analyzing || enqueueing || loadingPlaylist !== null} onRetry={entries => void retryLinks(entries)}
-                onOpen={url => void openSourcePage(url)} onSettings={(url, failure) => setWebsiteRecovery({
-                  target: 'link', url, field: 'login', label: analysisInputs.length === 1 ? '当前链接' : `第 ${failure.position} 条链接`,
+                onOpen={url => void openSourcePage(url)} onSettings={(url, failure, field) => setWebsiteRecovery({
+                  target: 'link', url, field, label: analysisInputs.length === 1 ? '当前链接' : `第 ${failure.position} 条链接`,
                   revision: analysisRevision.current, position: failure.position,
                 })}
                 onExtension={() => { setFocusSettings('extension'); setView('settings') }}

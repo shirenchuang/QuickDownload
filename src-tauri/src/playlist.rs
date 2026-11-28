@@ -177,6 +177,8 @@ pub struct LinkFailure {
     pub message: String,
     pub login_settings: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub network_settings: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub password_required: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resolved_url: Option<String>,
@@ -190,10 +192,17 @@ impl LinkFailure {
         message: impl Into<String>,
         rate_limited_until: Option<u64>,
     ) -> Self {
+        use crate::diagnostics::{website_recovery, WebsiteRecovery};
+
         let message = message.into();
+        let recovery = website_recovery(&message);
+        let network_settings =
+            recovery == Some(WebsiteRecovery::Network) && rate_limited_until.is_none();
         Self {
             position,
-            login_settings: message.contains("「设置 → 网络与登录」"),
+            login_settings: recovery == Some(WebsiteRecovery::Login)
+                || (!network_settings && message.contains("「设置 → 网络与登录」")),
+            network_settings,
             password_required: crate::video_password::needs_password(&message),
             message,
             resolved_url: None,

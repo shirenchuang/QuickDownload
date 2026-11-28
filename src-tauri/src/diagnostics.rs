@@ -76,7 +76,21 @@ enum IssueKind {
     Unknown,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WebsiteRecovery {
+    Login,
+    Network,
+}
+
 impl IssueKind {
+    fn website_recovery(self) -> Option<WebsiteRecovery> {
+        match self {
+            Self::Login | Self::BrowserCookies => Some(WebsiteRecovery::Login),
+            Self::Proxy | Self::Network | Self::Timeout => Some(WebsiteRecovery::Network),
+            _ => None,
+        }
+    }
+
     fn advice(self) -> (&'static str, &'static str) {
         match self {
             Self::RemovalWholeVideo => (
@@ -581,6 +595,23 @@ impl Issue {
     }
 }
 
+pub(crate) fn website_recovery(message: &str) -> Option<WebsiteRecovery> {
+    Issue::from_message(message).kind.website_recovery()
+}
+
+pub(crate) fn website_recovery_hint(message: &str) -> Option<&'static str> {
+    Some(match Issue::from_message(message).kind {
+        IssueKind::Login => "网站要求登录。请选择能在浏览器播放此内容的账号。",
+        IssueKind::BrowserCookies => {
+            "无法读取浏览器登录状态。请检查浏览器权限、配置名称，或改用 Cookies 文件。"
+        }
+        IssueKind::Proxy => "代理连接失败。请核对此网站的连接方式和代理地址。",
+        IssueKind::Timeout => "连接超时。请检查网络与代理设置。",
+        IssueKind::Network => "网络连接失败。请确认设备联网，再核对此网站的连接方式。",
+        _ => return None,
+    })
+}
+
 pub(crate) fn network_retry_reason(message: &str) -> Option<crate::network_retry::Reason> {
     use crate::network_retry::Reason;
 
@@ -841,18 +872,13 @@ impl DiagnosticTrace {
             })
             .collect();
         events.push(format!("应用 · 失败 · {}", self.summary()));
+        let website_recovery = self.issue.kind.website_recovery();
         DiagnosticReport {
             summary: self.summary(),
             recovery: self.recovery(),
             events,
-            login_settings: matches!(
-                self.issue.kind,
-                IssueKind::Login | IssueKind::BrowserCookies
-            ),
-            network_settings: matches!(
-                self.issue.kind,
-                IssueKind::Proxy | IssueKind::Network | IssueKind::Timeout
-            ),
+            login_settings: website_recovery == Some(WebsiteRecovery::Login),
+            network_settings: website_recovery == Some(WebsiteRecovery::Network),
             password_required: self.issue.kind == IssueKind::VideoPassword,
             suggestion: RetrySuggestion::for_issue(self.issue.kind),
             retry_edit: None,

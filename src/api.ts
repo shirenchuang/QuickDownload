@@ -107,6 +107,7 @@ export type LinkFailure = {
   position: number
   message: string
   loginSettings: boolean
+  networkSettings?: boolean
   passwordRequired?: boolean
   resolvedUrl?: string
   rateLimitedUntil?: number

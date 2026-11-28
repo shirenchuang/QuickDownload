@@ -2787,6 +2787,91 @@ fn original_exports_keep_the_container_and_copied_audio_packets() {
 
 #[test]
 #[ignore = "requires yt-dlp, FFmpeg, and a running tests/media_fixture.py"]
+fn restores_a_failed_link_through_the_updated_site_connection() {
+    use crate::connection::{Connection, SiteNetwork, WebsiteSetting};
+    use std::{collections::BTreeMap, net::TcpListener};
+
+    tauri::async_runtime::block_on(async {
+        let directory = tempfile::tempdir().unwrap();
+        let resources = PathBuf::from(std::env::var_os("QD_TEST_RESOURCES").unwrap());
+        let base = std::env::var("QD_TEST_BASE_URL").unwrap();
+        let tools = Tools::discover(&resources, directory.path().join("cache"));
+        // The fixture server can forward this name, which is never resolved off-device.
+        let failed_url = "http://proxy-media.invalid/proxied-fixture.mp4".to_owned();
+        let ready_url = format!("{base}/fixture.mp4");
+        let site = crate::connection::login_site(&failed_url).unwrap();
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let closed_proxy = format!("http://{}", listener.local_addr().unwrap());
+        drop(listener);
+        let settings = Settings {
+            destination: directory
+                .path()
+                .join("downloads")
+                .to_string_lossy()
+                .into_owned(),
+            concurrency: 1,
+            connection: Connection {
+                direct: true,
+                site_networks: BTreeMap::from([(
+                    site.clone(),
+                    SiteNetwork::Proxy { url: closed_proxy },
+                )]),
+                ..Default::default()
+            },
+            transcription: Default::default(),
+            folder_by: Default::default(),
+        };
+        let queue = Queue::open(
+            &directory.path().join("queue.sqlite3"),
+            settings,
+            tools.clone(),
+        )
+        .unwrap();
+        let original = tools
+            .analyze_links(
+                vec![ready_url.clone(), failed_url.clone()],
+                None,
+                &queue.settings().connection,
+                Some(&queue),
+            )
+            .await
+            .unwrap();
+        assert_eq!(original.item_positions, [1]);
+        assert_eq!(original.result.items[0].url, ready_url);
+        let [failure] = original.failures.as_slice() else {
+            panic!("expected one failed link")
+        };
+        assert_eq!(failure.position, 2);
+        assert!(failure.network_settings, "{}", failure.message);
+        assert!(!failure.login_settings);
+        assert!(failure.rate_limited_until.is_none());
+
+        queue
+            .save_website_setting(
+                &site,
+                WebsiteSetting::Network {
+                    value: Some(SiteNetwork::Proxy { url: base }),
+                },
+            )
+            .unwrap();
+        let recovered = tools
+            .analyze_links(
+                vec![failed_url.clone()],
+                Some(vec![failure.position]),
+                &queue.settings().connection,
+                Some(&queue),
+            )
+            .await
+            .unwrap();
+        assert!(recovered.failures.is_empty());
+        assert_eq!(recovered.item_positions, [2]);
+        assert_eq!(recovered.result.items[0].url, failed_url);
+        assert!(queue.snapshot().tasks.is_empty());
+    });
+}
+
+#[test]
+#[ignore = "requires yt-dlp, FFmpeg, and a running tests/media_fixture.py"]
 fn native_download_archive_import_export_skip_and_explicit_retry() {
     tauri::async_runtime::block_on(async {
         let directory = tempfile::tempdir().unwrap();
