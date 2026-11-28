@@ -87,9 +87,55 @@ def unpack_source(path, working, root):
     return working / root
 
 
-def build_whisper(path, destination, target, version):
-    working = destination.parent / 'whisper-build'
-    source = unpack_source(path, working, f'whisper.cpp-{version}')
+def install_native_binary(cache, destination, probe_arg, build):
+    if cache is not None and cache.is_file():
+        try:
+            with zipfile.ZipFile(cache) as archive:
+                checksum = archive.getinfo('sha256')
+                binary = archive.getinfo(destination.name)
+                if checksum.file_size != 64 or any(
+                    entry.compress_type != zipfile.ZIP_STORED or entry.flag_bits & 1
+                    for entry in (checksum, binary)
+                ):
+                    raise ValueError('Invalid native cache archive')
+                expected = archive.read(checksum)
+                with archive.open(binary) as source, destination.open('wb') as output:
+                    shutil.copyfileobj(source, output, BUFFER_SIZE)
+            if sha256(destination).encode('ascii') != expected:
+                raise ValueError('Cached binary has a different SHA-256 digest')
+            destination.chmod(0o755)
+            subprocess.run([str(destination), probe_arg], check=True, capture_output=True, timeout=30)
+            print(f'Reused verified native {destination.name}', flush=True)
+            return
+        except (KeyError, ValueError, OSError, zipfile.BadZipFile, subprocess.SubprocessError) as error:
+            destination.unlink(missing_ok=True)
+            print(f'Rebuilding {destination.name} after cache validation failed: {error}', flush=True)
+
+    shutil.copy2(build(), destination)
+    if cache is None:
+        return
+    try:
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix='write-native-', dir=cache.parent) as directory:
+            staged = Path(directory) / cache.name
+            with zipfile.ZipFile(staged, 'w') as archive:
+                archive.write(destination, destination.name)
+                archive.writestr('sha256', sha256(destination))
+            staged.replace(cache)
+    except OSError as error:
+        print(f'Unable to save {destination.name} to the build cache: {error}', flush=True)
+
+
+def native_cache_file(cache, target, asset):
+    image = os.environ.get('ImageVersion')
+    if cache is None or not image:
+        return None
+    context = json.dumps([target, image, asset['sha256'], sha256(Path(__file__))])
+    digest = hashlib.sha256(context.encode('utf-8')).hexdigest()
+    return cache / f'{digest}.zip'
+
+
+def compile_whisper(source, working, target, executable):
     build = working / 'build'
     configure = ['cmake', '-S', str(source), '-B', str(build), '-DCMAKE_BUILD_TYPE=Release',
                  '-DBUILD_SHARED_LIBS=OFF', '-DGGML_NATIVE=OFF', '-DGGML_OPENMP=OFF',
@@ -108,17 +154,24 @@ def build_whisper(path, destination, target, version):
     subprocess.run(configure, check=True, timeout=180)
     subprocess.run(['cmake', '--build', str(build), '--config', 'Release', '--target', 'whisper-cli',
                     '--parallel', '4'], check=True, timeout=900)
-    executable = 'whisper-cli.exe' if target == 'windows-x64' else 'whisper-cli'
     binary = build / 'bin' / executable
     if not binary.is_file():
         binary = build / 'bin' / 'Release' / executable
+    return binary
+
+
+def build_whisper(path, destination, target, version, cache):
+    working = destination.parent / 'whisper-build'
+    source = unpack_source(path, working, f'whisper.cpp-{version}')
+    executable = 'whisper-cli.exe' if target == 'windows-x64' else 'whisper-cli'
     runtime = destination / WHISPER_RUNTIME
     runtime.mkdir()
-    shutil.copy2(binary, runtime / executable)
+    install_native_binary(cache, runtime / executable, '--help',
+                          lambda: compile_whisper(source, working, target, executable))
     shutil.copyfile(source / 'LICENSE', runtime / 'LICENSE.txt')
 
 
-def build_aria2(path, destination, target, version):
+def build_aria2(path, destination, target, version, cache):
     source = unpack_source(path, destination.parent / 'aria2-build', f'aria2-{version}')
     arch = 'arm64' if target == 'macos-arm64' else 'x86_64'
     settings = {'CC': f'clang -arch {arch}', 'CXX': f'clang++ -arch {arch}',
@@ -128,12 +181,15 @@ def build_aria2(path, destination, target, version):
                  '--without-libxml2', '--without-libexpat']
     if host_target() != target:
         configure.extend(['--host', f'{arch}-apple-darwin'])
-    env = {**os.environ, **settings}
-    subprocess.run(configure, cwd=source, env=env, check=True, timeout=180)
-    subprocess.run(['make', '-j', '8'], cwd=source, env=env, check=True, timeout=600)
+    def compile_binary():
+        env = {**os.environ, **settings}
+        subprocess.run(configure, cwd=source, env=env, check=True, timeout=180)
+        subprocess.run(['make', '-j', '8'], cwd=source, env=env, check=True, timeout=600)
+        return source / 'src' / 'aria2c'
+
     runtime = destination / ARIA2_RUNTIME
     runtime.mkdir()
-    shutil.copy2(source / 'src' / 'aria2c', runtime / 'aria2c')
+    install_native_binary(cache, runtime / 'aria2c', '--version', compile_binary)
     shutil.copyfile(source / 'COPYING', runtime / 'COPYING')
     shutil.copyfile(source / 'deps' / 'wslay' / 'COPYING', runtime / 'wslay-COPYING')
     shutil.copyfile(path, runtime / f'aria2-{version}.tar.xz')
@@ -149,12 +205,14 @@ def build_aria2(path, destination, target, version):
     (runtime / 'BUILD.txt').write_text('\n'.join(build_notes) + '\n', encoding='utf-8')
 
 
-def unpack_asset(asset, path, destination, target):
+def unpack_asset(asset, path, destination, target, native_cache):
     if 'whisper_version' in asset:
-        build_whisper(path, destination, target, asset['whisper_version'])
+        build_whisper(path, destination, target, asset['whisper_version'],
+                      native_cache_file(native_cache, target, asset))
         return
     if 'aria2_version' in asset:
-        build_aria2(path, destination, target, asset['aria2_version'])
+        build_aria2(path, destination, target, asset['aria2_version'],
+                    native_cache_file(native_cache, target, asset))
         return
     with zipfile.ZipFile(path) as archive:
         if 'runtime' in asset:
@@ -244,7 +302,7 @@ def install_staged(staged, output, obsolete):
         raise
 
 
-def stage(target, output, cache, media_only=False):
+def stage(target, output, cache, media_only=False, native_cache=None):
     platforms = json.loads((SCRIPTS / 'tools-lock.json').read_text(encoding='utf-8'))
     assets = platforms[target]
     if media_only:
@@ -268,7 +326,7 @@ def stage(target, output, cache, media_only=False):
         temporary = Path(working) / 'staged'
         temporary.mkdir()
         for asset, archive in zip(assets, paths):
-            unpack_asset(asset, archive, temporary, target)
+            unpack_asset(asset, archive, temporary, target, native_cache)
         smoke_check(target, temporary, media_only)
         for notice in (SCRIPTS / 'notices').iterdir():
             shutil.copyfile(notice, temporary / notice.name)
@@ -285,11 +343,13 @@ def main():
     parser.add_argument('--media-only', action='store_true', help='Stage only the tools needed by the media smoke test')
     parser.add_argument('--cache', type=Path,
                         default=Path.home() / '.cache' / 'quickdownload' / 'tool-downloads')
+    parser.add_argument('--native-cache', type=Path, help='Reuse native builds within a GitHub-hosted runner image')
     args = parser.parse_args()
     if args.media_only and args.output.resolve() == BUNDLE.resolve():
         parser.error('--media-only requires a separate --output directory')
     try:
-        stage(args.target or host_target(), args.output, args.cache, media_only=args.media_only)
+        stage(args.target or host_target(), args.output, args.cache, media_only=args.media_only,
+              native_cache=args.native_cache)
     except (ValueError, OSError, subprocess.SubprocessError, zipfile.BadZipFile, tarfile.TarError) as error:
         parser.exit(1, f'Unable to stage download tools: {error}\n')
 

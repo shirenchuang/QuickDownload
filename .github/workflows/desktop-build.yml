@@ -32,6 +32,8 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
@@ -42,12 +44,37 @@ jobs:
 
       - name: Install Rust target
         run: rustup target add ${{ matrix.target }}
+      - name: Identify runner image
+        id: image
+        shell: bash
+        run: printf 'version=%s\n' "${ImageVersion:-}" >> "$GITHUB_OUTPUT"
+      - name: Restore Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+          key: preview-${{ matrix.platform }}-${{ steps.image.outputs.version }}
+          cache-bin: false
+      - name: Restore locked tool archives
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/qd-tool-archives
+          key: qd-tool-archives-v1-${{ matrix.platform }}-${{ hashFiles('scripts/tools-lock.json') }}
+          restore-keys: qd-tool-archives-v1-${{ matrix.platform }}-
+      - name: Restore native tool builds
+        if: steps.image.outputs.version != ''
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/qd-native-tools
+          key: qd-native-tools-v1-${{ matrix.platform }}-${{ steps.image.outputs.version }}-${{ hashFiles('scripts/tools-lock.json', 'scripts/stage-tools.py', '.github/workflows/desktop-build.yml') }}
       - name: Install JavaScript dependencies
         run: npm ci
       - name: Stage verified media tools
-        run: python scripts/stage-tools.py --target ${{ matrix.platform }}
+        run: >-
+          python scripts/stage-tools.py --target ${{ matrix.platform }}
+          --cache "${{ runner.temp }}/qd-tool-archives"
+          --native-cache "${{ runner.temp }}/qd-native-tools"
       - name: Build installer
-        run: npm run tauri -- build --ci --target ${{ matrix.target }} --bundles ${{ matrix.bundle }}
+        run: npm run tauri -- build --ci --target ${{ matrix.target }} --bundles ${{ matrix.bundle }} -- --locked
       - name: Verify the application inside the macOS disk image
         if: runner.os == 'macOS'
         shell: bash

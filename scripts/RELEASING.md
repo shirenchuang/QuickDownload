@@ -6,6 +6,8 @@
 
 macOS 的 aria2c 从锁定的官方源码构建。安装包随附源码、许可证和构建指令，`verify-macos-bundle.py` 同时核对这些文件和可执行文件架构。Windows x64 的应用内安装使用官方 ZIP，并核对程序内固定的文件大小和 SHA-256。
 
+运行 **Desktop installers** 时建议选择 `main`。试用构建会缓存 Rust 依赖、锁定的工具归档和本机构建的 Whisper、aria2c。复用归档时重新校验锁定的 SHA-256。复用本机工具时核对缓存文件并实际启动检查。运行镜像变更或缓存无效时重新构建。正式签名工作流会从锁定源重新准备媒体工具。
+
 ## 公开版本的签名安装包
 
 在 GitHub Actions 从 `main` 手动运行 **Signed desktop installers**，填写已有 Release 的标签，例如 `v0.191.0`。工作流先核对该标签在主分支中的提交，以及前端、Rust 和 Tauri 的版本号。选中 `verify_only` 可单独核对源码，例如在配置签名前验证现有标签。
