@@ -2,7 +2,7 @@ import { useId, useState } from 'react'
 import type { Chapter, ClipRange, MediaFormat, MediaItem } from './api'
 import { ChapterExport } from './ChapterExport'
 import { MAX_CLIP_RANGES } from './clips'
-import { formatDuration, Icon } from './ui'
+import { formatDuration, Icon, qualityLabel } from './ui'
 import { fpsLabel } from './video-picture'
 import './media-details.css'
 
@@ -56,26 +56,73 @@ function uniqueTracks(formats: MediaFormat[]) {
     .map(({ format, conflictingId }) => inspectTrack(format, conflictingId))
 }
 
-export function videoDownloadSummary(item: MediaItem, selector?: string | null, multistreams = false): {
+export function sourceQualityLabel(height: number, item?: MediaItem) {
+  const widths = new Set((item?.formats ?? []).flatMap(format =>
+    format.height === height && !absentCodec(format.videoCodec) && format.width ? [format.width] : []))
+  if (widths.size === 1) {
+    const [width] = widths
+    if (width < height) return `${width}×${height}（竖屏）`
+    if (width === height) return `${width}×${height}（方形）`
+  }
+  if ([...widths].some(width => width <= height)) return `${height} 像素高`
+  return qualityLabel(height)
+}
+
+export function videoDownloadSummary(item: MediaItem, { quality, selector, multistreams = false }: {
+  quality: number | null
+  selector?: string | null
+  multistreams?: boolean
+}): {
   sound: string
   resolution?: string
   warning?: boolean
+  silent?: boolean
+  audioOnly?: boolean
+  higherSoundHeight?: number
 } {
-  const tracks = uniqueTracks(item.formats ?? [])
+  const formats = item.formats ?? []
+  const tracks = uniqueTracks(formats)
   if (selector) {
     const selected = readTrackSelection(tracks, selector, multistreams)
     if (!selected) return { sound: '已指定下载格式，可预览确认画面和声音' }
+    const silent = selected.track.kind === 'video' && !selected.automatic && !selected.audio.length
     return {
       sound: selectedTrackMessage(selected),
       resolution: trackResolution(selected.track.format),
-      warning: selected.track.kind === 'video' && !selected.automatic && !selected.audio.length,
+      warning: silent,
+      silent,
     }
   }
-  const kinds = new Set(tracks.map(track => track.kind))
-  if (kinds.has('video') && kinds.has('audio')) return { sound: '带声音，音视频自动合并' }
-  if (kinds.has('muxed')) return { sound: '视频带声音' }
-  if (kinds.size === 1 && kinds.has('video')) return { sound: '来源只有无声视频', warning: true }
-  if (kinds.size === 1 && kinds.has('audio')) return { sound: '来源仅有音频', warning: true }
+  // The probe returns at most 140 tracks. A full list may have omitted smaller formats or audio.
+  const complete = !item.isFlat && formats.length > 0 && formats.length < 140 &&
+    tracks.every(track => track.kind !== 'unknown' && !track.conflictingId)
+  const hasAudio = tracks.some(track => track.kind === 'audio')
+  const eligible = tracks.filter(track => track.kind !== 'audio' &&
+    (quality === null || track.format.height === null || track.format.height <= quality))
+  const hasSplitVideo = eligible.some(track => track.kind === 'video')
+  const muxed = eligible.filter(track => track.kind === 'muxed')
+  if (hasSplitVideo && hasAudio) {
+    return { sound: muxed.length ? '保留声音，分轨时自动合并' : '带声音，音视频自动合并' }
+  }
+  if (muxed.length) {
+    if (complete && !hasAudio && eligible.every(track => track.format.height)) {
+      const highestSound = Math.max(...muxed.map(track => track.format.height ?? 0))
+      if (eligible.some(track => (track.format.height ?? 0) > highestSound)) {
+        return { sound: `最高有声画质为 ${sourceQualityLabel(highestSound, item)}` }
+      }
+    }
+    return { sound: '视频带声音' }
+  }
+  if (complete && !hasAudio && hasSplitVideo) {
+    const otherSound = tracks.flatMap(track => track.kind === 'muxed' && track.format.height ? [track.format.height] : [])
+    if (otherSound.length) {
+      return { sound: '当前画质只有画面。请选择带声音的画质。', warning: true, higherSoundHeight: Math.min(...otherSound) }
+    }
+    return { sound: '来源只有无声视频', warning: true, silent: true }
+  }
+  if (complete && !item.heights.length && eligible.length === 0 && tracks.every(track => track.kind === 'audio')) {
+    return { sound: '来源仅有音频', warning: true, audioOnly: true }
+  }
   return { sound: '自动保留可用声音' }
 }
 
