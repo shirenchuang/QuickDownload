@@ -99,13 +99,7 @@ fn audio_step(media: &SelectedMedia, options: &DownloadOptions) -> Option<Step> 
     if format == "best" {
         return Some(Step::AudioCheck);
     }
-    let ext = media.ext.as_deref();
-    // yt-dlp skips an already matching target extension before inspecting the codec.
-    let upstream_target = if format == "aiff" { "wav" } else { format };
-    if ext == Some(upstream_target) && format != "aiff" {
-        return None;
-    }
-    if matches!(format, "alac" | "aiff") {
+    if format == "aiff" {
         return Some(Step::AudioEncode);
     }
     let Some(codec) = codec else {
@@ -117,7 +111,7 @@ fn audio_step(media: &SelectedMedia, options: &DownloadOptions) -> Option<Step> 
     };
     if matched {
         let extension = Format::find(format).and_then(|format| format.extension);
-        if audio_only && ext == extension {
+        if audio_only && media.ext.as_deref() == extension {
             None
         } else {
             Some(Step::ExtractAudio)
