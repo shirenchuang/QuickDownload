@@ -691,12 +691,38 @@ pub async fn convert_history_video(
     let tools = queue.tools.refreshed();
     let (ffmpeg, ffprobe) = tools.ffmpeg_tools()?;
     let task = queue.finished_task(&id)?;
-    let source =
-        tauri::async_runtime::spawn_blocking(move || output_inventory::video_file(&task, &name))
-            .await
-            .map_err(|_| "无法核对视频成品。")??;
+    let soft_playback = for_playback
+        && matches!(format, editing_video::ExportFormat::Mp4)
+        && output_inventory::is_transcribed_mkv(&task, &name);
+    let selected = name.clone();
+    let source = tauri::async_runtime::spawn_blocking(move || {
+        output_inventory::video_file(&task, &selected)
+    })
+    .await
+    .map_err(|_| "无法核对视频成品。")??;
     if *cancel.borrow() {
         return Ok(None);
+    }
+    if soft_playback {
+        let result = batch_transcription::compatible_playback_copy(
+            &queue,
+            &id,
+            &name,
+            &source,
+            ffmpeg,
+            ffprobe,
+            &mut cancel,
+        )
+        .await;
+        return match result {
+            Ok(path) => {
+                let receipt = VideoReceipt::from_path(&path);
+                jobs.complete(job_id, path);
+                Ok(Some(receipt))
+            }
+            Err(_) if *cancel.borrow() => Ok(None),
+            Err(error) => Err(error),
+        };
     }
     let title = source
         .file_stem()

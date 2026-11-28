@@ -1043,6 +1043,7 @@ async fn open_task_media(
     original: Option<bool>,
 ) -> Result<PlaybackOutcome, String> {
     let task = queue.finished_task(&id)?;
+    let subtitle_mkv = output_inventory::is_transcribed_mkv(&task, &name);
     let selected = name.clone();
     let (path, kind) = tauri::async_runtime::spawn_blocking(move || {
         output_inventory::review_file(&task, &selected)
@@ -1056,7 +1057,7 @@ async fn open_task_media(
         open_media_path(&app, &path)?;
         return Ok(PlaybackOutcome::Opened);
     }
-    open_with_playback_check(&app, &queue, name, &path).await
+    open_with_playback_check(&app, &queue, name, &path, subtitle_mkv).await
 }
 
 #[tauri::command]
@@ -1073,7 +1074,7 @@ async fn play_completed_task(
     let Some((name, path)) = selection else {
         return Ok(PlaybackOutcome::ChooseFile);
     };
-    open_with_playback_check(&app, &queue, name, &path).await
+    open_with_playback_check(&app, &queue, name, &path, false).await
 }
 
 async fn open_with_playback_check(
@@ -1081,10 +1082,13 @@ async fn open_with_playback_check(
     queue: &Queue,
     name: String,
     path: &Path,
+    subtitle_mkv: bool,
 ) -> Result<PlaybackOutcome, String> {
     let tools = queue.tools.refreshed();
     if let Some(ffprobe) = tools.ffprobe_path() {
-        if let Some(recommendation) = editing_video::playback_recommendation(path, ffprobe).await {
+        if let Some(recommendation) =
+            editing_video::playback_recommendation(path, ffprobe, subtitle_mkv).await
+        {
             return Ok(PlaybackOutcome::Compatibility {
                 name,
                 recommendation,

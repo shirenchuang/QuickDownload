@@ -64,7 +64,7 @@ function ModifiedTime({ seconds }: { seconds?: number }) {
 function transcriptionLabel(file: OutputFile) {
   if (!file.transcription) return
   if (file.kind === 'subtitle') return extensionOf(file.name) === 'TXT' ? '纯文字稿' : '独立字幕文件'
-  if (/ - 软字幕(?: \(\d+\))?\.mkv$/i.test(file.name)) return '软字幕视频 · 播放时可开关字幕'
+  if (/ - 软字幕(?: \(\d+\))*\.(?:mkv|mp4)$/i.test(file.name)) return '软字幕视频 · 播放时可开关字幕'
   if (/ - 硬字幕(?: \(\d+\))?\.mp4$/i.test(file.name)) return '硬字幕视频 · 字幕固定在画面上'
   return '转写视频'
 }

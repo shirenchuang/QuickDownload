@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, message } from './api'
 import type { AutomaticTranscriptionOptions } from './api'
-import { automaticTranscriptionOutputs } from './transcription'
+import { automaticTranscriptionOutputs, softMp4Hint } from './transcription'
 
 export function DownloadTranscriptionOptions({ value, canVideo, ready, disabled, onChange, onSetup, defaultEnabled, onReadyChange }: {
   value?: AutomaticTranscriptionOptions
@@ -76,6 +76,7 @@ export function DownloadTranscriptionOptions({ value, canVideo, ready, disabled,
             {Object.entries(automaticTranscriptionOutputs).filter(([id]) => canVideo || id === value.output ||
               id === 'srt' || id === 'txt').map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select>
+          {value.output === 'softMp4' && <small className="field-hint">{softMp4Hint}</small>}
         </label>
         <label>转写成品语言
           <select value={editingKey || value.translateToChinese ? 'zh' : 'original'} disabled={blocked} onChange={event => {

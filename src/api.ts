@@ -397,7 +397,11 @@ export type OutputFile = {
   review?: 'media' | 'subtitle' | 'source' | 'description' | 'replayChat'
 }
 export type TaskOutputs = { directory: string; files: OutputFile[]; missingPrimary: boolean }
-export type PlaybackCompatibility = { kind: 'compatibility'; name: string; recommendation: 'saveCopy' | 'useCompatiblePlayer' }
+export type PlaybackCompatibility = {
+  kind: 'compatibility'
+  name: string
+  recommendation: 'saveCopy' | 'saveSubtitleCopy' | 'useCompatiblePlayer' | 'preserveSubtitleTracks'
+}
 export type TaskPlayback = { kind: 'opened' } | { kind: 'chooseFile' } | PlaybackCompatibility
 export type DeliveryPreview = { groups: { taskId: string; title: string; files: OutputFile[] }[]; warnings: string[] }
 export type DeliverySelection = Pick<OutputFile, 'name' | 'bytes' | 'modifiedAt'> & { taskId: string }
@@ -507,13 +511,13 @@ export type BatchVideoReceipt = {
 }
 export type EmbeddedSubtitleFormat = 'original' | 'srt' | 'vtt' | 'ass'
 export type TranscriptionFormat = 'srt' | 'vtt' | 'ass' | 'lrc' | 'txt'
-export type AutomaticTranscriptionOptions = { output: 'srt' | 'soft' | 'hard' | 'txt'; translateToChinese: boolean }
+export type AutomaticTranscriptionOptions = { output: 'srt' | 'soft' | 'softMp4' | 'hard' | 'txt'; translateToChinese: boolean }
 export type AutomaticTranscriptionState = { kind: 'running' | 'finished' | 'cancelled' | 'interrupted' } | { kind: 'failed'; error: string }
 export type QueuedTranscriptionTarget = { id: string; expected: AutomaticTranscriptionOptions | null; wasCancelled: boolean }
 export type QueuedTranscriptionResult = { updated: number; unchanged: number; readyNow: number; skipped: { id: string; title: string; reason: string }[] }
 type TranscriptionOutput = { format: TranscriptionFormat; includeTranscript?: boolean; language: TranscriptionLanguage }
 export type BatchTranscriptionOutput = TranscriptionOutput & {
-  video?: 'soft' | 'hard'
+  video?: 'soft' | 'softMp4' | 'hard'
   translateToChinese?: boolean
   audioStream?: number
 }
