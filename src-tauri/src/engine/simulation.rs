@@ -979,6 +979,32 @@ mod tests {
     }
 
     #[test]
+    fn audio_preview_distinguishes_aac_and_alac_in_the_same_m4a_container() {
+        let mut recipe = crate::smoke::options(Mode::Audio);
+        for (codec, target, step) in [
+            (Some("alac"), "m4a", Step::AudioEncode),
+            (Some("mp4a.40.2"), "m4a", Step::Save),
+            (Some("aac"), "alac", Step::AudioEncode),
+            (Some("alac"), "alac", Step::Save),
+            (None, "m4a", Step::AudioCheck),
+            (None, "alac", Step::AudioCheck),
+        ] {
+            let source = serde_json::from_value::<SelectedOutput>(json!({
+                "media": {
+                    "id": "sample", "filename": "sample.m4a", "ext": "m4a",
+                    "protocol": "https", "format_id": "audio", "vcodec": "none", "acodec": codec
+                },
+                "tracks": []
+            }))
+            .unwrap();
+            recipe.audio_format = target.into();
+            let plan = summarize("sample".into(), &recipe, &[source], false, false);
+            assert_eq!(plan.processing, [step], "{codec:?} to {target}");
+            assert_eq!(plan.files[0].name, "sample.m4a");
+        }
+    }
+
+    #[test]
     fn simulation_does_not_guess_live_or_uncertain_postprocessor_paths() {
         let single = |name, status| {
             serde_json::from_value::<SelectedOutput>(json!({
