@@ -88,6 +88,8 @@ struct Row {
     source_bytes: Option<u64>,
     #[serde(default)]
     approximate: bool,
+    #[serde(default)]
+    source_size_incomplete: bool,
     rate_limited_until: Option<u64>,
     warning: Option<String>,
 }
@@ -126,6 +128,8 @@ impl ReviewExport {
                 .source_bytes
                 .filter(|value| *value <= MAX_SAFE_JSON_INTEGER);
             let size_label = match bytes {
+                Some(_) if row.source_size_incomplete && row.approximate => "部分轨道 · 估算",
+                Some(_) if row.source_size_incomplete => "部分轨道 · 已知",
                 Some(_) if row.approximate => "估算",
                 Some(_) => "已知",
                 None if self.includes_media && matches!(row.status, Status::Reviewed) => "未知",
@@ -202,10 +206,13 @@ mod tests {
             }, {
                 "title": "只有格式", "source": "测试来源", "action": "queue", "status": "reviewed",
                 "tracks": ["格式 ID 18"],
+            }, {
+                "title": "分轨估算", "source": "测试来源", "action": "queue", "status": "reviewed",
+                "sourceBytes": 2048, "approximate": true, "sourceSizeIncomplete": true,
             }]
         })).unwrap();
         let (count, bytes) = request.encode().unwrap();
-        assert_eq!(count, 5);
+        assert_eq!(count, 6);
         assert!(bytes.starts_with(b"\xef\xbb\xbf"));
         assert!(bytes.ends_with(b"\r\n"));
         let mut reader = csv::Reader::from_reader(bytes.as_slice());
@@ -219,7 +226,7 @@ mod tests {
                 .unwrap();
             &rows[row][column]
         };
-        assert_eq!(rows.len(), 5);
+        assert_eq!(rows.len(), 6);
         assert_eq!(cell(0, "标题"), "'＝1+1, \"标题\"");
         assert_eq!(cell(0, "选集编号"), "7");
         assert_eq!(cell(0, "预计子目录"), "实验课");
@@ -242,6 +249,8 @@ mod tests {
         assert_eq!(cell(3, "核对状态"), "未核对");
         assert_eq!(cell(3, "大小类型"), "");
         assert_eq!(cell(4, "大小类型"), "未知");
+        assert_eq!(cell(5, "源媒体字节数"), "2048");
+        assert_eq!(cell(5, "大小类型"), "部分轨道 · 估算");
     }
 
     #[test]

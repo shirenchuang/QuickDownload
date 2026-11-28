@@ -323,6 +323,7 @@ export type SimulatedPlanRow = {
   sidecars?: { name: string; kind: 'subtitle' | 'cover' | 'description' | 'infoJson' | 'link' | 'chapters' | 'replayChat' | 'sourceFragments' | 'sourceTracks' | 'conversionSource'; language?: string }[]
   sourceBytes: number | null
   approximate: boolean
+  sourceSizeIncomplete?: boolean
   sourceId: string | null
   formatIds: string[]
   tracks?: {
@@ -371,6 +372,7 @@ export type PlanReviewRow = {
   processing?: string[]
   sourceBytes?: number | null
   approximate?: boolean
+  sourceSizeIncomplete?: boolean
   rateLimitedUntil?: number
   warning?: string | null
 }
