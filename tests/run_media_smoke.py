@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 
 from media_fixture import MediaRequestHandler, smoke_media_files
+from transfer_fixture import TransferHandler
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -17,6 +18,7 @@ SMOKE_TESTS = (
     'batch_import::tests::imports_real_yt_dlp_shortcuts_and_resolves_the_source',
     'smoke::real_media_queue_and_reopen',
     'smoke::automatic_video_selection_keeps_quality_when_remuxing_to_mp4',
+    'queue::pending_move::tests::failed_transfer_resumes_at_the_copied_byte_after_moving',
     'smoke::native_download_archive_import_export_skip_and_explicit_retry',
     'smoke::portable_source_shortcuts_match_the_download_plan_and_open_the_original_source',
     'smoke::restores_a_failed_link_through_the_updated_site_connection',
@@ -39,21 +41,27 @@ def main():
 
     with TemporaryDirectory(prefix='quickdownload-smoke-media-') as directory:
         handler = partial(MediaRequestHandler, directory=directory)
-        with ThreadingHTTPServer(('127.0.0.1', 0), handler) as server:
+        transfer_handler = partial(TransferHandler, directory=directory)
+        address = ('127.0.0.1', 0)
+        with ThreadingHTTPServer(address, handler) as server, ThreadingHTTPServer(address, transfer_handler) as transfer:
             smoke_media_files(Path(directory), server.server_port, str(ffmpeg))
-            server.daemon_threads = False
-            thread = Thread(target=server.serve_forever, daemon=True)
-            thread.start()
+            servers = (server, transfer)
+            threads = [Thread(target=fixture.serve_forever, daemon=True) for fixture in servers]
+            for fixture, thread in zip(servers, threads):
+                fixture.daemon_threads = False
+                thread.start()
             try:
                 env = dict(os.environ, QD_TEST_RESOURCES=str(resources),
-                           QD_TEST_BASE_URL=f'http://127.0.0.1:{server.server_port}')
+                           QD_TEST_BASE_URL=f'http://127.0.0.1:{server.server_port}',
+                           QD_TRANSFER_TEST_BASE_URL=f'http://127.0.0.1:{transfer.server_port}')
                 return subprocess.run(
                     ['cargo', 'test', '--manifest-path', 'src-tauri/Cargo.toml', '--locked', '--',
                      '--ignored', '--exact', *SMOKE_TESTS], cwd=ROOT, env=env,
                 ).returncode
             finally:
-                server.shutdown()
-                thread.join()
+                for fixture, thread in zip(servers, threads):
+                    fixture.shutdown()
+                    thread.join()
 
 
 if __name__ == '__main__':

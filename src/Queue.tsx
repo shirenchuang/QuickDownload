@@ -19,7 +19,7 @@ import { ActionMenu, formatDuration, formatSpeed, Icon, MediaThumbnail, Modal, P
 import { extensionOf, subtitleOutputLabel } from './subtitle-formats'
 import { hlsSectionLabel } from './HlsSections'
 import { mergeModes } from './merge-modes'
-import { belongsToSubscription, canRestartTask, needsTaskAttention } from './task-origin'
+import { belongsToSubscription, canMoveTask, canRestartTask, needsTaskAttention } from './task-origin'
 import { isLiveCandidate } from './live-recording'
 import type { DownloadPreset } from './Presets'
 
@@ -32,7 +32,6 @@ const BatchMediaTags = lazy(() => import('./BatchMediaTags'))
 const HistoryDelivery = lazy(() => import('./HistoryDelivery'))
 const HistoryPlaylist = lazy(() => import('./HistoryPlaylist'))
 const BatchRetryDialog = lazy(() => import('./BatchRetryDialog'))
-const PendingMoveDialog = lazy(() => import('./PendingMoveDialog'))
 const PendingPresetDialog = lazy(() => import('./PendingPresetDialog'))
 const QueuedTranscriptionDialog = lazy(() => import('./QueuedTranscriptionDialog'))
 
@@ -203,12 +202,8 @@ const selectionActions: { kind: QueueSelectionAction['kind']; label: string; mat
   { kind: 'clearSchedule', label: '取消定时', matches: task => task.status === 'waiting' && task.scheduledAt != null },
 ]
 
-function canMoveTask(task: Task) {
-  return (task.status === 'waiting' || task.status === 'paused') && !task.outputPath
-}
-
 function canChangePreset(task: Task) {
-  return canMoveTask(task) && !task.batchMerge && !task.publishPending && task.recordingSeconds == null
+  return task.status !== 'failed' && canMoveTask(task) && !task.batchMerge && !task.publishPending && task.recordingSeconds == null
 }
 
 function canConfigureQueuedTranscription(task: Task) {
@@ -420,7 +415,7 @@ function useCompletionActions(props: Props, options: CompletionProps, media: Tas
 }
 
 export function Queue({ filter, onFilter, query, onQuery, searchRef, onReschedule, downloadBatches, onResumeBatch, batchScope, onBatchScope, intakeActive,
-  subscriptionId, libraryTask, onCloseLibraryTask, onApplySelection, onApplyGuidedRetries, selectionLocked, defaultDestination, onPendingUpdated, presets,
+  subscriptionId, libraryTask, onCloseLibraryTask, onApplySelection, onApplyGuidedRetries, selectionLocked, onMoveTasks, onPendingUpdated, presets,
   transcription, transcriptionAvailable, onTranscriptionConfigured, onPlayError, ...props }:
   Props & SearchProps & CompletionProps & { filter: Filter; onFilter: (filter: Filter) => void; onReschedule: (id: string, at: number) => Promise<void>
     downloadBatches?: Record<string, DownloadBatch>; onResumeBatch: (id: string) => Promise<void>
@@ -429,7 +424,7 @@ export function Queue({ filter, onFilter, query, onQuery, searchRef, onReschedul
     libraryTask?: LibraryTaskMatch; onCloseLibraryTask: () => void;
     onApplySelection: (ids: string[], action: QueueSelectionAction) => Promise<void>
     onApplyGuidedRetries: (requests: GuidedRetryRequest[]) => Promise<GuidedRetryResult>; selectionLocked: boolean;
-    defaultDestination: string; onPendingUpdated: () => Promise<void>; presets: DownloadPreset[]; intakeActive: boolean }) {
+    onMoveTasks: (tasks: Task[]) => void; onPendingUpdated: () => Promise<void>; presets: DownloadPreset[]; intakeActive: boolean }) {
   const [editing, setEditing] = useState<Task | null>(null)
   const [resuming, setResuming] = useState<string>()
   const [selection, setSelection] = useState<Set<string> | null>(null)
@@ -437,7 +432,6 @@ export function Queue({ filter, onFilter, query, onQuery, searchRef, onReschedul
   const [priorityMoves, setPriorityMoves] = useState(0)
   const [scheduleSelection, setScheduleSelection] = useState<{ ids: string[]; time?: number }>()
   const [guidedIds, setGuidedIds] = useState<string[]>()
-  const [movingTasks, setMovingTasks] = useState<Task[]>()
   const [presetTasks, setPresetTasks] = useState<Task[]>()
   const [transcriptionTasks, setTranscriptionTasks] = useState<Task[]>()
   const queued = useMemo(() => props.tasks.filter(task => task.status !== 'done'), [props.tasks])
@@ -561,7 +555,10 @@ export function Queue({ filter, onFilter, query, onQuery, searchRef, onReschedul
         props.onRestart?.(task)
       })} onReveal={props.onReveal} planned={planned} limitedUntil={activeSiteLimit(task)} retry={activeNetworkRetry(task)} batchStopped={stopped}
       pendingMergeInputs={pending(task)} canPrioritize={!taskSelection && firstWaiting?.id !== task.id && canPrioritizeWaiting(task)}
-      onEditSchedule={() => setEditing(task)} onMove={canMoveTask(task) ? () => setMovingTasks([task]) : undefined}
+      onEditSchedule={() => setEditing(task)} onMove={canMoveTask(task) ? () => {
+        if (inLibrary) onCloseLibraryTask()
+        onMoveTasks([task])
+      } : undefined}
       onChangePreset={!taskSelection && canChangePreset(task) ? () => setPresetTasks([task]) : undefined}
       onConfigureTranscription={configureTranscription}
       transcriptionStatus={automaticTranscriptionLabel(task)} onTranscriptionProgress={() => completion.showAutomatic(task.id)}
@@ -621,7 +618,7 @@ export function Queue({ filter, onFilter, query, onQuery, searchRef, onReschedul
             className="secondary-button" disabled={selectionLocked}
             onClick={() => void applySelection(action.kind, action.tasks)}>{action.label} {action.tasks.length} 项</button>)}
           {selectedMovable.length > 0 && <button className="secondary-button" type="button" disabled={selectionLocked}
-            onClick={() => setMovingTasks(selectedMovable)}><Icon name="folder" tiny />更换 {selectedMovable.length} 项保存位置</button>}
+            onClick={() => onMoveTasks(selectedMovable)}><Icon name="folder" tiny />更换 {selectedMovable.length} 项保存位置</button>}
           {selectedForPreset.length > 0 && <button className="secondary-button" type="button" disabled={selectionLocked}
             onClick={() => setPresetTasks(selectedForPreset)}><Icon name="settings" tiny />更换 {selectedForPreset.length} 项下载方案</button>}
           {selectedForTranscription.length > 0 && <button className="secondary-button" type="button" disabled={selectionLocked}
@@ -675,10 +672,6 @@ export function Queue({ filter, onFilter, query, onQuery, searchRef, onReschedul
       onSave={scheduledAt => onApplySelection(scheduleSelection.ids, { kind: 'schedule', scheduledAt })} />}
     {guidedIds && <Suspense fallback={<p className="sr-only" role="status">正在打开批量修复…</p>}>
       <BatchRetryDialog ids={guidedIds} onApply={onApplyGuidedRetries} onClose={() => setGuidedIds(undefined)} />
-    </Suspense>}
-    {movingTasks && <Suspense fallback={<p className="sr-only" role="status">正在打开保存位置…</p>}>
-      <PendingMoveDialog tasks={movingTasks} defaultDestination={defaultDestination} onMoved={onPendingUpdated}
-        onClose={() => setMovingTasks(undefined)} />
     </Suspense>}
     {presetTasks && <Suspense fallback={<p className="sr-only" role="status">正在打开下载方案…</p>}>
       <PendingPresetDialog tasks={presetTasks} presets={presets} describe={options => fileSpec({ options })}

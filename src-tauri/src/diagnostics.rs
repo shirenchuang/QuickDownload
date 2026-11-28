@@ -237,7 +237,7 @@ impl IssueKind {
             ),
             Self::Storage => (
                 "保存位置无法写入",
-                "检查保存目录的写入权限、外置磁盘挂载情况和可用空间。",
+                "检查磁盘和写入权限，或更换保存位置后重试。可以迁移仍能读取的暂存文件。",
             ),
             Self::Output => (
                 "未生成所选成品",
@@ -462,6 +462,9 @@ const MESSAGE_CATEGORIES: &[(IssueKind, &[&str])] = &[
             "permission denied",
             "无法创建下载目录",
             "无法保存成品",
+            "成品文件夹已被占用",
+            "成品文件夹反复被占用",
+            "不支持按标题安全保存",
             "保存位置无法写入",
         ],
     ),
@@ -729,6 +732,8 @@ pub struct DiagnosticReport {
         skip_serializing_if = "std::ops::Not::not"
     )]
     password_required: bool,
+    #[serde(rename = "storageRecovery", skip_serializing_if = "std::ops::Not::not")]
+    storage_recovery: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     suggestion: Option<RetrySuggestion>,
     #[serde(rename = "retryEdit", skip_serializing_if = "Option::is_none")]
@@ -889,6 +894,7 @@ impl DiagnosticTrace {
             login_settings: website_recovery == Some(WebsiteRecovery::Login),
             network_settings: website_recovery == Some(WebsiteRecovery::Network),
             password_required: self.issue.kind == IssueKind::VideoPassword,
+            storage_recovery: self.issue.kind == IssueKind::Storage,
             suggestion: RetrySuggestion::for_issue(self.issue.kind),
             retry_edit: None,
         }

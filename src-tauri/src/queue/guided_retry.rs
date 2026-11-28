@@ -128,11 +128,16 @@ impl Queue {
         ids: Vec<String>,
     ) -> Result<GuidedRetryPreview, String> {
         validate_count(ids.len())?;
-        let (snapshot, workers) = {
+        let (snapshot, busy) = {
             let runtime = self.state.lock().expect("queue lock");
             (
                 runtime.snapshot.clone(),
-                runtime.workers.keys().cloned().collect::<HashSet<_>>(),
+                runtime
+                    .workers
+                    .keys()
+                    .chain(&runtime.moving_tasks)
+                    .cloned()
+                    .collect::<HashSet<_>>(),
             )
         };
         let existing = index_task_outputs(&snapshot.tasks);
@@ -156,7 +161,7 @@ impl Queue {
                 &snapshot,
                 &existing,
                 task,
-                workers.contains(&id),
+                busy.contains(&id),
                 None,
                 now,
             ) {
@@ -204,7 +209,7 @@ impl Queue {
                 &next,
                 &existing,
                 original,
-                runtime.workers.contains_key(&request.id),
+                runtime.workers.contains_key(&request.id) || runtime.moving_tasks.contains(&request.id),
                 Some(&request.changes),
                 now,
             )

@@ -29,7 +29,7 @@ import { SourceInfoPicker, type SavedPlaylistRun } from './SourceInfoPicker'
 import { SourceSearch } from './SourceSearch'
 import { TaskFiles } from './TaskFiles'
 import { TranscriptionPage } from './TranscriptionPage'
-import { belongsToSubscription, canRestartTask } from './task-origin'
+import { belongsToSubscription, canMoveTask, canRestartTask } from './task-origin'
 import type { SubscriptionTaskView } from './task-origin'
 import { defaultOptions, readAvailablePresets, readDefaultPresetId, storeDefaultPresetId } from './Presets'
 import type { DownloadPreset } from './Presets'
@@ -39,6 +39,7 @@ import { ActionMenu, formatSpeed, Icon, Modal } from './ui'
 const ExternalLinkDialog = lazy(() => import('./ExternalLinkDialog'))
 const ExtractorCatalogDialog = lazy(() => import('./ExtractorCatalogDialog'))
 const BatchResults = lazy(() => import('./BatchResults'))
+const PendingMoveDialog = lazy(() => import('./PendingMoveDialog'))
 const Subscriptions = lazy(() => import('./Subscriptions').then(module => ({ default: module.Subscriptions })))
 
 const navigation = [
@@ -129,6 +130,7 @@ export function App() {
   const [taskError, setTaskError] = useState<Task | null>(null)
   const [passwordPrompt, setPasswordPrompt] = useState<{ url: string; label?: string; retry?: () => void } | null>(null)
   const [restartTask, setRestartTask] = useState<Task | null>(null)
+  const [movingTasks, setMovingTasks] = useState<Task[]>()
   const [recoveryTask, setRecoveryTask] = useState<{ task: Task; options: DownloadOptions; note?: string; replacement?: MediaItem } | null>(null)
   const [replacementTask, setReplacementTask] = useState<Task | null>(null)
   const [retryError, setRetryError] = useState('')
@@ -1485,7 +1487,7 @@ export function App() {
                 setBatchScope(id)
               }}
               subscriptionId={subscriptionScope?.id} onApplySelection={applyQueueSelection} onApplyGuidedRetries={applyGuidedRetries} selectionLocked={queueBusy}
-              defaultDestination={destination} onPendingUpdated={refresh} presets={availablePresets} /> :
+              onMoveTasks={setMovingTasks} onPendingUpdated={refresh} presets={availablePresets} /> :
               desktop && !snapshotError && <p className="empty-list initial-loading" role="status">正在恢复下载队列…</p>}
           </section>}
           {view === 'history' && <section>
@@ -1607,7 +1609,14 @@ export function App() {
     {websiteRecovery && <WebsiteRecoveryDialog url={websiteRecovery.url} label={websiteRecovery.label}
       field={websiteRecovery.field} task={websiteRecovery.target === 'task'} retryAt={recoveryRetryAt}
       initial={snapshot?.settings.connection} onClose={() => setWebsiteRecovery(undefined)} onSave={saveWebsiteRecovery} />}
-    {taskError && !restartTask && !passwordPrompt && !websiteRecovery && <Modal title={taskError.batchMerge ? '合并失败' : taskError.status === 'filtered' ? '筛选跳过' : '下载失败'} onClose={() => setTaskError(null)}>
+    {movingTasks && <Suspense fallback={<p className="sr-only" role="status">正在打开保存位置…</p>}>
+      <PendingMoveDialog tasks={movingTasks} defaultDestination={destination} onClose={() => setMovingTasks(undefined)}
+        onMoved={async () => {
+          setTaskError(current => current && movingTasks.some(task => task.id === current.id) ? null : current)
+          await refresh()
+        }} />
+    </Suspense>}
+    {taskError && !movingTasks && !restartTask && !passwordPrompt && !websiteRecovery && <Modal title={taskError.batchMerge ? '合并失败' : taskError.status === 'filtered' ? '筛选跳过' : '下载失败'} onClose={() => setTaskError(null)}>
       <p className="detail-name">{taskError.item.title}</p>
       <p className="detail-text">{taskError.error || '可以重试这个任务。'}</p>
       {waitingForSite && <p className="diagnostic-recovery" role="status"><RetryTime until={taskRetryAt} /></p>}
@@ -1616,6 +1625,7 @@ export function App() {
         retryLabel={taskError.batchMerge ? '重试合并' : waitingForSite ? '等待后重试' : '重试下载'} retryError={retryError}
         onRetry={() => void taskAction(taskError.id, 'retry')} onEdit={() => editFailedTask(taskError)}
         onRestart={canRestartTask(taskError) ? () => openRestart(taskError) : undefined}
+        onMove={failedTask?.status === 'failed' && canMoveTask(failedTask) ? () => setMovingTasks([failedTask]) : undefined}
         onApply={(options, note) => editFailedTask(taskError, options, note)}
         onOpenSource={taskError.batchMerge ? undefined : () => void openSourcePage(taskError.item.url)}
         onVideoPassword={taskError.batchMerge ? undefined : () => setPasswordPrompt({
