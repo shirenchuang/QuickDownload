@@ -50,6 +50,8 @@
 .filename-policy { display: flex; flex-wrap: wrap; align-items: end; gap: 7px 14px; }
 .filename-policy .expert-toggle { min-height: 28px; }
 .expert-note { margin: 0 0 2px; color: var(--muted); font-size: 10px; overflow-wrap: anywhere; }
+.source-link-formats { display: flex; flex-wrap: wrap; gap: 3px 10px; margin-inline-start: 14px; }
+.source-link-formats > .expert-note { flex-basis: 100%; }
 .expert-sponsor > summary { margin-bottom: 3px; font-size: 11px; cursor: pointer; }
 .media-tag-editor .expert-control { margin-top: 6px; }
 .media-tag-editor .expert-control input[type='text'] { font-family: inherit; }

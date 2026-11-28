@@ -1,4 +1,4 @@
-"""Run native download and archive smoke tests with a local media server."""
+"""Run download, archive and source shortcut smoke tests with a local media server."""
 
 import argparse
 import os
@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SMOKE_TESTS = (
     'smoke::real_media_queue_and_reopen',
     'smoke::native_download_archive_import_export_skip_and_explicit_retry',
+    'smoke::portable_source_shortcuts_match_the_download_plan_and_open_the_original_source',
 )
 
 

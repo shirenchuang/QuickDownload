@@ -85,6 +85,12 @@ export type AdvancedTarget = {
   kind: 'sidecars'
 }
 
+export const sourceLinkFormats = [
+  { id: 'url', label: 'Windows · .url' },
+  { id: 'webloc', label: 'macOS · .webloc' },
+  { id: 'desktop', label: 'Linux · .desktop' },
+] as const
+
 export type AdvancedOptions = {
   formatSelector: string | null
   formatSort: string | null
@@ -110,6 +116,7 @@ export type AdvancedOptions = {
   writeComments: boolean
   writeDescription: boolean
   writeLink: boolean
+  linkFormats?: typeof sourceLinkFormats[number]['id'][]
   filenameStyle: typeof filenameStyles[number]['id'] | null
   taskFolderStyle?: typeof taskFolderStyles[number]['id'] | null
   filenameTemplate?: string | null
@@ -148,6 +155,9 @@ export function isValidAdvancedOptions(value: unknown) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const options = value as Record<string, unknown>
   if (mediaTagsError(options.mediaTags) || filenameReplacementsError(options.filenameReplacements)) return false
+  const links = options.linkFormats
+  if (links !== undefined && (!Array.isArray(links) || links.length > sourceLinkFormats.length ||
+    new Set(links).size !== links.length || !links.every(id => sourceLinkFormats.some(option => option.id === id)))) return false
   if (options.thumbnailChoice !== undefined) {
     const choice = options.thumbnailChoice as Record<string, unknown> | null
     if (!choice || typeof choice !== 'object' || options.thumbnailSelection !== 'best' ||
@@ -205,6 +215,7 @@ export function advancedOptionsForTarget(value: Partial<AdvancedOptions> | undef
     filenameTemplate: options.filenameStyle === 'custom' ? options.filenameTemplate : null,
     thumbnailFormat: options.thumbnailSelection ? options.thumbnailFormat : null,
     thumbnailChoice: options.thumbnailSelection === 'best' ? options.thumbnailChoice : undefined,
+    linkFormats: options.writeLink && options.linkFormats?.length ? options.linkFormats : undefined,
     formatSelector: allowed.media ? options.formatSelector?.trim() || null : null,
     formatSort,
     formatSortForce: Boolean(formatSort) && options.formatSortForce === true,

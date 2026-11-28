@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::{fs, path::Path, process::Stdio};
+use std::{collections::BTreeSet, fs, path::Path, process::Stdio};
 use tokio::{process::Command, sync::watch};
 
 mod filename_template;
@@ -200,6 +200,8 @@ pub struct AdvancedOptions {
     pub write_comments: bool,
     pub write_description: bool,
     pub write_link: bool,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub link_formats: BTreeSet<SourceLinkFormat>,
     pub filename_style: Option<FilenameStyle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub task_folder_style: Option<TaskFolderStyle>,
@@ -221,6 +223,42 @@ pub struct AdvancedOptions {
     pub sponsor_remove: Vec<SponsorCategory>,
     pub live_from_start: bool,
     pub wait_for_video: Option<u16>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SourceLinkFormat {
+    Url,
+    Webloc,
+    Desktop,
+}
+
+impl SourceLinkFormat {
+    const ALL: [Self; 3] = [Self::Url, Self::Webloc, Self::Desktop];
+
+    const SYSTEM: Self = if cfg!(target_os = "macos") {
+        Self::Webloc
+    } else if cfg!(target_os = "linux") {
+        Self::Desktop
+    } else {
+        Self::Url
+    };
+
+    pub(crate) fn extension(self) -> &'static str {
+        match self {
+            Self::Url => "url",
+            Self::Webloc => "webloc",
+            Self::Desktop => "desktop",
+        }
+    }
+
+    fn argument(self) -> &'static str {
+        match self {
+            Self::Url => "--write-url-link",
+            Self::Webloc => "--write-webloc-link",
+            Self::Desktop => "--write-desktop-link",
+        }
+    }
 }
 
 fn trimmed(value: &Option<String>) -> Option<&str> {
@@ -259,15 +297,29 @@ impl AdvancedOptions {
         self.thumbnail_selection.is_some() && self.thumbnail_format.is_some()
     }
 
+    pub(crate) fn source_link_formats(&self) -> impl Iterator<Item = SourceLinkFormat> + '_ {
+        SourceLinkFormat::ALL.into_iter().filter(|format| {
+            self.write_link
+                && if self.link_formats.is_empty() {
+                    *format == SourceLinkFormat::SYSTEM
+                } else {
+                    self.link_formats.contains(format)
+                }
+        })
+    }
+
     pub fn matches_sidecar(&self, filename: &str) -> bool {
         let filename = filename.to_ascii_lowercase();
         ((self.write_info_json || self.write_comments || self.embed_info_json)
             && filename.ends_with(".info.json"))
             || (self.write_description && filename.ends_with(".description"))
             || (self.write_link
-                && [".url", ".webloc", ".desktop"]
-                    .iter()
-                    .any(|suffix| filename.ends_with(suffix)))
+                && filename.rsplit_once('.').is_some_and(|(_, extension)| {
+                    SourceLinkFormat::ALL.into_iter().any(|format| {
+                        format.extension() == extension
+                            && (self.link_formats.is_empty() || self.link_formats.contains(&format))
+                    })
+                }))
             || (self.thumbnail_selection.is_some() && self.matches_thumbnail(&filename))
             || self.is_chapter_sidecar(&filename)
     }
@@ -694,12 +746,22 @@ impl AdvancedOptions {
             ),
             (self.write_comments, "--write-comments"),
             (self.write_description, "--write-description"),
-            (self.write_link, "--write-link"),
+            (
+                self.write_link && self.link_formats.is_empty(),
+                "--write-link",
+            ),
             (self.live_from_start, "--live-from-start"),
         ] {
             if enabled {
                 args.push(flag.to_owned());
             }
+        }
+        if self.write_link {
+            args.extend(
+                self.link_formats
+                    .iter()
+                    .map(|format| format.argument().to_owned()),
+            );
         }
 
         if self.embed_chapters || !self.sponsor_mark.is_empty() {
@@ -914,6 +976,44 @@ mod tests {
             options.arguments(Target::Sidecars).unwrap(),
             ["--write-info-json", "--write-comments", "--write-link",]
         );
+    }
+
+    #[test]
+    fn link_formats_select_exact_flags_and_keep_legacy_system_defaults() {
+        use SourceLinkFormat::{Desktop, Url, Webloc};
+        let legacy: AdvancedOptions = serde_json::from_str(r#"{"writeLink":true}"#).unwrap();
+        assert_eq!(
+            legacy.arguments(Target::Sidecars).unwrap(),
+            ["--write-link"]
+        );
+        assert_eq!(
+            legacy.source_link_formats().collect::<Vec<_>>(),
+            [SourceLinkFormat::SYSTEM]
+        );
+
+        let mut options: AdvancedOptions =
+            serde_json::from_str(r#"{"writeLink":true,"linkFormats":["desktop","url","desktop"]}"#)
+                .unwrap();
+        assert_eq!(
+            options.arguments(Target::Sidecars).unwrap(),
+            ["--write-url-link", "--write-desktop-link"]
+        );
+        assert_eq!(
+            options.source_link_formats().collect::<Vec<_>>(),
+            [Url, Desktop]
+        );
+        assert!(options.matches_sidecar("来源.URL"));
+        assert!(!options.matches_sidecar("来源.webloc"));
+
+        options.link_formats = BTreeSet::from([Webloc]);
+        assert_eq!(
+            options.arguments(Target::Sidecars).unwrap(),
+            ["--write-webloc-link"]
+        );
+        options.write_link = false;
+        assert!(options.arguments(Target::Sidecars).unwrap().is_empty());
+        assert_eq!(options.source_link_formats().count(), 0);
+        assert!(!options.matches_sidecar("来源.webloc"));
     }
 
     #[test]
