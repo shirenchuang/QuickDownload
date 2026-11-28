@@ -1023,22 +1023,40 @@ async fn export_replay_chat(
     .map(Some)
 }
 
+#[derive(serde::Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum PlaybackOutcome {
+    Opened,
+    ChooseFile,
+    Compatibility {
+        name: String,
+        recommendation: editing_video::PlaybackRecommendation,
+    },
+}
+
 #[tauri::command]
 async fn open_task_media(
     app: AppHandle,
     queue: State<'_, Queue>,
     id: String,
     name: String,
-) -> Result<(), String> {
+    original: Option<bool>,
+) -> Result<PlaybackOutcome, String> {
     let task = queue.finished_task(&id)?;
-    let (path, kind) =
-        tauri::async_runtime::spawn_blocking(move || output_inventory::review_file(&task, &name))
-            .await
-            .map_err(|_| "无法读取成品，请刷新清单")??;
+    let selected = name.clone();
+    let (path, kind) = tauri::async_runtime::spawn_blocking(move || {
+        output_inventory::review_file(&task, &selected)
+    })
+    .await
+    .map_err(|_| "无法读取成品，请刷新清单")??;
     if kind != output_inventory::ReviewKind::Media {
         return Err("请选择成品清单中的音频或视频。".into());
     }
-    open_media_path(&app, &path)
+    if original.unwrap_or_default() {
+        open_media_path(&app, &path)?;
+        return Ok(PlaybackOutcome::Opened);
+    }
+    open_with_playback_check(&app, &queue, name, &path).await
 }
 
 #[tauri::command]
@@ -1046,16 +1064,35 @@ async fn play_completed_task(
     app: AppHandle,
     queue: State<'_, Queue>,
     id: String,
-) -> Result<bool, String> {
+) -> Result<PlaybackOutcome, String> {
     let task = queue.finished_task(&id)?;
-    let path = tauri::async_runtime::spawn_blocking(move || output_inventory::playback_file(&task))
-        .await
-        .map_err(|_| "无法读取成品，请刷新清单")??;
-    let Some(path) = path else {
-        return Ok(false);
+    let selection =
+        tauri::async_runtime::spawn_blocking(move || output_inventory::playback_selection(&task))
+            .await
+            .map_err(|_| "无法读取成品，请刷新清单")??;
+    let Some((name, path)) = selection else {
+        return Ok(PlaybackOutcome::ChooseFile);
     };
-    open_media_path(&app, &path)?;
-    Ok(true)
+    open_with_playback_check(&app, &queue, name, &path).await
+}
+
+async fn open_with_playback_check(
+    app: &AppHandle,
+    queue: &Queue,
+    name: String,
+    path: &Path,
+) -> Result<PlaybackOutcome, String> {
+    let tools = queue.tools.refreshed();
+    if let Some(ffprobe) = tools.ffprobe_path() {
+        if let Some(recommendation) = editing_video::playback_recommendation(path, ffprobe).await {
+            return Ok(PlaybackOutcome::Compatibility {
+                name,
+                recommendation,
+            });
+        }
+    }
+    open_media_path(app, path)?;
+    Ok(PlaybackOutcome::Opened)
 }
 
 fn open_media_path(app: &AppHandle, path: &Path) -> Result<(), String> {

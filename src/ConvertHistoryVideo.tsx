@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { api, message } from './api'
-import type { HistoryMergeOutput, HistoryVideoFormat } from './api'
+import type { HistoryMergeOutput, HistoryVideoFormat, PlaybackCompatibility } from './api'
 import { historyJobId } from './history-operation'
-import { Icon } from './ui'
+import { Icon, Modal } from './ui'
 import './embedded-track-export.css'
 
 const formats = {
@@ -29,34 +29,28 @@ export function VideoConversionFormatPicker({ format, disabled, onChange }: {
   </>
 }
 
-export function ConvertHistoryVideo({ taskId, name, preferMkv, locked, onBusyChange }: {
-  taskId: string
-  name: string
-  preferMkv: boolean
-  locked: boolean
-  onBusyChange: (busy: boolean) => void
-}) {
-  const [format, setFormat] = useState<HistoryVideoFormat>(preferMkv ? 'mkv' : 'mp4')
+function useVideoCopy(taskId: string, name: string, onBusyChange?: (busy: boolean) => void) {
   const [jobId, setJobId] = useState<string>()
   const [cancelling, setCancelling] = useState(false)
   const [saved, setSaved] = useState<(HistoryMergeOutput & { jobId: string })>()
   const [error, setError] = useState('')
-  const busy = locked || jobId !== undefined
-
-  async function convert() {
+  async function convert(format: HistoryVideoFormat, playOnSave = false) {
     const job = historyJobId()
     setJobId(job)
     setError('')
-    onBusyChange(true)
+    onBusyChange?.(true)
     try {
-      const result = await api.convertHistoryVideo(taskId, name, format, job)
-      if (result) setSaved({ ...result, jobId: job })
+      const result = await api.convertHistoryVideo(taskId, name, format, job, playOnSave)
+      if (result) {
+        setSaved({ ...result, jobId: job })
+        if (playOnSave) await api.openHistoryVideo(job)
+      }
     } catch (failure) {
       setError(message(failure))
     } finally {
       setJobId(undefined)
       setCancelling(false)
-      onBusyChange(false)
+      onBusyChange?.(false)
     }
   }
 
@@ -81,6 +75,20 @@ export function ConvertHistoryVideo({ taskId, name, preferMkv, locked, onBusyCha
     }
   }
 
+  return { jobId, cancelling, saved, error, setError, convert, cancel, access }
+}
+
+export function ConvertHistoryVideo({ taskId, name, preferMkv, locked, onBusyChange }: {
+  taskId: string
+  name: string
+  preferMkv: boolean
+  locked: boolean
+  onBusyChange: (busy: boolean) => void
+}) {
+  const [format, setFormat] = useState<HistoryVideoFormat>(preferMkv ? 'mkv' : 'mp4')
+  const { jobId, cancelling, saved, error, convert, cancel, access } = useVideoCopy(taskId, name, onBusyChange)
+  const busy = locked || jobId !== undefined
+
   return <details className="embedded-track-export">
     <summary onClick={event => { if (jobId) event.preventDefault() }}><Icon name="video" tiny />转换视频</summary>
     <div className="embedded-track-body">
@@ -90,7 +98,7 @@ export function ConvertHistoryVideo({ taskId, name, preferMkv, locked, onBusyCha
         {jobId && <button type="button" className="secondary-button" disabled={cancelling} onClick={() => void cancel()}>
           {cancelling ? '正在取消…' : '取消转换'}
         </button>}
-        <button type="button" className="secondary-button" disabled={busy} onClick={() => void convert()}>
+        <button type="button" className="secondary-button" disabled={busy} onClick={() => void convert(format)}>
           <Icon name="tray" tiny />选择位置并转换
         </button>
       </div>
@@ -108,4 +116,60 @@ export function ConvertHistoryVideo({ taskId, name, preferMkv, locked, onBusyCha
       {error && <p className="dialog-error" role="alert">{error}</p>}
     </div>
   </details>
+}
+
+export function PlaybackCompatibilityDialog({ taskId, source, onClose }: {
+  taskId: string
+  source: PlaybackCompatibility
+  onClose: () => void
+}) {
+  const { jobId, cancelling, saved, error, setError, convert, cancel, access } = useVideoCopy(taskId, source.name)
+  const [opening, setOpening] = useState(false)
+  const canSave = source.recommendation === 'saveCopy'
+  const busy = opening || jobId !== undefined
+
+  async function openOriginal(play: boolean) {
+    setOpening(true)
+    setError('')
+    try {
+      if (play) {
+        await api.openTaskMedia(taskId, source.name, true)
+        onClose()
+      } else {
+        await api.revealTaskFile(taskId, source.name)
+      }
+    } catch (failure) {
+      setError(message(failure))
+    } finally {
+      setOpening(false)
+    }
+  }
+
+  return <Modal title="播放视频" onClose={onClose} closeDisabled={busy}>
+    <p className="detail-name" title={source.name}>{source.name}</p>
+    <p className="detail-text">默认播放器可能无法打开这个视频。{canSave
+      ? '可以另存一份兼容 MP4 并播放，原文件会保留。'
+      : '视频含 HDR 或透明画面。可定位原文件，再用支持该格式的播放器打开。'}</p>
+    {jobId && <p className="detail-text" role="status">正在准备或保存兼容副本…</p>}
+    {saved && <p className="detail-text" role="status" title={saved.path}>已保存 {saved.name}</p>}
+    {error && <p className="dialog-error" role="alert">{error}</p>}
+    <div className="dialog-actions playback-actions">
+      {jobId ? <button type="button" className="secondary-button" disabled={cancelling} onClick={() => void cancel()}>
+        {cancelling ? '正在取消…' : '取消转换'}
+      </button> : <>
+        <button type="button" className="secondary-button" disabled={busy} onClick={() => void openOriginal(true)}>
+          尝试播放原文件
+        </button>
+        {saved && <button type="button" className="secondary-button" disabled={busy} onClick={() => void access(false)}>
+          <Icon name="folder" tiny />定位副本
+        </button>}
+        {!canSave && <button type="button" className="primary-button" data-autofocus disabled={busy}
+          onClick={() => void openOriginal(false)}><Icon name="folder" tiny />定位原文件</button>}
+        {canSave && <button type="button" className="primary-button" data-autofocus disabled={busy}
+          onClick={() => void (saved ? access(true) : convert('mp4', true))}>
+          <Icon name="play" tiny />{saved ? '播放兼容副本' : '另存兼容副本并播放'}
+        </button>}
+      </>}
+    </div>
+  </Modal>
 }

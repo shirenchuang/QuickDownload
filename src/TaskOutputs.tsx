@@ -1,6 +1,6 @@
 import { Fragment, lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { api, message } from './api'
-import type { ClipRange, MediaItem, OutputFile, OutputReview, OutputTrack, Task, TaskOutputs as Inventory } from './api'
+import type { ClipRange, MediaItem, OutputFile, OutputReview, OutputTrack, PlaybackCompatibility, Task, TaskOutputs as Inventory } from './api'
 import { formatClipTime } from './MediaDetails'
 import { mediaTagFields } from './media-tags'
 import { formatSize } from './size-limits'
@@ -14,7 +14,7 @@ import { SubtitleOutputReview } from './SubtitleOutputReview'
 import { SubtitleTranslation } from './SubtitleTranslation'
 import { SavedComments } from './SavedComments'
 import { ReplayChatPanel } from './ReplayChatPanel'
-import { ConvertHistoryVideo } from './ConvertHistoryVideo'
+import { ConvertHistoryVideo, PlaybackCompatibilityDialog } from './ConvertHistoryVideo'
 import { HistoryClips, SubtitleClipDialog } from './HistoryClips'
 import { HistoryTagEditor } from './HistoryTagEditor'
 import { RelinkOutputs } from './RelinkOutputs'
@@ -119,7 +119,7 @@ function TrackRow({ track }: { track: OutputTrack }) {
     <span>{summary || '规格未知'}</span></li>
 }
 
-function ReviewContents({ taskId, item, file, onBack, locked, transcription, onTranscriptionConfigured, onExporting }: {
+function ReviewContents({ taskId, item, file, onBack, locked, transcription, onTranscriptionConfigured, onExporting, onPlay }: {
   taskId: string
   item: MediaItem
   file: OutputFile
@@ -128,6 +128,7 @@ function ReviewContents({ taskId, item, file, onBack, locked, transcription, onT
   transcription?: TranscriptionSettingsValue
   onTranscriptionConfigured: (settings: TranscriptionSettingsValue) => void
   onExporting: (busy: boolean) => void
+  onPlay: (name: string) => Promise<void>
 }) {
   const [result, setResult] = useState<OutputReview | null>(null)
   const [loading, setLoading] = useState(true)
@@ -155,7 +156,7 @@ function ReviewContents({ taskId, item, file, onBack, locked, transcription, onT
     setOpenError('')
     try {
       if (action === 'locate') await api.revealTaskFile(taskId, name)
-      else await api.openTaskMedia(taskId, name)
+      else await onPlay(name)
     } catch (failure) {
       setOpenError(message(failure))
     } finally {
@@ -272,6 +273,7 @@ export function TaskOutputs({ task, chooseFile, transcriptionOnly, transcription
   const [working, setWorking] = useState(false)
   const [error, setError] = useState('')
   const [reviewing, setReviewing] = useState<OutputFile | null>(null)
+  const [compatibility, setCompatibility] = useState<PlaybackCompatibility>()
   const [exporting, setExporting] = useState(false)
   const [showRelink, setShowRelink] = useState(false)
   const [relinking, setRelinking] = useState(false)
@@ -313,16 +315,21 @@ export function TaskOutputs({ task, chooseFile, transcriptionOnly, transcription
     }
   }
 
+  async function play(name: string) {
+    const outcome = await api.openTaskMedia(task.id, name)
+    if (outcome.kind === 'compatibility') setCompatibility(outcome)
+  }
+
   const files = transcriptionOnly ? inventory?.files.filter(file => file.transcription) :
     chooseFile ? inventory?.files.filter(file => file.review === 'media' && !file.sourceTrack && !file.transcription) : inventory?.files
   const locked = exporting
   const canRelink = !loading && Boolean(inventory?.missingPrimary || (!inventory && error) || inventory?.files.length === 0)
 
-  return <Modal title={reviewing?.review ? reviews[reviewing.review].title : transcriptionOnly ? '转写版本' : chooseFile ? '选择播放文件' : '成品文件'}
+  return <><Modal title={reviewing?.review ? reviews[reviewing.review].title : transcriptionOnly ? '转写版本' : chooseFile ? '选择播放文件' : '成品文件'}
     onClose={onClose} closeDisabled={locked || relinking}>
     {reviewing && <ReviewContents key={reviewing.name} file={reviewing} taskId={task.id} item={task.item} onBack={() => setReviewing(null)}
       locked={locked} transcription={transcription} onTranscriptionConfigured={onTranscriptionConfigured}
-      onExporting={setExporting} />}
+      onExporting={setExporting} onPlay={play} />}
     <div hidden={reviewing !== null}>
       <p className="detail-name">{task.item.title}</p>
       {!!task.mediaIssues?.length && <p className="output-notice">媒体兼容性提示 · {task.mediaIssues.map(issue => compatibilityIssues[issue]).join('；')}</p>}
@@ -336,7 +343,7 @@ export function TaskOutputs({ task, chooseFile, transcriptionOnly, transcription
         {files && <ul aria-label="任务成品">
           {files.map(file => <FileRow key={file.name} file={file} disabled={working || loading || relinking}
             showTime={Boolean(task.options.advanced?.fileTime)}
-            onPlay={() => void runFileAction(() => api.openTaskMedia(task.id, file.name))}
+            onPlay={() => void runFileAction(() => play(file.name))}
             onLocate={() => void runFileAction(() => api.revealTaskFile(task.id, file.name))} onReview={button => {
               reviewOrigin.current = button
               setReviewing(file)
@@ -357,4 +364,6 @@ export function TaskOutputs({ task, chooseFile, transcriptionOnly, transcription
       </div>
     </div>
   </Modal>
+    {compatibility && <PlaybackCompatibilityDialog taskId={task.id} source={compatibility} onClose={() => setCompatibility(undefined)} />}
+  </>
 }

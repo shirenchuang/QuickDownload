@@ -668,6 +668,8 @@ pub struct VideoConversionRequest {
     name: String,
     format: editing_video::ExportFormat,
     job_id: Uuid,
+    #[serde(default)]
+    for_playback: bool,
 }
 
 #[tauri::command]
@@ -683,6 +685,7 @@ pub async fn convert_history_video(
         name,
         format,
         job_id,
+        for_playback,
     } = request;
     let (_reservation, mut cancel) = jobs.begin(job_id)?;
     let tools = queue.tools.refreshed();
@@ -701,12 +704,17 @@ pub async fn convert_history_video(
         .map(safe_component)
         .unwrap_or_else(|| "成品".into());
     let extension = format.extension();
+    let (prompt, label) = if for_playback && matches!(format, editing_video::ExportFormat::Mp4) {
+        ("另存兼容播放副本", "兼容播放")
+    } else {
+        ("保存转换后的视频", format.label())
+    };
     let Some(path) = select_new_output(
         &app,
         &window,
         source.parent(),
-        "保存转换后的视频",
-        format!("{title} - {}.{extension}", format.label()),
+        prompt,
+        format!("{title} - {label}.{extension}"),
         extension,
         &mut cancel,
     )

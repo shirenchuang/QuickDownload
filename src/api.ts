@@ -397,6 +397,8 @@ export type OutputFile = {
   review?: 'media' | 'subtitle' | 'source' | 'description' | 'replayChat'
 }
 export type TaskOutputs = { directory: string; files: OutputFile[]; missingPrimary: boolean }
+export type PlaybackCompatibility = { kind: 'compatibility'; name: string; recommendation: 'saveCopy' | 'useCompatiblePlayer' }
+export type TaskPlayback = { kind: 'opened' } | { kind: 'chooseFile' } | PlaybackCompatibility
 export type DeliveryPreview = { groups: { taskId: string; title: string; files: OutputFile[] }[]; warnings: string[] }
 export type DeliverySelection = Pick<OutputFile, 'name' | 'bytes' | 'modifiedAt'> & { taskId: string }
 export type DeliveryProgress = { current: string; completedFiles: number; totalFiles: number; copiedBytes: number; totalBytes: number }
@@ -801,12 +803,12 @@ export const api = {
     invoke<number | null>('export_replay_chat', { id, name, filter }),
   exportChapterTimeline: (chapters: Chapter[], duration: number | null, name: string, source: ChapterTimelineSource, format: ChapterExportFormat) =>
     invoke<boolean>('export_chapter_timeline', { chapters, duration, name, source, format }),
-  openTaskMedia: (id: string, name: string) => invoke<void>('open_task_media', { id, name }),
-  playCompletedTask: (id: string) => invoke<boolean>('play_completed_task', { id }),
+  openTaskMedia: (id: string, name: string, original = false) => invoke<TaskPlayback>('open_task_media', { id, name, original }),
+  playCompletedTask: (id: string) => invoke<TaskPlayback>('play_completed_task', { id }),
   mergeHistory: (files: HistoryMergeSource[], mode: HistoryMergeMode, jobId: string) =>
     invoke<HistoryMergeOutput | null>('merge_history', { files, mode, jobId }),
-  convertHistoryVideo: (id: string, name: string, format: HistoryVideoFormat, jobId: string) =>
-    invoke<HistoryMergeOutput | null>('convert_history_video', { request: { id, name, format, jobId } }),
+  convertHistoryVideo: (id: string, name: string, format: HistoryVideoFormat, jobId: string, forPlayback = false) =>
+    invoke<HistoryMergeOutput | null>('convert_history_video', { request: { id, name, format, jobId, forPlayback } }),
   exportHistoryTags: (id: string, name: string, tags: MediaTags, jobId: string) =>
     invoke<HistoryMergeOutput | null>('export_history_tags', { request: { id, name, tags, jobId } }),
   prepareHistoryVideoBatch: (ids: string[]) => invoke<BatchVideoDiscovery>('prepare_history_video_batch', { ids }),

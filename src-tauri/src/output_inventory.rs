@@ -609,7 +609,7 @@ pub fn file(task: &Task, name: &str) -> Result<PathBuf, String> {
         .ok_or_else(|| "成品文件已移动、删除或无法访问，请刷新清单".into())
 }
 
-pub(crate) fn playback_file(task: &Task) -> Result<Option<PathBuf>, String> {
+pub(crate) fn playback_selection(task: &Task) -> Result<Option<(String, PathBuf)>, String> {
     let inventory = inventory(task)?;
     let preferred = if task.options.wants_video() {
         FileKind::Video
@@ -631,7 +631,12 @@ pub(crate) fn playback_file(task: &Task) -> Result<Option<PathBuf>, String> {
     if candidates.next().is_some() {
         return Ok(None);
     }
-    file(task, &candidate.name).map(Some)
+    file(task, &candidate.name).map(|path| Some((candidate.name.clone(), path)))
+}
+
+#[cfg(test)]
+pub(crate) fn playback_file(task: &Task) -> Result<Option<PathBuf>, String> {
+    playback_selection(task).map(|selection| selection.map(|(_, path)| path))
 }
 
 pub(crate) fn untranslated_subtitles(task: &Task) -> Result<Vec<String>, String> {
