@@ -16,7 +16,7 @@
 - 粘贴 B 站 UP 主主页或投稿视频页，可查看投稿列表、勾选作品或继续加载。部分条目需要在下载面板补查标题。要追踪以后发布的作品，可把主页添加到「来源订阅」。
 - 长列表可点「连续加载」，或在「按编号加载」指定最多 1000 项。应用每段请求最多 100 项。停止会等当前段完成。遇到 429 会显示最早可重试时间，已返回的条目和勾选会保留。连续加载可从上次检查的位置接续。列表上的「订阅更新」会填写来源链接和名称，确认后订阅。
 - 博主或播放列表旁的「导出作品清单」可保存该来源已加载或已勾选的条目，按来源原编号保留标题、作者、发布日期、时长和已有互动数据。CSV 适合在表格里整理，可包含可分享的来源链接。来源信息 JSON 也保留列表资料，含链接时可通过「批量添加 → 导入 yt-dlp 来源信息」重新解析。
-- 「设置 → 从浏览器发送链接」可直接准备 Chrome / Edge 扩展的安装文件夹。复制路径或打开文件夹，然后在浏览器扩展管理页启用开发者模式，选择「加载已解压的扩展程序」。也可导出 ZIP 到另一台电脑安装。安装后可从工具栏发送当前网页，或右键发送链接、媒体地址及选中文字中的链接。 [Chrome 安装说明](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked) · [Edge 安装说明](https://learn.microsoft.com/en-us/microsoft-edge/extensions/getting-started/extension-sideloading)
+- 「设置 → 从浏览器发送链接」可直接准备 Chrome / Edge 扩展的安装文件夹。在已安装的浏览器中查看安装步骤，把扩展管理地址粘贴到浏览器地址栏，开启开发者模式后选择「加载已解压的扩展程序」。可复制文件夹路径或导出 ZIP 到另一台电脑。从博主作品解析失败的提示打开扩展设置后，可以回到同一浏览器继续查看作品。安装后可从工具栏发送当前网页，或右键发送链接、媒体地址及选中文字中的链接。 [Chrome 安装说明](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world?hl=zh-cn#load-unpacked) · [Edge 安装说明](https://learn.microsoft.com/zh-cn/microsoft-edge/extensions/getting-started/extension-sideloading)
 - 同一区域也提供浏览器书签。系统快捷指令可打开 `quickdownload://add?url=ENCODED_URL`，其中 `ENCODED_URL` 是经 URL 编码的完整 HTTP 或 HTTPS 地址，批量发送使用多个 `url` 参数，每次最多发送 100 条。「链接收件箱」会在本机去重保存最多 2,000 条，关闭应用后仍可按每页 100 条勾选处理。已入队或确认重复的来源链接会移除，解析失败及还有条目待处理的合集会留在收件箱。也可手动移除所选链接。 [Tauri 深度链接](https://v2.tauri.app/plugin/deep-linking/)
 - 浏览器扩展 1.1 可扫描当前网页的播放器和已加载媒体。先播放视频，再打开扩展查看「网页媒体」。直接音视频可在浏览器保存，HLS 和 DASH 清单可发给桌面端解析。浏览器保存使用该地址已有的浏览器会话，无需导出 Cookie。列表可能包含网站预载的媒体，也可能因分片、地址过期或网站限制而不完整。
 - 扩展 1.2 在带 `modal_id` 的抖音精选播放页按作品 ID 匹配页面中的 MP4 清晰度，显示对应标题、时长和编码。匹配成功后可直接用「浏览器保存」。抖音详情页暂未提供可确认的地址时，扩展提供打开对应精选播放页的入口。

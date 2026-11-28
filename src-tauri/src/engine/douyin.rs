@@ -55,7 +55,7 @@ impl GuestPlayback {
             Self::default()
         } else {
             Self {
-                browser: discover_browser(),
+                browser: crate::browser_launch::discover(),
                 ..Self::default()
             }
         }
@@ -335,38 +335,6 @@ fn is_cdn(value: &str) -> bool {
                     .host_str()
                     .is_some_and(|host| host.ends_with(".douyinvod.com"))
         })
-}
-
-fn discover_browser() -> Option<PathBuf> {
-    let mut candidates = Vec::new();
-    #[cfg(target_os = "macos")]
-    for root in std::iter::once(PathBuf::from("/Applications"))
-        .chain(std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Applications")))
-    {
-        for app in ["Google Chrome", "Microsoft Edge", "Chromium"] {
-            candidates.push(root.join(format!("{app}.app/Contents/MacOS/{app}")));
-        }
-    }
-    #[cfg(windows)]
-    for root in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"]
-        .into_iter()
-        .filter_map(std::env::var_os)
-    {
-        for path in [
-            r"Google\Chrome\Application\chrome.exe",
-            r"Microsoft\Edge\Application\msedge.exe",
-        ] {
-            candidates.push(PathBuf::from(&root).join(path));
-        }
-    }
-    if let Some(path) = std::env::var_os("PATH") {
-        for directory in std::env::split_paths(&path).filter(|directory| directory.is_absolute()) {
-            for name in ["google-chrome", "chromium", "microsoft-edge"] {
-                candidates.push(directory.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)));
-            }
-        }
-    }
-    candidates.into_iter().find(|path| path.is_file())
 }
 
 #[cfg(test)]

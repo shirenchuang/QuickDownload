@@ -15,6 +15,7 @@ mod batch_track_export;
 mod batch_transcription;
 mod batch_video_conversion;
 mod browser_extension;
+mod browser_launch;
 mod chapter_export;
 mod clips;
 mod connection;
@@ -1439,22 +1440,39 @@ async fn export_download_archive(
     .map_err(|error| format!("导出下载归档失败。{error}"))?
 }
 
+#[derive(serde::Serialize)]
+struct PreparedBrowserExtension {
+    folder: String,
+    browsers: Vec<browser_launch::Browser>,
+}
+
 #[tauri::command]
 async fn prepare_browser_extension(
     app: AppHandle,
     queue: State<'_, Queue>,
     open_folder: bool,
-) -> Result<String, String> {
+) -> Result<PreparedBrowserExtension, String> {
     let data = queue.tools.data_dir().to_path_buf();
-    let directory = tauri::async_runtime::spawn_blocking(move || browser_extension::prepare(&data))
-        .await
-        .map_err(|_| "准备浏览器扩展时中断。")??;
+    let (directory, browsers) = tauri::async_runtime::spawn_blocking(move || {
+        let directory = browser_extension::prepare(&data)?;
+        Ok::<_, String>((directory, browser_launch::installed()))
+    })
+    .await
+    .map_err(|_| "准备浏览器扩展时中断。")??;
     if open_folder {
         app.opener()
             .open_path(directory.to_string_lossy().into_owned(), None::<&str>)
             .map_err(|error| format!("无法打开扩展文件夹。{error}"))?;
     }
-    Ok(directory.to_string_lossy().into_owned())
+    Ok(PreparedBrowserExtension {
+        folder: directory.to_string_lossy().into_owned(),
+        browsers,
+    })
+}
+
+#[tauri::command]
+async fn open_browser_extension_guide(browser: browser_launch::Browser) -> Result<(), String> {
+    browser_launch::open_extension_guide(browser)
 }
 
 #[tauri::command]
@@ -1498,8 +1516,15 @@ fn resolve_login_site(url: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn open_source_page(app: AppHandle, url: String) -> Result<(), String> {
+async fn open_source_page(
+    app: AppHandle,
+    url: String,
+    browser: Option<browser_launch::Browser>,
+) -> Result<(), String> {
     let url = model::web_url(&url).ok_or("媒体链接无效")?;
+    if let Some(browser) = browser {
+        return browser_launch::open(browser, url.as_str());
+    }
     app.opener()
         .open_url(url.as_str(), None::<&str>)
         .map_err(|_| "无法在浏览器打开此链接。".into())
@@ -1972,6 +1997,7 @@ fn main() {
             export_download_archive,
             export_browser_extension,
             prepare_browser_extension,
+            open_browser_extension_guide,
             open_download_folder,
             resolve_login_site,
             open_source_page,
