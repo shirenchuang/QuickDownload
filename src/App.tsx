@@ -1516,6 +1516,8 @@ export function App() {
             <div className="heading"><h1>设置</h1></div>
             {snapshot && <Settings initial={snapshot.settings} tools={tools} toolsError={toolsError} checkingTools={checkingTools}
               aria2InstallState={aria2InstallState}
+              taskNotifications={Boolean(snapshot.taskNotifications)}
+              onTaskNotifications={async enabled => { await api.setTaskNotifications(enabled); await refresh() }}
               presets={availablePresets} defaultPresetId={defaultPreset?.id ?? ''} onDefaultPreset={changeDefaultPreset}
               returnToQueue={returnToQueueAfterSettings} initialLoginSite={loginSite} initialWeChatLink={wechatSetup?.url} onCheckTools={() => void checkTools()}
               onOpenFolder={() => void openLocation()} onSave={saveSettings} onTranscriptionInstalled={transcriptionInstalled}

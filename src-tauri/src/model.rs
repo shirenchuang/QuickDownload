@@ -1091,6 +1091,12 @@ pub struct Snapshot {
     )]
     pub(crate) prevent_idle_sleep: bool,
     #[serde(
+        default,
+        rename = "taskNotifications",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub(crate) task_notifications: bool,
+    #[serde(
         rename = "sleepRequest",
         skip_deserializing,
         skip_serializing_if = "Option::is_none"

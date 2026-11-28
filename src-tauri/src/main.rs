@@ -74,6 +74,7 @@ mod subtitle_export;
 mod subtitle_formats;
 mod subtitle_translation;
 mod task_file;
+mod task_notifications;
 mod track_export;
 mod transcription;
 mod transcription_setup;
@@ -784,6 +785,11 @@ fn set_queue_paused(queue: State<'_, Queue>, paused: bool) -> Result<(), String>
 #[tauri::command]
 fn set_prevent_idle_sleep(queue: State<'_, Queue>, enabled: bool) -> Result<(), String> {
     queue.set_prevent_idle_sleep(enabled)
+}
+
+#[tauri::command]
+fn set_task_notifications(queue: State<'_, Queue>, enabled: bool) -> Result<(), String> {
+    queue.set_task_notifications(enabled)
 }
 
 #[tauri::command]
@@ -1697,6 +1703,7 @@ fn main() {
         }))
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let data_override = std::env::var_os("QUICKDOWNLOAD_DATA_DIR")
@@ -1761,6 +1768,7 @@ fn main() {
             app.manage(history_relink::Pending::default());
             app.manage(subscription_file::StagedImport::default());
             app.manage(batch_import::WorkbookImports::default());
+            task_notifications::start(app.handle().clone(), queue.clone());
             queue.kick();
             automatic_transcription::start(queue.clone(), history_jobs, key_store);
             start_subscription_scheduler(queue);
@@ -1820,6 +1828,8 @@ fn main() {
             retry_with_options,
             set_queue_paused,
             set_prevent_idle_sleep,
+            set_task_notifications,
+            task_notifications::test_task_notification,
             resume_download_batch,
             save_settings,
             save_website_setting,

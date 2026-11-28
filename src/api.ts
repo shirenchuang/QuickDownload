@@ -250,6 +250,7 @@ export type Snapshot = {
   settings: Settings
   paused: boolean
   preventIdleSleep?: boolean
+  taskNotifications?: boolean
   sleepRequest?: 'active' | 'unavailable'
   downloadBatches?: Record<string, DownloadBatch>
   externalLinks?: { count: number; rejected: boolean; storageError?: string }
@@ -760,6 +761,8 @@ export const api = {
     invoke<string>('retry_with_options', { id, item, options, useDefaultDestination, replaceSource, ...preferences }),
   setPaused: (paused: boolean) => invoke<void>('set_queue_paused', { paused }),
   setPreventIdleSleep: (enabled: boolean) => invoke<void>('set_prevent_idle_sleep', { enabled }),
+  setTaskNotifications: (enabled: boolean) => invoke<void>('set_task_notifications', { enabled }),
+  testTaskNotification: () => invoke<void>('test_task_notification'),
   resumeDownloadBatch: (id: string) => invoke<void>('resume_download_batch', { id }),
   saveSettings: (settings: Settings) => invoke<void>('save_settings', { settings }),
   transcriptionSetup: () => invoke<TranscriptionSetup>('transcription_setup'),
