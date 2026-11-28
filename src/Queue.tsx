@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import type { Ref } from 'react'
 import { api, message } from './api'
-import { useBackgroundTranscription } from './BackgroundTranscription'
+import { isActiveTranscriptionJob, useBackgroundTranscription } from './BackgroundTranscription'
 import type { DownloadBatch, GuidedRetryRequest, GuidedRetryResult, LibraryTaskMatch, PlaybackCompatibility, QueueSelectionAction, Task, TaskAction } from './api'
 import { formatSize } from './size-limits'
 import { describeContent } from './download-content'
@@ -373,7 +373,7 @@ function useCompletionActions(props: Props, options: CompletionProps, media: Tas
   const [compatibility, setCompatibility] = useState<{ taskId: string; source: PlaybackCompatibility }>()
   const [transcribing, setTranscribing] = useState<{ task?: Task } | null>(null)
   const background = useBackgroundTranscription()
-  const job = background.jobs.find(entry => ['starting', 'running', 'stopping'].includes(entry.state))
+  const job = background.jobs.find(isActiveTranscriptionJob)
   const activeTask = job?.sources[job.progress?.finished ?? 0]
   const affected = new Set(job?.sources.flatMap(source => 'taskId' in source ? [source.taskId] : []))
   const inspectedTask = inspecting && (props.tasks.find(task => task.id === inspecting.task.id) ?? inspecting.task)
@@ -689,6 +689,14 @@ export function Queue({ filter, onFilter, query, onQuery, searchRef, onReschedul
   </>
 }
 
+const transcriptionFilters = {
+  all: '全部历史',
+  todo: '待转写',
+  working: '排队或转写中',
+  versions: '有转写版本',
+} as const
+type TranscriptionFilter = keyof typeof transcriptionFilters
+
 export function History({ query, onQuery, searchRef, onExported, onPlayError, transcription, transcriptionAvailable,
   onTranscriptionConfigured, subscriptionScoped, batchScoped, ...props }: Props & SearchProps & CompletionProps & {
   onExported: (count: number) => void
@@ -703,8 +711,23 @@ export function History({ query, onQuery, searchRef, onExported, onPlayError, tr
   const [editingPlaylist, setEditingPlaylist] = useState(false)
   const [relinkingTasks, setRelinkingTasks] = useState<string[] | null>(null)
   const [relinkingBusy, setRelinkingBusy] = useState(false)
+  const [transcriptionFilter, setTranscriptionFilter] = useState<TranscriptionFilter>('all')
+  const { jobs } = useBackgroundTranscription()
   const finished = useMemo(() => props.tasks.filter(task => task.status === 'done'), [props.tasks])
-  const complete = useMemo(() => completedFirst(finished.filter(taskSearchMatcher(query))), [finished, query])
+  const searched = useMemo(() => completedFirst(finished.filter(taskSearchMatcher(query))), [finished, query])
+  const matches = useMemo(() => {
+    const manualIds = new Set(jobs.filter(job => job.work.kind === 'transcription' && isActiveTranscriptionJob(job))
+      .flatMap(job => job.sources.flatMap(source => 'taskId' in source ? [source.taskId] : [])))
+    const working = (task: Task) => manualIds.has(task.id) || task.automaticTranscription?.kind === 'running' ||
+      (!task.automaticTranscription && Boolean(task.options.afterDownloadTranscription))
+    return {
+      all: searched,
+      todo: searched.filter(task => isTranscribableTask(task) && !task.transcriptionFiles?.length && !working(task)),
+      working: searched.filter(working),
+      versions: searched.filter(task => Boolean(task.transcriptionFiles?.length)),
+    }
+  }, [searched, jobs])
+  const complete = matches[transcriptionFilter]
   const videos = useMemo(() => complete.filter(task => task.outputPath &&
     (task.batchMerge || task.options.mode === 'video' || (task.options.mode === 'pack' && task.options.packVideo))), [complete])
   const media = useMemo(() => complete.filter(isTranscribableTask), [complete])
@@ -719,7 +742,7 @@ export function History({ query, onQuery, searchRef, onExported, onPlayError, tr
         <TaskSearch label="搜索历史记录" query={query} onQuery={onQuery} searchRef={searchRef} />
         <div className="history-toolbar-actions">
           <Suspense fallback={<button className="secondary-button" type="button" disabled><Icon name="video" />合并视频</button>}>
-            <HistoryMerge tasks={finished} />
+            <HistoryMerge tasks={transcriptionFilter === 'all' ? finished : complete} />
           </Suspense>
           <button className="secondary-button" type="button" disabled={!transcriptionAvailable}
             onClick={completion.openBatchTranscription}><Icon name="subs" />生成字幕</button>
@@ -738,14 +761,24 @@ export function History({ query, onQuery, searchRef, onExported, onPlayError, tr
               onClick={() => setDelivering(true)}><Icon name="pack" />{complete.length ? '导出成品 ZIP' : '校验成品 ZIP'}</button>
             <button className="secondary-button" type="button" disabled={!transcriptionAvailable || !complete.length}
               onClick={() => setRelinkingTasks(complete.map(task => task.id))}><Icon name="folder" />重新关联成品</button>
-            <HistoryExport total={finished.length} searchIds={query.trim() ? complete.map(task => task.id) : null}
+            <HistoryExport total={finished.length} filteredIds={query.trim() || transcriptionFilter !== 'all' ? complete.map(task => task.id) : null}
               scope={batchScoped || subscriptionScoped ? { label: batchScoped ? '当前批次' : '当前订阅', ids: finished.map(task => task.id) } : undefined}
               onExported={onExported} />
           </ActionMenu>
         </div>
       </div>
-      <TaskPages key={query} tasks={complete}
-        empty={query.trim() ? '没有符合搜索条件的历史记录。' :
+      {!!finished.length && <div className="filters history-transcription-filters" role="group" aria-label="按转写状态筛选">
+        {(Object.keys(transcriptionFilters) as TranscriptionFilter[]).map(filter =>
+          <button className="filter" type="button" key={filter} aria-pressed={transcriptionFilter === filter}
+            onClick={() => setTranscriptionFilter(filter)}>
+            {transcriptionFilters[filter]} <span className="count">{matches[filter].length}</span>
+          </button>)}
+      </div>}
+      <TaskPages key={JSON.stringify([query, transcriptionFilter])} tasks={complete}
+        empty={transcriptionFilter !== 'all' ? <div className="empty-list">
+          <p>当前范围没有这个转写状态的任务。</p>
+          <button className="secondary-button" type="button" onClick={() => setTranscriptionFilter('all')}>查看当前范围全部历史</button>
+        </div> : query.trim() ? '没有符合搜索条件的历史记录。' :
           batchScoped ? '此批次暂无已完成任务。' : subscriptionScoped ? '此订阅暂无已完成任务。' : <TaskEmpty view="history" />}
         renderTask={completion.renderTask} />
       {completion.dialogs}
