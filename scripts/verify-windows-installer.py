@@ -58,7 +58,7 @@ def run_7zip(binary, *args):
     return result.stdout
 
 
-def verify(installer, app, tools, seven_zip, scratch_dir):
+def verify(installer, app, tools, seven_zip, scratch_dir, exact_app=False):
     resources = {
         f'tools/{path.relative_to(tools).as_posix()}': path
         for path in tools.rglob('*') if path.is_file()
@@ -88,7 +88,9 @@ def verify(installer, app, tools, seven_zip, scratch_dir):
     with TemporaryDirectory(prefix='verify-quickdownload-', dir=scratch_dir) as scratch:
         run_7zip(seven_zip, 'x', '-tNSIS', '-y', '-spd', f'-o{scratch}', str(installer), *expected)
         extracted = Path(scratch)
-        if not matches_app(app.read_bytes(), (extracted / app.name).read_bytes()):
+        linked = app.read_bytes()
+        packaged = (extracted / app.name).read_bytes()
+        if linked != packaged and (exact_app or not matches_app(linked, packaged)):
             raise ValueError('Installer app differs from the linked executable')
         for name, source in resources.items():
             if sha256(extracted / name) != sha256(source):
@@ -118,13 +120,14 @@ def main():
     parser.add_argument('--tools', required=True, type=Path, help='Windows resources used to build the installer')
     parser.add_argument('--seven-zip', default=shutil.which('7zz') or shutil.which('7z'))
     parser.add_argument('--scratch-dir', type=Path, help='Parent of the temporary extraction directory')
+    parser.add_argument('--exact-app', action='store_true', help='Require an exact app match to preserve its signature')
     args = parser.parse_args()
     if not args.seven_zip:
         parser.error('7-Zip is required. Set --seven-zip to its executable path.')
     installer = args.installer.resolve()
     try:
         report = verify(installer, args.app.resolve(), args.tools.resolve(), args.seven_zip,
-                        args.scratch_dir or installer.parent)
+                        args.scratch_dir or installer.parent, args.exact_app)
     except (OSError, ValueError) as error:
         print(error, file=sys.stderr)
         return 1
