@@ -115,6 +115,7 @@ jobs:
           attached=false
           mv "${images[0]}" "$(dirname "${images[0]}")/QuickDownload-${version}-macOS-${PLATFORM#macos-}.dmg"
       - name: Verify the contents of the Windows installer
+        id: windows_payload
         if: runner.os == 'Windows'
         shell: pwsh
         env:
@@ -127,6 +128,15 @@ jobs:
           $sevenZip = Get-Command 7z.exe -ErrorAction SilentlyContinue
           $sevenZipPath = if ($sevenZip) { $sevenZip.Source } else { "$env:ProgramFiles/7-Zip/7z.exe" }
           python scripts/verify-windows-installer.py $installer --app $app --tools src-tauri/bundled --seven-zip $sevenZipPath --scratch-dir $env:RUNNER_TEMP
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "installer=$installer" >> $env:GITHUB_OUTPUT
+      - name: Install the Windows preview and test a download
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          QD_INSTALLER_PATH: ${{ steps.windows_payload.outputs.installer }}
+        run: |
+          powershell.exe -NoProfile -Sta -File .\scripts\verify-installed-windows.ps1 -InstallerPath $env:QD_INSTALLER_PATH
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

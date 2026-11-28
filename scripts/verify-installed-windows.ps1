@@ -9,9 +9,10 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $installer = Get-Item -LiteralPath $InstallerPath
-if ($installer.PSIsContainer -or $installer.Name -notmatch '^QuickDownload_[0-9.]+_x64-setup\.exe$') {
+if ($installer.PSIsContainer -or $installer.Name -notmatch '^QuickDownload_([0-9]+\.[0-9]+\.[0-9]+)_x64-setup\.exe$') {
     throw 'Pass a QuickDownload Windows x64 setup executable.'
 }
+$version = $Matches[1]
 $hash = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash
 Write-Host "Testing $($installer.Name), SHA-256 $hash"
 $directory = Join-Path ([IO.Path]::GetTempPath()) ('quickdownload-install-' + [guid]::NewGuid().ToString('N'))
@@ -22,6 +23,9 @@ if ($setup.ExitCode -ne 0) {
 $app = Join-Path $directory 'quickdownload.exe'
 if (!(Test-Path -LiteralPath $app -PathType Leaf)) {
     throw 'QuickDownload setup did not create the application.'
+}
+if ((Get-Item -LiteralPath $app).VersionInfo.ProductVersion -ne $version) {
+    throw "The installed application version does not match the $version installer."
 }
 $stdout = Join-Path $directory 'fixture.log'
 $stderr = Join-Path $directory 'fixture-error.log'
