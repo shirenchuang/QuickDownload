@@ -13,16 +13,55 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 
 
-def media_files(root: Path, port: int, ffmpeg_program="ffmpeg") -> None:
-    def ffmpeg(*args: str) -> None:
-        run((ffmpeg_program, "-hide_banner", "-loglevel", "error", "-y", *args), cwd=root, check=True)
+def encode_fixture(root: Path, program, *args: str) -> None:
+    run((program, "-hide_banner", "-loglevel", "error", "-y", *args), cwd=root, check=True)
 
+
+def smoke_media_files(root: Path, port: int, ffmpeg_program="ffmpeg") -> None:
+    """Generate the MP4, split HLS, cover and subtitles used in the core smoke tests."""
+    ffmpeg = partial(encode_fixture, root, ffmpeg_program)
     ffmpeg(
         "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25",
         "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100",
         "-t", "12", "-c:v", "libx264", "-preset", "fast", "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-movflags", "+faststart", "fixture.mp4",
     )
+    for stream, disable in (("video", "-an"), ("audio", "-vn")):
+        ffmpeg("-i", "fixture.mp4", disable, "-c", "copy",
+               "-f", "hls", "-hls_playlist_type", "vod", "-hls_time", "2", f"{stream}.m3u8")
+    ffmpeg("-i", "fixture.mp4", "-frames:v", "1", "cover.jpg")
+    (root / "master.m3u8").write_text(
+        '#EXTM3U\n#EXT-X-VERSION:3\n'
+        '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="Main",DEFAULT=YES,AUTOSELECT=YES,URI="audio.m3u8"\n'
+        '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English",LANGUAGE="en",DEFAULT=YES,AUTOSELECT=YES,URI="subs.m3u8"\n'
+        '#EXT-X-STREAM-INF:BANDWIDTH=1200000,RESOLUTION=640x360,CODECS="avc1.64001f,mp4a.40.2",AUDIO="audio",SUBTITLES="subs"\n'
+        'video.m3u8\n', encoding="utf-8",
+    )
+    (root / "subs.m3u8").write_text(
+        "#EXTM3U\n#EXT-X-TARGETDURATION:12\n#EXT-X-VERSION:3\n#EXT-X-MEDIA-SEQUENCE:0\n"
+        "#EXTINF:12.000,\nfixture.vtt\n#EXT-X-ENDLIST\n", encoding="utf-8",
+    )
+    (root / "fixture.vtt").write_text(
+        "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nQuickDownload test subtitle.\n", encoding="utf-8",
+    )
+    (root / "fixture-fr.vtt").write_text(
+        "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nSous-titres de test.\n", encoding="utf-8",
+    )
+    (root / "page.html").write_text(
+        '<!doctype html><title>QuickDownload local fixture</title>'
+        '<meta property="og:title" content="QuickDownload local fixture">'
+        '<meta property="og:description" content="Local test video with two streams.">'
+        f'<meta property="og:image" content="http://127.0.0.1:{port}/cover.jpg">'
+        '<video controls poster="/cover.jpg"><source src="/fixture.mp4" type="video/mp4">'
+        '<track kind="subtitles" label="English" src="/fixture.vtt" srclang="en" default>'
+        '<track kind="subtitles" label="French" src="/fixture-fr.vtt" srclang="fr"></video>',
+        encoding="utf-8",
+    )
+
+
+def media_files(root: Path, port: int) -> None:
+    smoke_media_files(root, port)
+    ffmpeg = partial(encode_fixture, root, "ffmpeg")
     ffmpeg("-i", "fixture.mp4", "-map", "0", "-c", "copy", "original.mkv")
     ffmpeg("-i", "fixture.mp4", "-map", "0:a", "-c:a", "pcm_s16le", "original.wav")
     ffmpeg(
@@ -47,23 +86,12 @@ def media_files(root: Path, port: int, ffmpeg_program="ffmpeg") -> None:
         f'size="{(root / "plan-720.mp4").stat().st_size}"/>'
         '</switch></body></smil>', encoding="utf-8",
     )
-    for stream, disable in (("video", "-an"), ("audio", "-vn")):
-        ffmpeg("-i", "fixture.mp4", disable, "-c", "copy",
-               "-f", "hls", "-hls_playlist_type", "vod", "-hls_time", "2", f"{stream}.m3u8")
     ffmpeg("-i", "dual-audio.mkv", "-map", "0:a:1", "-c", "copy",
            "-f", "hls", "-hls_playlist_type", "vod", "-hls_time", "2", "audio-fr.m3u8")
     ffmpeg("-i", "fixture.mp4", "-c:v", "libx264", "-preset", "ultrafast", "-g", "50",
            "-sc_threshold", "0", "-c:a", "copy", "-f", "hls", "-hls_time", "2",
            "-hls_list_size", "0", "-hls_segment_filename", "live-stream%d.ts", "live-vod.m3u8")
-    ffmpeg("-i", "fixture.mp4", "-frames:v", "1", "cover.jpg")
     ffmpeg("-i", "fixture.mp4", "-vf", "scale=320:180", "-frames:v", "1", "cover-sm.png")
-    (root / "master.m3u8").write_text(
-        '#EXTM3U\n#EXT-X-VERSION:3\n'
-        '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="Main",DEFAULT=YES,AUTOSELECT=YES,URI="audio.m3u8"\n'
-        '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English",LANGUAGE="en",DEFAULT=YES,AUTOSELECT=YES,URI="subs.m3u8"\n'
-        '#EXT-X-STREAM-INF:BANDWIDTH=1200000,RESOLUTION=640x360,CODECS="avc1.64001f,mp4a.40.2",AUDIO="audio",SUBTITLES="subs"\n'
-        'video.m3u8\n', encoding="utf-8",
-    )
     ffmpeg("-i", "fixture.mp4", "-map", "0:v:0", "-map", "0:a:0", "-c", "copy",
            "-f", "dash", "-seg_duration", "2", "-use_template", "1", "-use_timeline", "1",
            "-init_seg_name", "source-dash-$RepresentationID$-init.m4s",
@@ -137,16 +165,6 @@ def media_files(root: Path, port: int, ffmpeg_program="ffmpeg") -> None:
         '<Representation id="picture-hdr" bandwidth="900000" width="320" height="180" frameRate="60" codecs="vp9.2,opus">'
         '<BaseURL>picture-hdr.webm</BaseURL></Representation></AdaptationSet></Period></MPD>\n', encoding="utf-8",
     )
-    (root / "subs.m3u8").write_text(
-        "#EXTM3U\n#EXT-X-TARGETDURATION:12\n#EXT-X-VERSION:3\n#EXT-X-MEDIA-SEQUENCE:0\n"
-        "#EXTINF:12.000,\nfixture.vtt\n#EXT-X-ENDLIST\n", encoding="utf-8",
-    )
-    (root / "fixture.vtt").write_text(
-        "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nQuickDownload test subtitle.\n", encoding="utf-8",
-    )
-    (root / "fixture-fr.vtt").write_text(
-        "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nSous-titres de test.\n", encoding="utf-8",
-    )
     (root / "fixture-native.ass").write_text(
         "[Script Info]\nScriptType: v4.00+\nPlayResX: 640\nPlayResY: 360\n"
         "\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, "
@@ -178,16 +196,6 @@ def media_files(root: Path, port: int, ffmpeg_program="ffmpeg") -> None:
         '<track kind="subtitles" label="English" src="/fixture.vtt" srclang="en">'
         '<track kind="subtitles" label="French" src="/fixture-fr.vtt" srclang="fr">'
         '<track kind="subtitles" label="German" src="/fixture-de.srt" srclang="de"></video>',
-        encoding="utf-8",
-    )
-    (root / "page.html").write_text(
-        '<!doctype html><title>QuickDownload local fixture</title>'
-        '<meta property="og:title" content="QuickDownload local fixture">'
-        '<meta property="og:description" content="Local test video with two streams.">'
-        f'<meta property="og:image" content="http://127.0.0.1:{port}/cover.jpg">'
-        '<video controls poster="/cover.jpg"><source src="/fixture.mp4" type="video/mp4">'
-        '<track kind="subtitles" label="English" src="/fixture.vtt" srclang="en" default>'
-        '<track kind="subtitles" label="French" src="/fixture-fr.vtt" srclang="fr"></video>',
         encoding="utf-8",
     )
     selection_title = "QuickDownload selection fixture [Q&A] '访谈' + 正片"

@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
 
-from media_fixture import MediaRequestHandler, media_files
+from media_fixture import MediaRequestHandler, smoke_media_files
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -34,7 +34,8 @@ def main():
     with TemporaryDirectory(prefix='quickdownload-smoke-media-') as directory:
         handler = partial(MediaRequestHandler, directory=directory)
         with ThreadingHTTPServer(('127.0.0.1', 0), handler) as server:
-            media_files(Path(directory), server.server_port, str(ffmpeg))
+            smoke_media_files(Path(directory), server.server_port, str(ffmpeg))
+            server.daemon_threads = False
             thread = Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
