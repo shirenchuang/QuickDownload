@@ -6259,6 +6259,43 @@ mod tests {
             assert!(
                 matches!(resumed_output.format, Format::Vtt) && resumed_output.include_transcript
             );
+            let disconnected = outputs[2].with_extension("offline");
+            fs::rename(&outputs[2], &disconnected).unwrap();
+            let (_stop, cancel) = watch::channel(false);
+            let failed = batch_transcription::export(
+                &reopened,
+                resumed.pending_sources(),
+                ExportOptions {
+                    destination: None,
+                    output: resumed_output,
+                    local: &retained_files,
+                    manual_job: Some(export_manual(&resumed)),
+                    ..options()
+                },
+                cancel,
+                |_| {},
+            )
+            .await
+            .unwrap();
+            assert!(failed.files.is_empty());
+            let missing = failed.results.into_iter().next().unwrap();
+            let error = missing.error.unwrap();
+            assert!(error.contains("已移动或无法读取"));
+            reopened
+                .finish_manual_transcription_job(
+                    job_id,
+                    false,
+                    false,
+                    None,
+                    [(missing.source, error)].into_iter(),
+                )
+                .unwrap();
+            let records = json!(reopened.list_manual_transcription_jobs().unwrap());
+            assert_eq!(records[0]["phase"], "failed");
+            assert!(records[0]["sources"][1]["error"].is_string());
+            fs::rename(&disconnected, &outputs[2]).unwrap();
+            let resumed = reopened.resume_manual_transcription_job(job_id).unwrap();
+            assert_eq!(resumed.pending_sources(), [local_source.clone()]);
             let (_stop, cancel) = watch::channel(false);
             let second = batch_transcription::export(
                 &reopened,

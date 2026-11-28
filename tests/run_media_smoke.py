@@ -19,6 +19,7 @@ SMOKE_TESTS = (
     'smoke::real_media_queue_and_reopen',
     'smoke::automatic_video_selection_keeps_quality_when_remuxing_to_mp4',
     'smoke::soft_subtitle_mp4_and_legacy_copy_keep_captions_and_originals',
+    'transcription::tests::converts_recognized_subtitle_to_webvtt',
     'queue::pending_move::tests::failed_transfer_resumes_at_the_copied_byte_after_moving',
     'queue::destinations::tests::missing_destination_waits_while_other_downloads_run_and_resumes_after_restart',
     'queue::network_retry_tests::network_retry_resumes_real_partial_download_after_reopening_the_queue',

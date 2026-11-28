@@ -751,6 +751,26 @@ printf '1\n00:00:00,100 --> 00:00:01,200\n字幕测试\n' > "$output.srt"
     }
 
     #[tokio::test]
+    #[ignore = "requires the bundled FFmpeg"]
+    async fn converts_recognized_subtitle_to_webvtt() {
+        let dir = tempfile::tempdir().unwrap();
+        let resources = PathBuf::from(std::env::var("QD_TEST_RESOURCES").unwrap());
+        let tools = crate::engine::Tools::discover(&resources, dir.path().join("cache"));
+        let (ffmpeg, _) = tools.ffmpeg_tools().unwrap();
+        let recognized = dir.path().join("识别.srt");
+        fs::write(&recognized, "1\n00:00:01,250 --> 00:00:02,500\n字幕测试\n").unwrap();
+        let (_sender, mut cancel) = watch::channel(false);
+        let path = convert_srt(&recognized, Format::Vtt, ffmpeg, &mut cancel)
+            .await
+            .unwrap();
+        assert_eq!(path.extension().unwrap(), "vtt");
+        let output = fs::read_to_string(path).unwrap();
+        assert!(output.starts_with("WEBVTT"));
+        assert!(output.contains("00:01.250 --> 00:02.500"));
+        assert!(output.contains("字幕测试"));
+    }
+
+    #[tokio::test]
     #[ignore = "requires explicit whisper, ffmpeg, model, and synthetic speech paths"]
     async fn whisper_transcribes_local_audio_to_supported_formats() {
         let required = |name| std::env::var(name).expect(name);
