@@ -13,7 +13,7 @@ use std::{
 };
 use uuid::Uuid;
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(untagged, rename_all_fields = "camelCase")]
 pub(crate) enum Source {
     History { task_id: String, name: String },

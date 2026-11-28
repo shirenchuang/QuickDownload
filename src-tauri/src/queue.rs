@@ -44,6 +44,7 @@ mod batch_results_tests;
 mod destinations;
 mod guided_retry;
 pub(crate) mod library_matches;
+pub(crate) mod manual_transcription;
 #[cfg(test)]
 mod network_retry_tests;
 #[cfg(test)]
@@ -508,6 +509,7 @@ impl Queue {
         )?;
         archive::initialize(&db)?;
         subscription_runs::initialize(&db)?;
+        manual_transcription::initialize(&db)?;
         let saved: Option<String> = db
             .query_row(
                 "SELECT payload FROM queue_snapshot WHERE id = 1",
@@ -1659,6 +1661,7 @@ impl Queue {
         files: &[&Path],
         source_stamp: Option<crate::automatic_transcription::SourceStamp>,
         automatic: bool,
+        manual_job: Option<Uuid>,
     ) -> Result<(), String> {
         let mut runtime = self.state.lock().expect("queue lock");
         let mut next = runtime.snapshot.clone();
@@ -1702,7 +1705,20 @@ impl Queue {
                 task.transcription_files.push(name);
             }
         }
-        runtime.commit(next)
+        runtime.commit_with(next, |transaction| {
+            if let Some(job_id) = manual_job {
+                manual_transcription::checkpoint(
+                    transaction,
+                    job_id,
+                    &crate::batch_media::Source::History {
+                        task_id: id.to_owned(),
+                        name: source.to_owned(),
+                    },
+                    files,
+                )?;
+            }
+            Ok(())
+        })
     }
 
     pub(crate) fn save_subtitle_translation(
@@ -1712,6 +1728,7 @@ impl Queue {
         original_path: &Path,
         stamp: crate::automatic_transcription::SourceStamp,
         translation: &str,
+        manual_job: Option<Uuid>,
     ) -> Result<PathBuf, String> {
         use crate::{automatic_transcription::SourceStamp, output_inventory};
         use std::io::{ErrorKind, Write};
@@ -1760,7 +1777,21 @@ impl Queue {
                         .map_or_else(|| name.clone(), |(folder, _)| format!("{folder}/{name}"));
                     task.subtitle_translations
                         .insert(relative, source.to_owned());
-                    if let Err(error) = runtime.commit(next) {
+                    let committed = runtime.commit_with(next, |transaction| {
+                        if let Some(job_id) = manual_job {
+                            manual_transcription::checkpoint(
+                                transaction,
+                                job_id,
+                                &crate::batch_media::Source::History {
+                                    task_id: id.to_owned(),
+                                    name: source.to_owned(),
+                                },
+                                &[&path],
+                            )?;
+                        }
+                        Ok(())
+                    });
+                    if let Err(error) = committed {
                         let _ = fs::remove_file(&path);
                         return Err(error);
                     }
@@ -5640,7 +5671,7 @@ mod tests {
         let original = folder.join(existing);
         let stamp = SourceStamp::from_metadata(&original.metadata().unwrap()).unwrap();
         let saved = queue
-            .save_subtitle_translation(&task.id, existing, &original, stamp, translation)
+            .save_subtitle_translation(&task.id, existing, &original, stamp, translation, None)
             .unwrap();
         let discover = || batch_media::discover_subtitles(&queue, vec![task.id.clone()]).unwrap();
         let names = discover()
@@ -5662,6 +5693,7 @@ mod tests {
                 .map(source)
                 .collect(),
             true,
+            None,
             &translator,
             cancel,
             |_| {},
@@ -5694,6 +5726,7 @@ mod tests {
             &queue,
             vec![source(existing), source(service_error)],
             true,
+            None,
             &translator,
             cancel,
             |progress| {
@@ -5742,8 +5775,27 @@ mod tests {
             runtime.commit(next).unwrap();
         }
         let stamp = SourceStamp::from_metadata(&source.metadata().unwrap()).unwrap();
+        let manual_id = Uuid::new_v4();
+        let subtitle_source = crate::batch_media::Source::History {
+            task_id: id.clone(),
+            name: name.into(),
+        };
+        let job = manual_transcription::Job::new(
+            manual_id,
+            manual_transcription::Work::Translation {
+                skip_existing: true,
+            },
+            vec![subtitle_source.clone()],
+            &HashMap::new(),
+            None,
+        )
+        .unwrap();
+        queue.save_manual_transcription_job(&job).unwrap();
+        assert!(queue
+            .save_subtitle_translation(&id, name, &source, stamp, translated, Some(Uuid::new_v4()),)
+            .is_err());
         let path = queue
-            .save_subtitle_translation(&id, name, &source, stamp, translated)
+            .save_subtitle_translation(&id, name, &source, stamp, translated, Some(manual_id))
             .unwrap();
         let result = path.file_name().unwrap().to_str().unwrap();
         assert_eq!(result, "example.en - 简体中文 (2).srt");
@@ -5754,6 +5806,15 @@ mod tests {
         drop(queue);
 
         let queue = paused_queue(root.path());
+        let record = json!(queue.list_manual_transcription_jobs().unwrap());
+        assert_eq!(record[0]["kind"], "translation");
+        assert_eq!(record[0]["phase"], "finished");
+        assert_eq!(record[0]["sources"][0]["files"], json!([result]));
+        assert_eq!(
+            queue.manual_transcription_file(manual_id, 0, 0).unwrap(),
+            path
+        );
+        assert!(queue.resume_manual_transcription_job(manual_id).is_err());
         let task = queue.finished_task(&id).unwrap();
         let inventory = json!(output_inventory::inventory(&task).unwrap());
         let files = inventory["files"].as_array().unwrap();
@@ -5766,7 +5827,7 @@ mod tests {
 
         fs::write(&source, "Modified subtitle").unwrap();
         assert!(queue
-            .save_subtitle_translation(&id, name, &source, stamp, translated)
+            .save_subtitle_translation(&id, name, &source, stamp, translated, None)
             .is_err());
         assert!(!root.path().join("example.en - 简体中文 (3).srt").exists());
     }
@@ -5796,7 +5857,15 @@ mod tests {
             crate::automatic_transcription::SourceStamp::from_metadata(&source.metadata().unwrap());
         let captions = "采访第二段 - 转写.srt";
         queue
-            .record_transcription_files(&id, "采访第二段.mp4", &source, &[&version], stamp, false)
+            .record_transcription_files(
+                &id,
+                "采访第二段.mp4",
+                &source,
+                &[&version],
+                stamp,
+                false,
+                None,
+            )
             .unwrap();
         drop(queue);
         let queue = paused_queue(root.path());
@@ -5936,6 +6005,7 @@ mod tests {
             let options = || ExportOptions {
                 destination: Some(temp.path()),
                 automatic_completed: None,
+                manual_job: None,
                 settings: &settings,
                 output: OutputOptions {
                     format: Format::Srt,
@@ -6104,6 +6174,172 @@ mod tests {
                 "{duration}"
             );
             assert_eq!(fs::read(&outputs[0]).unwrap(), original);
+            let (discovered, local) =
+                batch_media::discover_local(vec![outputs[2].clone()]).unwrap();
+            let local_source = discovered.files.into_iter().next().unwrap().source;
+            let history_source = sources().remove(0);
+            let job_id = Uuid::new_v4();
+            let text_output = OutputOptions {
+                format: Format::Vtt,
+                include_transcript: true,
+            };
+            let job = manual_transcription::Job::new(
+                job_id,
+                manual_transcription::Work::Transcription {
+                    output: text_output,
+                    video: None,
+                    translate_to_chinese: false,
+                    audio_stream: None,
+                    language: Language::En,
+                },
+                vec![history_source.clone(), local_source.clone()],
+                &local,
+                None,
+            )
+            .unwrap();
+            reopened.save_manual_transcription_job(&job).unwrap();
+            let export_manual = |job: &manual_transcription::Job| batch_transcription::ManualJob {
+                id: job.id,
+                completed: job.saved_count(),
+            };
+            let (stop, cancel) = watch::channel(false);
+            let first = batch_transcription::export(
+                &reopened,
+                job.pending_sources(),
+                ExportOptions {
+                    destination: None,
+                    output: text_output,
+                    local: &local,
+                    manual_job: Some(export_manual(&job)),
+                    ..options()
+                },
+                cancel,
+                |progress| {
+                    if progress.finished == 1
+                        && progress.stage == batch_transcription::Stage::Inspect
+                    {
+                        stop.send_replace(true);
+                    }
+                },
+            )
+            .await
+            .unwrap();
+            assert!(first.cancelled);
+            assert_eq!(first.files.len(), 2, "{}", json!(first));
+            assert_eq!(first.files[0].parent(), outputs[0].parent());
+            let preserved = fs::read_to_string(&first.files[0]).unwrap();
+            assert!(preserved
+                .trim_start_matches('\u{feff}')
+                .starts_with("WEBVTT"));
+            assert!(preserved.contains(" --> "));
+            drop(reopened);
+
+            let reopened = paused_queue(temp.path());
+            let records = json!(reopened.list_manual_transcription_jobs().unwrap());
+            assert_eq!(records[0]["phase"], "interrupted");
+            assert_eq!(
+                records[0]["sources"][0]["files"].as_array().unwrap().len(),
+                2
+            );
+            assert_eq!(
+                reopened.manual_transcription_file(job_id, 0, 0).unwrap(),
+                first.files[0]
+            );
+            let resumed = reopened.resume_manual_transcription_job(job_id).unwrap();
+            assert_eq!(resumed.pending_sources(), [local_source.clone()]);
+            let retained_files = resumed.local_files();
+            let manual_transcription::Work::Transcription {
+                output: resumed_output,
+                language: Language::En,
+                ..
+            } = resumed.work
+            else {
+                panic!("saved transcription options should survive a restart");
+            };
+            assert!(
+                matches!(resumed_output.format, Format::Vtt) && resumed_output.include_transcript
+            );
+            let disconnected = outputs[2].with_extension("offline");
+            fs::rename(&outputs[2], &disconnected).unwrap();
+            let (_stop, cancel) = watch::channel(false);
+            let failed = batch_transcription::export(
+                &reopened,
+                resumed.pending_sources(),
+                ExportOptions {
+                    destination: None,
+                    output: resumed_output,
+                    local: &retained_files,
+                    manual_job: Some(export_manual(&resumed)),
+                    ..options()
+                },
+                cancel,
+                |_| {},
+            )
+            .await
+            .unwrap();
+            assert!(failed.files.is_empty());
+            let missing = failed.results.into_iter().next().unwrap();
+            let error = missing.error.unwrap();
+            assert!(error.contains("已移动或无法读取"));
+            reopened
+                .finish_manual_transcription_job(
+                    job_id,
+                    false,
+                    false,
+                    None,
+                    [(missing.source, error)].into_iter(),
+                )
+                .unwrap();
+            let records = json!(reopened.list_manual_transcription_jobs().unwrap());
+            assert_eq!(records[0]["phase"], "failed");
+            assert!(records[0]["sources"][1]["error"].is_string());
+            fs::rename(&disconnected, &outputs[2]).unwrap();
+            let resumed = reopened.resume_manual_transcription_job(job_id).unwrap();
+            assert_eq!(resumed.pending_sources(), [local_source.clone()]);
+            let (_stop, cancel) = watch::channel(false);
+            let second = batch_transcription::export(
+                &reopened,
+                resumed.pending_sources(),
+                ExportOptions {
+                    destination: None,
+                    output: resumed_output,
+                    local: &retained_files,
+                    manual_job: Some(export_manual(&resumed)),
+                    ..options()
+                },
+                cancel,
+                |progress| {
+                    assert_eq!((progress.finished, progress.total), (1, 2));
+                    assert_eq!(progress.source, local_source);
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(second.files.len(), 2);
+            assert_eq!(
+                second.files[0].parent().unwrap().canonicalize().unwrap(),
+                outputs[2].parent().unwrap().canonicalize().unwrap()
+            );
+            reopened
+                .finish_manual_transcription_job(job_id, false, false, None, std::iter::empty())
+                .unwrap();
+            assert_eq!(
+                json!(reopened.list_manual_transcription_jobs().unwrap())[0]["phase"],
+                "finished"
+            );
+            assert_eq!(fs::read_to_string(&first.files[0]).unwrap(), preserved);
+            assert_eq!(fs::read(&outputs[0]).unwrap(), original);
+            assert!(reopened.resume_manual_transcription_job(job_id).is_err());
+            reopened.remove_manual_transcription_job(job_id).unwrap();
+            assert!(reopened
+                .list_manual_transcription_jobs()
+                .unwrap()
+                .is_empty());
+            assert!(first
+                .files
+                .iter()
+                .chain(&second.files)
+                .all(|path| path.is_file()));
         });
     }
 

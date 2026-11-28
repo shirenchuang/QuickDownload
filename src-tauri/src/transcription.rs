@@ -84,7 +84,7 @@ pub(super) fn checked_file(path: &Path, label: &str) -> Result<fs::Metadata, Str
     Ok(metadata)
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Format {
     Srt,
@@ -126,7 +126,7 @@ impl Format {
     }
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct OutputOptions {
     pub(crate) format: Format,
@@ -351,6 +351,11 @@ pub(crate) async fn convert_srt(
     }
     let converted = draft.with_extension(format.extension());
     if let Some(codec) = format.conversion_codec() {
+        let muxer = if matches!(format, Format::Vtt) {
+            "webvtt"
+        } else {
+            format.extension()
+        };
         let mut convert_subtitles = Command::new(ffmpeg);
         convert_subtitles
             .args([
@@ -366,7 +371,7 @@ pub(crate) async fn convert_srt(
                 "-i",
             ])
             .arg(draft)
-            .args(["-map", "0:s:0", "-c:s", codec, "-f", format.extension()])
+            .args(["-map", "0:s:0", "-c:s", codec, "-f", muxer])
             .arg(&converted);
         run(&mut convert_subtitles, "转写字幕格式转换", cancel).await?;
     } else {
@@ -743,6 +748,26 @@ printf '1\n00:00:00,100 --> 00:00:01,200\n字幕测试\n' > "$output.srt"
         assert!(error.contains("未找到带时间的文本"));
         assert_eq!(fs::read_to_string(published).unwrap(), "existing");
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 5);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the bundled FFmpeg"]
+    async fn converts_recognized_subtitle_to_webvtt() {
+        let dir = tempfile::tempdir().unwrap();
+        let resources = PathBuf::from(std::env::var("QD_TEST_RESOURCES").unwrap());
+        let tools = crate::engine::Tools::discover(&resources, dir.path().join("cache"));
+        let (ffmpeg, _) = tools.ffmpeg_tools().unwrap();
+        let recognized = dir.path().join("识别.srt");
+        fs::write(&recognized, "1\n00:00:01,250 --> 00:00:02,500\n字幕测试\n").unwrap();
+        let (_sender, mut cancel) = watch::channel(false);
+        let path = convert_srt(&recognized, Format::Vtt, ffmpeg, &mut cancel)
+            .await
+            .unwrap();
+        assert_eq!(path.extension().unwrap(), "vtt");
+        let output = fs::read_to_string(path).unwrap();
+        assert!(output.starts_with("WEBVTT"));
+        assert!(output.contains("00:01.250 --> 00:02.500"));
+        assert!(output.contains("字幕测试"));
     }
 
     #[tokio::test]

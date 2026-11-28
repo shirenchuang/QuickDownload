@@ -5664,7 +5664,7 @@ fn soft_subtitle_mp4_and_legacy_copy_keep_captions_and_originals() {
             .await
             .unwrap();
             queue
-                .record_transcription_files(&task.id, &name, &source, &[&old], None, false)
+                .record_transcription_files(&task.id, &name, &source, &[&old], None, false, None)
                 .unwrap();
             let task = queue.finished_task(&task.id).unwrap();
             let old_name = &task.transcription_files[0];

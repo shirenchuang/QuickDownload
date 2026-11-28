@@ -395,8 +395,8 @@ function useCompletionActions(props: Props, options: CompletionProps, media: Tas
   const [transcribing, setTranscribing] = useState<{ task?: Task } | null>(null)
   const background = useBackgroundTranscription()
   const job = background.jobs.find(isActiveTranscriptionJob)
-  const activeTask = job?.sources[job.progress?.finished ?? 0]
-  const affected = new Set(job?.sources.flatMap(source => 'taskId' in source ? [source.taskId] : []))
+  const activeTask = job?.progress?.source ?? job?.sources.find(source => !source.files.length)
+  const affected = new Set(job?.sources.flatMap(source => 'taskId' in source && !source.files.length ? [source.taskId] : []))
   const inspectedTask = inspecting && (props.tasks.find(task => task.id === inspecting.task.id) ?? inspecting.task)
 
   async function play(task: Task) {
@@ -420,8 +420,8 @@ function useCompletionActions(props: Props, options: CompletionProps, media: Tas
       (task.options.mode === 'pack' && task.options.packVideo) ? () => void play(task) : undefined}
     onTranscribe={transcriptionAvailable && isTranscribableTask(task) ? () => setTranscribing({ task }) : undefined}
     transcriptionStatus={affected.has(task.id) ? activeTask && 'taskId' in activeTask && activeTask.taskId === task.id ?
-      (job?.work.kind === 'translation' ? '正在翻译字幕' : '正在转写') :
-      (job?.work.kind === 'translation' ? '本批翻译中' : '本批转写中') : automaticTranscriptionLabel(task)}
+      (job?.kind === 'translation' ? '正在翻译字幕' : '正在转写') :
+      (job?.kind === 'translation' ? '本批翻译中' : '本批转写中') : automaticTranscriptionLabel(task)}
     onTranscriptionProgress={affected.has(task.id) ? background.show : () => background.showAutomatic(task.id)}
     onVersions={task.transcriptionFiles?.length ? () => setInspecting({ task, transcriptionOnly: true }) : undefined}
     opening={opening === task.id} playDisabled={opening !== null} />
@@ -736,8 +736,8 @@ export function History({ query, onQuery, searchRef, onExported, onPlayError, tr
   const finished = useMemo(() => props.tasks.filter(task => task.status === 'done'), [props.tasks])
   const searched = useMemo(() => completedFirst(finished.filter(taskSearchMatcher(query))), [finished, query])
   const matches = useMemo(() => {
-    const manualIds = new Set(jobs.filter(job => job.work.kind === 'transcription' && isActiveTranscriptionJob(job))
-      .flatMap(job => job.sources.flatMap(source => 'taskId' in source ? [source.taskId] : [])))
+    const manualIds = new Set(jobs.filter(job => job.kind === 'transcription' && isActiveTranscriptionJob(job))
+      .flatMap(job => job.sources.flatMap(source => 'taskId' in source && !source.files.length ? [source.taskId] : [])))
     const working = (task: Task) => manualIds.has(task.id) || task.automaticTranscription?.kind === 'running' ||
       (!task.automaticTranscription && Boolean(task.options.afterDownloadTranscription))
     return {

@@ -72,12 +72,11 @@ export function SubtitleTranslation({ taskId, name, locked }: { taskId: string; 
   const background = useBackgroundTranscription()
   const [open, setOpen] = useState(false)
   const matches = (source?: BatchMediaSource) => Boolean(source && 'taskId' in source && source.taskId === taskId && source.name === name)
-  const latest = background.jobs.find(job => job.work.kind === 'translation' && job.sources.some(matches))
-  const result = latest?.receipt?.results.find(matches)
-  const finished = latest?.progress?.finished ?? 0
+  const latest = background.jobs.find(job => job.kind === 'translation' && job.sources.some(matches))
+  const result = latest?.sources.find(matches)
   const active = latest?.state === 'starting' || latest?.state === 'running' || latest?.state === 'stopping'
-  const pending = active && latest.sources.slice(finished).some(matches)
-  const isCurrent = active && matches(latest.sources[finished])
+  const pending = active && result && !result.files.length
+  const isCurrent = active && matches(latest.progress?.source)
 
   return <section className="output-translation" aria-label="字幕翻译">
     {pending ? <p role="status">{latest.state === 'stopping' ? '正在停止翻译…' :
@@ -85,7 +84,7 @@ export function SubtitleTranslation({ taskId, name, locked }: { taskId: string; 
         `正在翻译 · ${latest.progress.percent}%`}</p> :
       <button type="button" className="secondary-button" aria-expanded={open} disabled={locked}
         onClick={() => setOpen(!open)}><Icon name="subs" tiny />翻译成简体中文</button>}
-    {result?.output && <p className="detail-text">已保存 {result.output}。在成品清单可预览或定位。</p>}
+    {result?.files[0] && <p className="detail-text">已保存 {result.files[0]}。在成品清单可预览或定位。</p>}
     {(result?.error || latest?.state === 'failed') && <p className="dialog-error" role="alert">{result?.error ?? latest?.error}</p>}
     {open && !pending && <SubtitleTranslationSetup locked={locked} onStart={() => {
       background.translate([{ taskId, name }], false)
