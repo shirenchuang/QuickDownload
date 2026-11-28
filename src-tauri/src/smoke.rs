@@ -2862,7 +2862,9 @@ fn native_download_archive_import_export_skip_and_explicit_retry() {
             )
             .unwrap()
         };
-        assert_eq!(discovery(&queue)[0]["status"], "archived");
+        let archived = discovery(&queue);
+        assert_eq!(archived[0]["status"], "archived");
+        assert!(archived[0].get("taskId").is_none());
         let original = DownloadOptions {
             container: "original".into(),
             ..options(Mode::Video)
@@ -2881,7 +2883,9 @@ fn native_download_archive_import_export_skip_and_explicit_retry() {
         let tasks = wait_for_finished(&queue).await;
         assert_eq!(tasks[0].status, Status::Done, "{:?}", tasks[0].error);
         assert!(queue.output_path(&skipped.id).unwrap().is_file());
-        assert_eq!(discovery(&queue)[0]["status"], "saved");
+        let saved = discovery(&queue);
+        assert_eq!(saved[0]["status"], "saved");
+        assert_eq!(saved[0]["taskId"], skipped.id);
 
         let mut clip = options(Mode::Video);
         clip.start = Some(1.0);
