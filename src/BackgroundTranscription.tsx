@@ -11,7 +11,9 @@ type Job = {
   name: string
   total: number
   sources: BatchMediaSource[]
+  output: BatchTranscriptionOutput
   state: 'starting' | 'running' | 'stopping' | 'finished' | 'failed'
+  retryStarted?: boolean
   progress?: BatchTranscriptionProgress
   receipt?: BatchTranscriptionReceipt
   error?: string
@@ -27,6 +29,10 @@ type Background = {
 }
 
 const BackgroundContext = createContext<Background | null>(null)
+
+function sourceKey(source: BatchMediaSource) {
+  return JSON.stringify('taskId' in source ? ['task', source.taskId, source.name] : ['local', source.localId, source.name])
+}
 
 const stages: Record<BatchTranscriptionProgress['stage'], string> = {
   inspect: '正在检查文件',
@@ -74,7 +80,7 @@ export function BackgroundTranscriptionProvider({ children, tasks }: { children:
     const id = historyJobId()
     activeId.current = id
     const name = sources.length === 1 ? sources[0].name : `${sources.length} 个文件`
-    const job: Job = { id, name, sources, total: sources.length, state: 'starting' }
+    const job: Job = { id, name, sources, output, total: sources.length, state: 'starting' }
     setJobs(items => [job, ...items].slice(0, 12))
     void api.transcribeHistoryBatch(sources, output, id, progress => {
       setJobs(items => items.map(job => job.id !== id ? job : {
@@ -104,6 +110,15 @@ export function BackgroundTranscriptionProvider({ children, tasks }: { children:
   async function reveal(job: Job, index: number) {
     try {
       await api.revealHistoryVideo(job.id, index)
+    } catch (failure) {
+      update(job.id, { error: message(failure) })
+    }
+  }
+
+  function retry(job: Job, sources: BatchMediaSource[]) {
+    try {
+      start(sources, job.output)
+      update(job.id, { retryStarted: true, error: undefined })
     } catch (failure) {
       update(job.id, { error: message(failure) })
     }
@@ -164,6 +179,8 @@ export function BackgroundTranscriptionProvider({ children, tasks }: { children:
             { name: item.transcript, index: item.transcriptIndex },
           ]).filter(file => file.name != null) ?? []
           const failures = job.receipt?.results.filter(item => item.error) ?? []
+          const saved = new Set(job.receipt?.results.filter(item => item.output).map(sourceKey))
+          const remaining = job.receipt ? job.sources.filter(source => !saved.has(sourceKey(source))) : []
           const progress = job.progress
           return <article className="transcription-job" key={job.id}>
             <h3>{job.name}</h3>
@@ -184,6 +201,8 @@ export function BackgroundTranscriptionProvider({ children, tasks }: { children:
               {failures.length > 0 && <ul>{failures.map((item, index) => <li key={index}>{item.name} · {item.error}</li>)}</ul>}
             </>}
             {job.error && <p className="dialog-error" role="alert">{job.error}</p>}
+            {!job.retryStarted && remaining.length > 0 && <button type="button" className="secondary-button" disabled={active}
+              onClick={() => retry(job, remaining)}>{job.receipt?.cancelled ? '继续剩余文件' : '重试未完成文件'}</button>}
           </article>
         })}
       </div>
