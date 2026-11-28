@@ -1,7 +1,7 @@
 use super::{history_subtitle, TranslateError, Translator};
 use crate::{
     batch_media::{self, Source},
-    batch_transcription::{Outcome, Progress, Receipt, Stage},
+    batch_transcription::{ManualJob, Outcome, Progress, Receipt, Stage},
     output_inventory::{self, ReviewKind},
     queue::Queue,
     transcription::output_name,
@@ -23,23 +23,26 @@ pub(crate) async fn export(
     queue: &Queue,
     sources: Vec<Source>,
     skip_existing: bool,
+    manual_job: Option<ManualJob>,
     translator: &Translator,
     mut cancel: watch::Receiver<bool>,
     update: impl Fn(Progress) + Sync,
 ) -> Receipt {
-    let total = sources.len();
+    let completed = manual_job.map_or(0, |job| job.completed);
+    let total = completed + sources.len();
     let mut results = Vec::with_capacity(total);
     let mut files = Vec::new();
     for source in sources {
         if *cancel.borrow() {
             break;
         }
-        let finished = results.len();
+        let finished = completed + results.len();
         let report = |stage, percent| {
             update(Progress {
                 finished,
                 total,
                 current: source.name().to_owned(),
+                source: source.clone(),
                 stage,
                 percent,
             });
@@ -49,6 +52,7 @@ pub(crate) async fn export(
             queue,
             &source,
             skip_existing,
+            manual_job.map(|job| job.id),
             translator,
             &mut cancel,
             &report,
@@ -91,6 +95,7 @@ async fn translate_one(
     queue: &Queue,
     source: &Source,
     skip_existing: bool,
+    manual_job: Option<uuid::Uuid>,
     translator: &Translator,
     cancel: &mut watch::Receiver<bool>,
     report: &(dyn Fn(Stage, Option<u8>) + Sync),
@@ -106,6 +111,11 @@ async fn translate_one(
     }
     if skip_existing {
         if let Some(output) = output_inventory::available_subtitle_translation(&task, name) {
+            if let Some(id) = manual_job {
+                queue
+                    .checkpoint_manual_transcription_file(id, source, &[&output])
+                    .map_err(TranslateError::File)?;
+            }
             return Ok(output);
         }
     }
@@ -124,7 +134,7 @@ async fn translate_one(
     let cancel = cancel.clone();
     tokio::task::spawn_blocking(move || {
         crate::history_merge::check_cancel(&cancel)?;
-        queue.save_subtitle_translation(&task_id, &name, &path, stamp, &translation)
+        queue.save_subtitle_translation(&task_id, &name, &path, stamp, &translation, manual_job)
     })
     .await
     .map_err(|_| TranslateError::File("无法保存中文译文。".into()))?

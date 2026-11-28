@@ -203,6 +203,7 @@ async fn transcribe(
         batch_transcription::ExportOptions {
             destination: None,
             automatic_completed: Some(completed),
+            manual_job: None,
             settings: &settings,
             output,
             video,

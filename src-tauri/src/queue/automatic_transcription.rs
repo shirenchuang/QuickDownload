@@ -397,7 +397,15 @@ mod tests {
         let stamp =
             crate::automatic_transcription::SourceStamp::from_metadata(&source.metadata().unwrap());
         queue
-            .record_transcription_files(&task.id, "第一课.mp4", &source, &[&output], stamp, true)
+            .record_transcription_files(
+                &task.id,
+                "第一课.mp4",
+                &source,
+                &[&output],
+                stamp,
+                true,
+                None,
+            )
             .unwrap();
         let has_checkpoint = || {
             let task = queue.finished_task(&task.id).unwrap();
@@ -421,7 +429,15 @@ mod tests {
         let stamp =
             crate::automatic_transcription::SourceStamp::from_metadata(&source.metadata().unwrap());
         queue
-            .record_transcription_files(&task.id, "第一课.mp4", &source, &[&output], stamp, true)
+            .record_transcription_files(
+                &task.id,
+                "第一课.mp4",
+                &source,
+                &[&output],
+                stamp,
+                true,
+                None,
+            )
             .unwrap();
         assert_eq!(
             queue
@@ -511,6 +527,7 @@ mod tests {
                 batch_transcription::ExportOptions {
                     destination: None,
                     automatic_completed: Some(0),
+                    manual_job: None,
                     settings: &settings.transcription,
                     output: OutputOptions {
                         format: Format::Srt,

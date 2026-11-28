@@ -66,6 +66,7 @@ pub(crate) struct ExportOptions<'a> {
     pub(crate) destination: Option<&'a Path>,
     /// A saved-file count from an automatic download job. Manual exports leave it unset.
     pub(crate) automatic_completed: Option<usize>,
+    pub(crate) manual_job: Option<ManualJob>,
     pub(crate) settings: &'a TranscriptionSettings,
     pub(crate) output: OutputOptions,
     pub(crate) video: Option<VideoMode>,
@@ -76,7 +77,13 @@ pub(crate) struct ExportOptions<'a> {
     pub(crate) local: &'a HashMap<Uuid, PathBuf>,
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy)]
+pub(crate) struct ManualJob {
+    pub(crate) id: Uuid,
+    pub(crate) completed: usize,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum VideoMode {
     Soft,
@@ -100,6 +107,7 @@ pub struct Progress {
     pub(crate) finished: usize,
     pub(crate) total: usize,
     pub(crate) current: String,
+    pub(crate) source: Source,
     pub(crate) stage: Stage,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) percent: Option<u8>,
@@ -114,6 +122,7 @@ pub(crate) async fn export(
 ) -> Result<Receipt, String> {
     let mut scratch = options
         .destination
+        .filter(|_| options.manual_job.is_none())
         .map(|destination| {
             if !destination.is_absolute() || !destination.is_dir() {
                 return Err("请选择本机的转写保存目录。");
@@ -124,8 +133,15 @@ pub(crate) async fn export(
                 .map_err(|_| "无法创建批量转写文件夹。")
         })
         .transpose()?;
-    let directory = scratch.as_ref().map(|work| work.path().to_path_buf());
-    let completed = options.automatic_completed.unwrap_or_default();
+    let directory = scratch
+        .as_ref()
+        .map(|work| work.path().to_path_buf())
+        .or_else(|| options.destination.map(Path::to_path_buf));
+    let completed = options
+        .manual_job
+        .map(|job| job.completed)
+        .or(options.automatic_completed)
+        .unwrap_or_default();
     let total = completed + sources.len();
     let mut results = Vec::with_capacity(sources.len());
     let mut paths = Vec::new();
@@ -141,6 +157,7 @@ pub(crate) async fn export(
                 stage,
                 percent,
                 current: source.name().into(),
+                source: source.clone(),
             })
         };
         report(Stage::Inspect, None);
@@ -256,7 +273,7 @@ async fn export_one(
         transcription::Step::Save if single_step => report(Stage::Save, None),
         transcription::Step::Save => {}
     };
-    if single_step && !alongside {
+    if single_step && !alongside && options.manual_job.is_none() {
         return transcription::transcribe_with_progress(
             options.settings,
             options.ffmpeg,
@@ -431,24 +448,27 @@ async fn export_one(
             return Err(error);
         }
     };
-    if alongside {
-        if let Source::History { task_id, name } = source {
-            let mut paths = vec![primary.as_path()];
-            paths.extend(transcript.as_deref());
-            if let Err(error) = queue.record_transcription_files(
-                task_id,
-                name,
-                &path,
-                &paths,
-                stamp,
-                options.automatic_completed.is_some(),
-            ) {
-                for path in paths {
-                    let _ = tokio::fs::remove_file(path).await;
-                }
-                return Err(error);
-            }
+    let mut paths = vec![primary.as_path()];
+    paths.extend(transcript.as_deref());
+    let manual_id = options.manual_job.map(|job| job.id);
+    let saved = match (alongside, source, manual_id) {
+        (true, Source::History { task_id, name }, _) => queue.record_transcription_files(
+            task_id,
+            name,
+            &path,
+            &paths,
+            stamp,
+            options.automatic_completed.is_some(),
+            manual_id,
+        ),
+        (_, _, Some(id)) => queue.checkpoint_manual_transcription_file(id, source, &paths),
+        _ => Ok(()),
+    };
+    if let Err(error) = saved {
+        for path in paths {
+            let _ = tokio::fs::remove_file(path).await;
         }
+        return Err(error);
     }
     if options.translator.is_some() {
         if let Some(draft) = recovery {
@@ -563,7 +583,8 @@ pub(crate) async fn compatible_playback_copy(
     .await?;
     history_merge::check_cancel(cancel)?;
     let output = publish(draft, &source.with_extension("mp4"))?;
-    if let Err(error) = queue.record_transcription_files(id, name, source, &[&output], stamp, false)
+    if let Err(error) =
+        queue.record_transcription_files(id, name, source, &[&output], stamp, false, None)
     {
         let _ = tokio::fs::remove_file(&output).await;
         return Err(error);
@@ -666,6 +687,7 @@ mod tests {
             let options = ExportOptions {
                 destination: Some(work.path()),
                 automatic_completed: None,
+                manual_job: None,
                 settings: &settings,
                 output: OutputOptions {
                     format: transcription::Format::Vtt,

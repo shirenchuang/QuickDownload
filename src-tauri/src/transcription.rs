@@ -84,7 +84,7 @@ pub(super) fn checked_file(path: &Path, label: &str) -> Result<fs::Metadata, Str
     Ok(metadata)
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Format {
     Srt,
@@ -126,7 +126,7 @@ impl Format {
     }
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct OutputOptions {
     pub(crate) format: Format,
@@ -351,6 +351,11 @@ pub(crate) async fn convert_srt(
     }
     let converted = draft.with_extension(format.extension());
     if let Some(codec) = format.conversion_codec() {
+        let muxer = if matches!(format, Format::Vtt) {
+            "webvtt"
+        } else {
+            format.extension()
+        };
         let mut convert_subtitles = Command::new(ffmpeg);
         convert_subtitles
             .args([
@@ -366,7 +371,7 @@ pub(crate) async fn convert_srt(
                 "-i",
             ])
             .arg(draft)
-            .args(["-map", "0:s:0", "-c:s", codec, "-f", format.extension()])
+            .args(["-map", "0:s:0", "-c:s", codec, "-f", muxer])
             .arg(&converted);
         run(&mut convert_subtitles, "转写字幕格式转换", cancel).await?;
     } else {

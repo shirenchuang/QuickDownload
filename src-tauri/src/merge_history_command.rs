@@ -4,7 +4,13 @@ use crate::{
     engine::safe_component,
     history_clips, history_delivery, history_frames, history_merge, history_playlist,
     output_inventory,
-    queue::{PendingMove, PendingMovePlan, PendingMoveProgress, PendingMoveReceipt, Queue},
+    queue::{
+        manual_transcription::{
+            Job as ManualTranscriptionJob, Summary as ManualTranscriptionSummary,
+            Work as ManualTranscriptionWork,
+        },
+        PendingMove, PendingMovePlan, PendingMoveProgress, PendingMoveReceipt, Queue,
+    },
     subtitle_attach, subtitle_export, task_notifications, track_export, transcription,
 };
 use serde::{Deserialize, Serialize};
@@ -1715,32 +1721,17 @@ pub async fn translate_history_subtitles(
     job_id: Uuid,
     on_progress: Channel<batch_transcription::Progress>,
 ) -> Result<batch_transcription::Receipt, String> {
-    use crate::subtitle_translation::{history, Translator};
-
-    history::validate_sources(&sources)?;
+    crate::subtitle_translation::history::validate_sources(&sources)?;
     let (_reservation, cancel) = jobs.reserve(job_id, true)?;
-    let store = key_store.inner().clone();
-    let key = tokio::task::spawn_blocking(move || store.read())
-        .await
-        .map_err(|_| "无法读取 DeepSeek 配置。")??
-        .ok_or("请先配置 DeepSeek API 密钥。")?;
-    let translator = Translator::new(key)?;
-    let mut receipt = history::export(
-        queue.inner(),
+    let job = ManualTranscriptionJob::new(
+        job_id,
+        ManualTranscriptionWork::Translation { skip_existing },
         sources,
-        skip_existing,
-        &translator,
-        cancel,
-        |progress| {
-            let _ = on_progress.send(progress);
-        },
-    )
-    .await;
-    if !receipt.files.is_empty() {
-        jobs.complete_outputs(job_id, std::mem::take(&mut receipt.files));
-    }
-    task_notifications::report_receipt(&queue, task_notifications::Work::Translation, &receipt);
-    Ok(receipt)
+        &HashMap::new(),
+        None,
+    )?;
+    queue.save_manual_transcription_job(&job)?;
+    run_manual_transcription(&queue, &jobs, key_store.inner(), &job, cancel, on_progress).await
 }
 
 #[tauri::command]
@@ -1777,82 +1768,226 @@ pub async fn transcribe_history_batch(
         .expect("history operation lock")
         .local_transcription_files
         .clone();
-    let settings = queue.settings();
-    let mut whisper = settings.transcription;
-    whisper.language = language;
-    if !whisper.is_configured() {
-        return Err("请先启用语音转写。".into());
+    let destination = if save_next_to_source {
+        None
+    } else {
+        let default = queue.settings().destination;
+        let directory = if use_default_destination {
+            let directory = PathBuf::from(default);
+            if !directory.is_absolute() {
+                return Err("默认保存位置无效。请选目录并转写。".into());
+            }
+            tokio::fs::create_dir_all(&directory)
+                .await
+                .map_err(|_| "无法使用默认保存位置。请选目录并转写。")?;
+            directory
+        } else {
+            let Some(directory) =
+                select_batch_folder(&app, &window, "选择批量转写保存目录", default, &mut cancel)
+                    .await?
+            else {
+                return Ok(None);
+            };
+            directory
+        };
+        Some(
+            tempfile::Builder::new()
+                .prefix("批量转写-")
+                .tempdir_in(directory)
+                .map_err(|_| "无法创建批量转写文件夹。")?,
+        )
+    };
+    let work = ManualTranscriptionWork::Transcription {
+        output,
+        video,
+        translate_to_chinese,
+        audio_stream,
+        language,
+    };
+    let job = ManualTranscriptionJob::new(
+        job_id,
+        work,
+        sources,
+        &local,
+        destination
+            .as_ref()
+            .map(|directory| directory.path().to_path_buf()),
+    )?;
+    queue.save_manual_transcription_job(&job)?;
+    if let Some(directory) = destination {
+        let _ = directory.keep();
     }
-    whisper.validate()?;
-    let translator = if translate_to_chinese {
-        let store = key_store.inner().clone();
+    run_manual_transcription(&queue, &jobs, key_store.inner(), &job, cancel, on_progress)
+        .await
+        .map(Some)
+}
+
+#[tauri::command]
+pub fn list_manual_transcription_jobs(
+    queue: State<'_, Queue>,
+) -> Result<Vec<ManualTranscriptionSummary>, String> {
+    queue.list_manual_transcription_jobs()
+}
+
+#[tauri::command]
+pub async fn resume_manual_transcription_job(
+    queue: State<'_, Queue>,
+    jobs: State<'_, HistoryJobs>,
+    key_store: State<'_, crate::subtitle_translation::KeyStore>,
+    job_id: Uuid,
+    on_progress: Channel<batch_transcription::Progress>,
+) -> Result<batch_transcription::Receipt, String> {
+    let (_reservation, cancel) = jobs.reserve(job_id, true)?;
+    let job = queue.resume_manual_transcription_job(job_id)?;
+    run_manual_transcription(&queue, &jobs, key_store.inner(), &job, cancel, on_progress).await
+}
+
+#[tauri::command]
+pub fn reveal_manual_transcription_file(
+    app: AppHandle,
+    queue: State<'_, Queue>,
+    job_id: Uuid,
+    source_index: usize,
+    file_index: usize,
+) -> Result<(), String> {
+    let path = queue.manual_transcription_file(job_id, source_index, file_index)?;
+    app.opener()
+        .reveal_item_in_dir(path)
+        .map_err(|error| format!("无法定位成品。{error}"))
+}
+
+#[tauri::command]
+pub fn remove_manual_transcription_job(
+    queue: State<'_, Queue>,
+    job_id: Uuid,
+) -> Result<(), String> {
+    queue.remove_manual_transcription_job(job_id)
+}
+
+async fn run_manual_transcription(
+    queue: &Queue,
+    jobs: &HistoryJobs,
+    key_store: &crate::subtitle_translation::KeyStore,
+    job: &ManualTranscriptionJob,
+    cancel: watch::Receiver<bool>,
+    on_progress: Channel<batch_transcription::Progress>,
+) -> Result<batch_transcription::Receipt, String> {
+    let result = process_manual_transcription(queue, key_store, job, cancel.clone(), |progress| {
+        let _ = on_progress.send(progress);
+    })
+    .await;
+    let failures = result
+        .as_ref()
+        .ok()
+        .into_iter()
+        .flat_map(|receipt| &receipt.results)
+        .filter_map(|outcome| {
+            outcome
+                .error
+                .clone()
+                .map(|error| (outcome.source.clone(), error))
+        });
+    let stopped = *cancel.borrow();
+    queue.finish_manual_transcription_job(
+        job.id,
+        stopped,
+        jobs.shutting_down(),
+        result.as_ref().err().cloned(),
+        failures,
+    )?;
+    let work = match job.work {
+        ManualTranscriptionWork::Transcription { .. } => task_notifications::Work::Transcription,
+        ManualTranscriptionWork::Translation { .. } => task_notifications::Work::Translation,
+    };
+    match &result {
+        Ok(receipt) => task_notifications::report_receipt(queue, work, receipt),
+        Err(_) if !stopped => queue.report_task_outcome(work, false),
+        Err(_) => {}
+    }
+    result
+}
+
+async fn process_manual_transcription(
+    queue: &Queue,
+    key_store: &crate::subtitle_translation::KeyStore,
+    job: &ManualTranscriptionJob,
+    cancel: watch::Receiver<bool>,
+    progress: impl Fn(batch_transcription::Progress) + Sync,
+) -> Result<batch_transcription::Receipt, String> {
+    use crate::subtitle_translation::{history, Translator};
+
+    let sources = job.pending_sources();
+    let manual_job = Some(batch_transcription::ManualJob {
+        id: job.id,
+        completed: job.saved_count(),
+    });
+    let translator = |include_original_option| async move {
+        let store = key_store.clone();
         let key = tokio::task::spawn_blocking(move || store.read())
             .await
             .map_err(|_| "无法读取 DeepSeek 配置。")??
-            .ok_or("请先配置 DeepSeek API 密钥，或选择保留原声语言。")?;
-        Some(crate::subtitle_translation::Translator::new(key)?)
-    } else {
-        None
+            .ok_or(if include_original_option {
+                "请先配置 DeepSeek API 密钥，或选择保留原声语言。"
+            } else {
+                "请先配置 DeepSeek API 密钥。"
+            })?;
+        Translator::new(key)
     };
-    let tools = queue.tools.refreshed();
-    let (ffmpeg, ffprobe) = tools.ffmpeg_tools()?;
-    let destination = if save_next_to_source {
-        None
-    } else if use_default_destination {
-        let directory = PathBuf::from(settings.destination);
-        if !directory.is_absolute() {
-            return Err("默认保存位置无效。请选目录并转写。".into());
+    match job.work {
+        ManualTranscriptionWork::Translation { skip_existing } => {
+            let translator = translator(false).await?;
+            Ok(history::export(
+                queue,
+                sources,
+                skip_existing,
+                manual_job,
+                &translator,
+                cancel,
+                progress,
+            )
+            .await)
         }
-        tokio::fs::create_dir_all(&directory)
-            .await
-            .map_err(|error| format!("无法使用默认保存位置。请选目录并转写。{error}"))?;
-        Some(directory)
-    } else {
-        let Some(directory) = select_batch_folder(
-            &app,
-            &window,
-            "选择批量转写保存目录",
-            settings.destination,
-            &mut cancel,
-        )
-        .await?
-        else {
-            return Ok(None);
-        };
-        Some(directory)
-    };
-    let options = batch_transcription::ExportOptions {
-        destination: destination.as_deref(),
-        automatic_completed: None,
-        settings: &whisper,
-        output,
-        video,
-        translator: translator.as_ref(),
-        audio_stream,
-        ffmpeg,
-        ffprobe,
-        local: &local,
-    };
-    let result = batch_transcription::export(queue.inner(), sources, options, cancel.clone(), |update| {
-        let _ = on_progress.send(update);
-    })
-    .await;
-    let receipt = match result {
-        Ok(receipt) => receipt,
-        Err(error) => {
-            if !*cancel.borrow() {
-                queue.report_task_outcome(task_notifications::Work::Transcription, false);
+        ManualTranscriptionWork::Transcription {
+            output,
+            video,
+            translate_to_chinese,
+            audio_stream,
+            language,
+        } => {
+            let mut whisper = queue.settings().transcription;
+            whisper.language = language;
+            if !whisper.is_configured() {
+                return Err("请先启用语音转写。".into());
             }
-            return Err(error);
+            whisper.validate()?;
+            let translator = if translate_to_chinese {
+                Some(translator(true).await?)
+            } else {
+                None
+            };
+            let tools = queue.tools.refreshed();
+            let (ffmpeg, ffprobe) = tools.ffmpeg_tools()?;
+            let destination = job.destination();
+            if destination.is_some_and(|path| !path.is_dir()) {
+                return Err("保存位置暂不可用。连接磁盘后可继续转写。".into());
+            }
+            let local = job.local_files();
+            let options = batch_transcription::ExportOptions {
+                destination,
+                automatic_completed: None,
+                manual_job,
+                settings: &whisper,
+                output,
+                video,
+                translator: translator.as_ref(),
+                audio_stream,
+                ffmpeg,
+                ffprobe,
+                local: &local,
+            };
+            batch_transcription::export(queue, sources, options, cancel, progress).await
         }
-    };
-    if let Some(folder) = &receipt.directory {
-        jobs.complete(job_id, PathBuf::from(folder));
-    } else if !receipt.files.is_empty() {
-        jobs.complete_outputs(job_id, receipt.files.clone());
     }
-    task_notifications::report_receipt(&queue, task_notifications::Work::Transcription, &receipt);
-    Ok(Some(receipt))
 }
 
 #[derive(Deserialize)]

@@ -537,6 +537,7 @@ export type BatchTagReceipt = {
   cancelled: boolean
 }
 export type BatchTranscriptionProgress = BatchFileProgress & {
+  source?: BatchMediaSource
   stage: 'inspect' | 'extract' | 'recognize' | 'translate' | 'save'
   percent?: number
 }
@@ -544,6 +545,14 @@ export type BatchTranscriptionReceipt = {
   directory: string | null
   results: (BatchMediaSource & { output: string | null; transcript?: string; outputIndex?: number; transcriptIndex?: number; error: string | null })[]
   cancelled: boolean
+}
+export type ManualTranscriptionJob = {
+  id: string
+  kind: 'transcription' | 'translation'
+  phase: 'running' | 'interrupted' | 'stopped' | 'finished' | 'failed'
+  versionsInHistory: boolean
+  sources: (BatchMediaSource & { files: string[]; error: string | null })[]
+  error: string | null
 }
 export type BatchAudioOptions = { format: AudioFormat | 'editingWav'; bitrate: number; audioQuality?: number; tracks: 'default' | 'all'; loudness?: LoudnessTarget }
 export type BatchSubtitleOptions = { format: EmbeddedSubtitleFormat; tracks: 'default' | 'all'; languages?: string[] }
@@ -873,6 +882,12 @@ export const api = {
     invoke<BatchTranscriptionReceipt | null>('transcribe_history_batch', {
       request: { sources, ...output, jobId, saveNextToSource: true }, onProgress: new Channel(update),
     }),
+  listManualTranscriptionJobs: () => invoke<ManualTranscriptionJob[]>('list_manual_transcription_jobs'),
+  resumeManualTranscriptionJob: (jobId: string, update: (progress: BatchTranscriptionProgress) => void) =>
+    invoke<BatchTranscriptionReceipt>('resume_manual_transcription_job', { jobId, onProgress: new Channel(update) }),
+  revealManualTranscriptionFile: (jobId: string, sourceIndex: number, fileIndex: number) =>
+    invoke<void>('reveal_manual_transcription_file', { jobId, sourceIndex, fileIndex }),
+  removeManualTranscriptionJob: (jobId: string) => invoke<void>('remove_manual_transcription_job', { jobId }),
   revealHistoryTrackExport: (jobId: string) => invoke<void>('reveal_history_track_export', { jobId }),
   pickHistorySubtitleFiles: (id: string, name: string) =>
     invoke<SubtitleAttachmentFile[]>('pick_history_subtitle_files', { id, name }),
