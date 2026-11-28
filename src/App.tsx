@@ -1089,12 +1089,12 @@ export function App() {
   async function saveWebsiteRecovery(site: string, setting: WebsiteSetting, retry: boolean) {
     if (!websiteRecovery) return
     await api.saveWebsiteSetting(site, setting)
+    await refresh()
     setWebsiteRecovery(undefined)
     if (retry && websiteRecovery.target === 'task') {
       void taskAction(websiteRecovery.id, 'retry')
       return
     }
-    void refresh()
     if (retry && websiteRecovery.target === 'link' && websiteRecovery.revision === analysisRevision.current) {
       const failure = failures.find(row => row.position === websiteRecovery.position)
       if (failure && (failure.rateLimitedUntil ?? 0) <= Math.floor(Date.now() / 1000)) {
