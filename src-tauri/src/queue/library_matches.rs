@@ -232,4 +232,54 @@ mod tests {
         assert!(lookup(&items[..1], MediaKind::Video).is_empty());
         assert!(!queue.archive_info().unwrap().skipping);
     }
+
+    #[test]
+    fn opens_newest_available_output_then_prefers_an_active_download() {
+        let root = tempfile::tempdir().unwrap();
+        let queue = super::super::tests::paused_queue(root.path());
+        let item = super::super::tests::media(1);
+        for _ in 0..4 {
+            queue
+                .enqueue_again(vec![item.clone()], options(Mode::Video))
+                .unwrap();
+        }
+        let old = root.path().join("older.mp4");
+        let recent = root.path().join("recent.mp4");
+        fs::write(&old, b"older media").unwrap();
+        fs::write(&recent, b"recent media").unwrap();
+        {
+            let mut runtime = queue.state.lock().unwrap();
+            let mut next = runtime.snapshot.clone();
+            for (index, path) in [&old, &recent].into_iter().enumerate() {
+                let task = &mut next.tasks[index];
+                task.status = Status::Done;
+                task.completed_at = Some((index + 1) as u64);
+                task.output_path = Some(path.to_string_lossy().into_owned());
+            }
+            next.tasks[3].status = Status::Downloading;
+            runtime.commit(next).unwrap();
+        }
+        let tasks = queue.snapshot().tasks;
+        let assert_match = |index: usize, status| {
+            let rows = queue
+                .library_matches(
+                    vec![Source {
+                        key: item.identity(),
+                        media_id: item.media_id.clone(),
+                        archive_keys: vec![],
+                        live: false,
+                    }],
+                    MediaKind::Video,
+                )
+                .unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].status, status);
+            assert_eq!(rows[0].task_id.as_deref(), Some(tasks[index].id.as_str()));
+        };
+        assert_match(1, Match::Saved);
+        fs::remove_file(recent).unwrap();
+        assert_match(0, Match::Saved);
+        fs::remove_file(old).unwrap();
+        assert_match(3, Match::Queued);
+    }
 }
