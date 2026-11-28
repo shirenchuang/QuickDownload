@@ -1,5 +1,8 @@
 use super::Queue;
-use crate::{batch_media::Source, batch_transcription::VideoMode, transcription};
+use crate::{
+    batch_media::Source, batch_transcription::VideoMode, model::Status, output_inventory,
+    transcription,
+};
 use rusqlite::{params, types::Type, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -10,6 +13,7 @@ use uuid::Uuid;
 
 const SAVE_ERROR: &str = "无法保存后台转写任务。";
 const READ_ERROR: &str = "无法读取后台转写任务。";
+const UNAVAILABLE_FILE: &str = "转写成品已移动或无法读取。";
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(
@@ -241,6 +245,23 @@ fn save(db: &Connection, job: &Job, phase: Phase) -> rusqlite::Result<()> {
     Ok(())
 }
 
+fn pending_local_job(
+    db: &Connection,
+    id: Uuid,
+    local_id: Uuid,
+) -> Result<(Job, Phase, usize), String> {
+    let (job, phase) = fetch(db, id)
+        .map_err(|_| READ_ERROR)?
+        .ok_or("找不到这个转写任务。")?;
+    if matches!(phase, Phase::Running | Phase::Finished) {
+        return Err("请在任务停止后重新选择待处理文件。".into());
+    }
+    let index = job.entries.iter().position(|entry| {
+        entry.files.is_empty() && matches!(&entry.source, Source::Local { local_id: source_id, .. } if *source_id == local_id)
+    }).ok_or("这个文件已处理或不在任务中。")?;
+    Ok((job, phase, index))
+}
+
 pub(super) fn checkpoint(
     db: &Connection,
     id: Uuid,
@@ -360,15 +381,103 @@ impl Queue {
         let (job, _) = fetch(&runtime.db, id)
             .map_err(|_| READ_ERROR)?
             .ok_or("找不到这个转写任务。")?;
-        job.entries
+        let (entry, path) = job
+            .entries
             .get(source_index)
-            .and_then(|entry| entry.files.get(file_index))
-            .filter(|path| {
-                path.is_absolute()
-                    && std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file())
-            })
-            .cloned()
-            .ok_or_else(|| "转写成品已移动或无法读取。".into())
+            .and_then(|entry| entry.files.get(file_index).map(|path| (entry, path)))
+            .ok_or(UNAVAILABLE_FILE)?;
+        if let (None, Source::History { task_id, name }) = (&job.destination, &entry.source) {
+            if let Some(task) = runtime
+                .snapshot
+                .tasks
+                .iter()
+                .find(|task| task.id == *task_id && task.status == Status::Done)
+            {
+                // Existing jobs store absolute paths. Their registered files share the
+                // source's relative directory, including chapters and their sidecars.
+                let leaf = path
+                    .file_name()
+                    .and_then(|leaf| leaf.to_str())
+                    .ok_or(UNAVAILABLE_FILE)?;
+                let relative = name
+                    .rsplit_once('/')
+                    .map_or_else(|| leaf.to_owned(), |(folder, _)| format!("{folder}/{leaf}"));
+                let registered = match job.work {
+                    Work::Transcription { .. } => task
+                        .transcription_sources
+                        .get(&relative)
+                        .is_some_and(|source| source.name == *name),
+                    Work::Translation { .. } => {
+                        task.subtitle_translations.get(&relative) == Some(name)
+                    }
+                };
+                if registered {
+                    return output_inventory::file(task, &relative).map_err(|_| {
+                        "转写成品已移动或无法读取。请在原成品详情中核对保存位置。".into()
+                    });
+                }
+                return Err(UNAVAILABLE_FILE.into());
+            }
+        }
+        if path.is_absolute()
+            && std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file())
+        {
+            Ok(path.clone())
+        } else {
+            Err(UNAVAILABLE_FILE.into())
+        }
+    }
+
+    pub(crate) fn local_manual_transcription_source(
+        &self,
+        id: Uuid,
+        local_id: Uuid,
+    ) -> Result<(String, PathBuf), String> {
+        let runtime = self.state.lock().expect("queue lock");
+        let (job, _, index) = pending_local_job(&runtime.db, id, local_id)?;
+        let entry = &job.entries[index];
+        let path = entry.local.clone().ok_or("找不到原文件记录。")?;
+        Ok((entry.source.name().to_owned(), path))
+    }
+
+    pub(crate) fn replace_local_manual_transcription_source(
+        &self,
+        id: Uuid,
+        local_id: Uuid,
+        previous: &Path,
+        selected: PathBuf,
+    ) -> Result<(), String> {
+        let (discovered, mut paths) = crate::batch_media::discover_local(vec![selected])?;
+        let Some(Source::Local {
+            local_id: picked_id,
+            name,
+        }) = discovered.files.into_iter().next().map(|file| file.source)
+        else {
+            return Err(discovered
+                .warnings
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| "请选择可读取的本机音频或视频文件。".into()));
+        };
+        let path = paths.remove(&picked_id).ok_or("无法读取所选文件。")?;
+        let runtime = self.state.lock().expect("queue lock");
+        let (mut job, phase, index) = pending_local_job(&runtime.db, id, local_id)?;
+        if job.entries[index].local.as_deref() != Some(previous) {
+            return Err("原文件位置已更新，请重新选择。".into());
+        }
+        if job
+            .entries
+            .iter()
+            .enumerate()
+            .any(|(other, entry)| other != index && entry.local.as_ref() == Some(&path))
+        {
+            return Err("所选文件已在这个转写任务中。".into());
+        }
+        let entry = &mut job.entries[index];
+        entry.source = Source::Local { local_id, name };
+        entry.local = Some(path);
+        entry.error = None;
+        save(&runtime.db, &job, phase).map_err(|_| SAVE_ERROR.into())
     }
 
     pub(crate) fn remove_manual_transcription_job(&self, id: Uuid) -> Result<(), String> {
@@ -384,5 +493,146 @@ impl Queue {
             return Err("找不到可移除的转写记录。".into());
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{media, paused_queue};
+    use super::*;
+    use crate::{engine::published_dir, history_relink, model::Mode, smoke::options};
+    use std::fs;
+
+    #[test]
+    fn locates_saved_transcription_and_translation_after_relinking_and_reopening() {
+        let root = tempfile::tempdir().unwrap();
+        let queue = paused_queue(root.path());
+        let mut recipe = options(Mode::Video);
+        recipe.advanced.split_chapters = true;
+        queue.enqueue(vec![media(1)], recipe).unwrap();
+        let task = queue.snapshot().tasks.remove(0);
+        let folder = published_dir(&task);
+        let chapter = folder.join("章节");
+        fs::create_dir_all(&chapter).unwrap();
+        fs::write(folder.join("成品.mp4"), b"primary video").unwrap();
+        let original = chapter.join("开场.mp4");
+        fs::write(&original, b"chapter video").unwrap();
+        let caption_name = "开场.en.srt";
+        let caption = chapter.join(caption_name);
+        fs::write(&caption, "1\n00:00:00,000 --> 00:00:01,000\nHello\n").unwrap();
+        let translated_text = "1\n00:00:00,000 --> 00:00:01,000\n你好\n";
+        let mut runtime = queue.state.lock().unwrap();
+        let mut snapshot = runtime.snapshot.clone();
+        snapshot.tasks[0].status = Status::Done;
+        snapshot.tasks[0].output_path =
+            Some(folder.join("成品.mp4").to_string_lossy().into_owned());
+        runtime.commit(snapshot).unwrap();
+        drop(runtime);
+
+        let transcription_id = Uuid::new_v4();
+        let chapter_name = "章节/开场.mp4";
+        let source = Source::History {
+            task_id: task.id.clone(),
+            name: chapter_name.into(),
+        };
+        let work = Work::Transcription {
+            output: transcription::OutputOptions {
+                format: transcription::Format::Srt,
+                include_transcript: true,
+            },
+            video: Some(VideoMode::Soft),
+            translate_to_chinese: false,
+            audio_stream: None,
+            language: transcription::Language::Auto,
+        };
+        queue
+            .save_manual_transcription_job(
+                &Job::new(transcription_id, work, vec![source], &HashMap::new(), None).unwrap(),
+            )
+            .unwrap();
+        let video = chapter.join("开场 - 软字幕.mkv");
+        let text = chapter.join("开场 - 转写.txt");
+        fs::write(&video, b"captioned version").unwrap();
+        fs::write(&text, b"transcript").unwrap();
+        queue
+            .record_transcription_files(
+                &task.id,
+                chapter_name,
+                &original,
+                &[&video, &text],
+                None,
+                false,
+                Some(transcription_id),
+            )
+            .unwrap();
+
+        let translation_id = Uuid::new_v4();
+        let subtitle = format!("章节/{caption_name}");
+        let source = Source::History {
+            task_id: task.id.clone(),
+            name: subtitle.clone(),
+        };
+        queue
+            .save_manual_transcription_job(
+                &Job::new(
+                    translation_id,
+                    Work::Translation {
+                        skip_existing: true,
+                    },
+                    vec![source],
+                    &HashMap::new(),
+                    None,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        let stamp = crate::automatic_transcription::SourceStamp::from_metadata(
+            &caption.metadata().unwrap(),
+        )
+        .unwrap();
+        let translation = queue
+            .save_subtitle_translation(
+                &task.id,
+                &subtitle,
+                &caption,
+                stamp,
+                translated_text,
+                Some(translation_id),
+            )
+            .unwrap();
+        assert_eq!(
+            queue
+                .manual_transcription_file(transcription_id, 0, 0)
+                .unwrap(),
+            video
+        );
+
+        let moved = root.path().join("换盘后改名的成品目录");
+        fs::rename(&folder, &moved).unwrap();
+        assert!(queue
+            .manual_transcription_file(transcription_id, 0, 0)
+            .is_err());
+        let saved = queue.finished_task(&task.id).unwrap();
+        let (_, changes) = history_relink::plan(vec![saved], &moved, true).unwrap();
+        assert_eq!(changes.len(), 1);
+        history_relink::confirm(&queue, changes, vec![task.id]).unwrap();
+        fs::create_dir_all(&chapter).unwrap();
+        fs::write(&video, b"unrelated file at the previous path").unwrap();
+        drop(queue);
+
+        let queue = paused_queue(root.path());
+        for (id, index, path, bytes) in [
+            (transcription_id, 0, video, b"captioned version".as_slice()),
+            (transcription_id, 1, text, b"transcript".as_slice()),
+            (translation_id, 0, translation, translated_text.as_bytes()),
+        ] {
+            let located = queue.manual_transcription_file(id, 0, index).unwrap();
+            assert_eq!(located, moved.join("章节").join(path.file_name().unwrap()));
+            assert_eq!(fs::read(&located).unwrap(), bytes);
+        }
+        fs::remove_file(moved.join("章节").join("开场 - 软字幕.mkv")).unwrap();
+        assert!(queue
+            .manual_transcription_file(transcription_id, 0, 0)
+            .is_err());
     }
 }

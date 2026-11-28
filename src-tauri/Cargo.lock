@@ -3244,7 +3244,7 @@ dependencies = [
 
 [[package]]
 name = "quickdownload"
-version = "0.192.8"
+version = "0.192.9"
 dependencies = [
  "base64 0.22.1",
  "calamine",

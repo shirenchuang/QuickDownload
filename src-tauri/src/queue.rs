@@ -6293,9 +6293,57 @@ mod tests {
             let records = json!(reopened.list_manual_transcription_jobs().unwrap());
             assert_eq!(records[0]["phase"], "failed");
             assert!(records[0]["sources"][1]["error"].is_string());
-            fs::rename(&disconnected, &outputs[2]).unwrap();
+            let moved_dir = temp.path().join("整理后的采访");
+            fs::create_dir(&moved_dir).unwrap();
+            let moved = moved_dir.join("已改名的采访.mp4");
+            fs::rename(&disconnected, &moved).unwrap();
+            let Source::Local { local_id, .. } = local_source else {
+                panic!("expected an authorized local file");
+            };
+            let (_, original_path) = reopened
+                .local_manual_transcription_source(job_id, local_id)
+                .unwrap();
+            assert!(reopened
+                .replace_local_manual_transcription_source(
+                    job_id,
+                    local_id,
+                    &original_path,
+                    outputs[0].with_extension("unsupported"),
+                )
+                .is_err());
+            reopened
+                .replace_local_manual_transcription_source(
+                    job_id,
+                    local_id,
+                    &original_path,
+                    moved.clone(),
+                )
+                .unwrap();
+            assert!(reopened
+                .replace_local_manual_transcription_source(
+                    job_id,
+                    local_id,
+                    &original_path,
+                    moved.clone(),
+                )
+                .is_err());
+            drop(reopened);
+            let reopened = paused_queue(temp.path());
+            let local_source = Source::Local {
+                local_id,
+                name: "已改名的采访.mp4".into(),
+            };
+            assert!(
+                json!(reopened.list_manual_transcription_jobs().unwrap())[0]["sources"][1]["error"]
+                    .is_null()
+            );
             let resumed = reopened.resume_manual_transcription_job(job_id).unwrap();
             assert_eq!(resumed.pending_sources(), [local_source.clone()]);
+            let retained_files = resumed.local_files();
+            assert_eq!(
+                retained_files.get(&local_id),
+                Some(&moved.canonicalize().unwrap())
+            );
             let (_stop, cancel) = watch::channel(false);
             let second = batch_transcription::export(
                 &reopened,
@@ -6318,7 +6366,7 @@ mod tests {
             assert_eq!(second.files.len(), 2);
             assert_eq!(
                 second.files[0].parent().unwrap().canonicalize().unwrap(),
-                outputs[2].parent().unwrap().canonicalize().unwrap()
+                moved_dir.canonicalize().unwrap()
             );
             reopened
                 .finish_manual_transcription_job(job_id, false, false, None, std::iter::empty())

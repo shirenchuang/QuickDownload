@@ -91,7 +91,7 @@ export function App() {
   const [queueQuery, setQueueQuery] = useState('')
   const [batchScope, setBatchScope] = useState<string>()
   const [libraryTask, setLibraryTask] = useState<LibraryTaskMatch>()
-  const [transcriptionVersionTaskId, setTranscriptionVersionTaskId] = useState<string>()
+  const [transcriptionOutput, setTranscriptionOutput] = useState<{ id: string; versionsOnly: boolean }>()
   const [batchResultsOpen, setBatchResultsOpen] = useState(false)
   const [subscriptionScope, setSubscriptionScope] = useState<SubscriptionOrigin>()
   const [historyQuery, setHistoryQuery] = useState('')
@@ -1230,7 +1230,7 @@ export function App() {
     warnings.some(warning => warning.includes('「设置 → 网络与登录」'))
   const [recoveryUrl] = loginRecovery ? linksInText(link) : []
   const tasks = snapshot?.tasks ?? []
-  const transcriptionVersionTask = transcriptionVersionTaskId ? tasks.find(task => task.id === transcriptionVersionTaskId) : undefined
+  const transcriptionTask = transcriptionOutput && tasks.find(task => task.id === transcriptionOutput.id)
   const failedTask = taskError && (tasks.find(task => task.id === taskError.id) ?? taskError)
   const taskRetryAt = failedTask?.rateLimitedUntil ?? undefined
   const recoveryRetryAt = websiteRecovery?.target === 'task' ? taskRetryAt :
@@ -1300,7 +1300,7 @@ export function App() {
     </div>
   </div>
 
-  return <BackgroundTranscriptionProvider tasks={tasks} onOpenVersions={setTranscriptionVersionTaskId}>
+  return <BackgroundTranscriptionProvider tasks={tasks} onOpenOutput={setTranscriptionOutput}>
     <div className="window"
       onDragEnter={event => {
         if (!desktop || analyzing || enqueueing || !hasLinkText(event.dataTransfer)) return
@@ -1656,9 +1656,9 @@ export function App() {
         </button>
       </div>
     </Modal>}
-    {transcriptionVersionTask && <TaskOutputs key={transcriptionVersionTask.id} task={transcriptionVersionTask} transcriptionOnly
+    {transcriptionTask && <TaskOutputs key={transcriptionTask.id} task={transcriptionTask} transcriptionOnly={transcriptionOutput?.versionsOnly}
       transcription={snapshot?.settings.transcription} onTranscriptionConfigured={transcriptionInstalled}
-      onClose={() => setTranscriptionVersionTaskId(undefined)} />}
+      onClose={() => setTranscriptionOutput(undefined)} />}
     {toast && <div className="toast" data-error={toast.error} role={toast.error ? 'alert' : 'status'}>{toast.text}</div>}
   </BackgroundTranscriptionProvider>
 }

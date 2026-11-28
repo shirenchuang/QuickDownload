@@ -1938,6 +1938,7 @@ fn main() {
             merge_history_command::list_manual_transcription_jobs,
             merge_history_command::resume_manual_transcription_job,
             merge_history_command::reveal_manual_transcription_file,
+            merge_history_command::replace_local_manual_transcription_source,
             merge_history_command::remove_manual_transcription_job,
             automatic_transcription::cancel_automatic_transcription,
             automatic_transcription::set_queued_transcription,
