@@ -645,7 +645,10 @@ impl Queue {
                 sleep_request: runtime.sleep_request.status(),
             };
             let caps = &snapshot.settings.connection.site_download_limits;
-            if !snapshot.paused && !caps.is_empty() && !runtime.workers.is_empty() {
+            let has_downloads = !runtime.workers.is_empty();
+            let checking_recovery = !snapshot.site_limits.is_empty()
+                && (has_downloads || !runtime.active_probes.is_empty());
+            if !snapshot.paused && ((!caps.is_empty() && has_downloads) || checking_recovery) {
                 let active = runtime.active_download_sites();
                 for task in &mut snapshot.tasks {
                     if !task.publish_pending
@@ -654,12 +657,14 @@ impl Queue {
                         && task.status == Status::Waiting
                         && !stopped_batch(task, &snapshot.download_batches)
                     {
-                        task.waiting_for_site_download_limit = site_limits::site_for_task(task)
-                            .and_then(|site| {
-                                caps.get(&site).copied().filter(|limit| {
-                                    active.get(&site).copied().unwrap_or_default() >= *limit
-                                })
-                            });
+                        if let Some(site) = site_limits::site_for_task(task) {
+                            let downloads = active.get(&site).copied().unwrap_or_default();
+                            task.waiting_for_site_download_limit =
+                                caps.get(&site).copied().filter(|limit| downloads >= *limit);
+                            task.waiting_for_site_recovery =
+                                snapshot.site_limits.contains_key(&site)
+                                    && (downloads > 0 || runtime.active_probes.contains_key(&site));
+                        }
                     }
                 }
             }
@@ -1180,8 +1185,8 @@ impl Queue {
             ("pause", Status::Waiting)
                 if task.waiting_for_destination
                     || task.network_retry.is_some_and(|retry| retry.at > now)
-                    || site_limits::deadline(&next.site_limits, task)
-                        .is_some_and(|at| at > now)
+                    || site_limits::site_for_task(task)
+                        .is_some_and(|site| runtime.site_probe_wait(&site, now).is_some())
                     || site_download_limit(&next.settings, task).is_some_and(
                         |(site, limit)| {
                             runtime
@@ -3273,6 +3278,7 @@ fn new_task(
         scheduled_at: None,
         rate_limited_until: None,
         waiting_for_site_download_limit: None,
+        waiting_for_site_recovery: false,
         rate_limit_retry_used: false,
         network_retry: None,
         completed_at: None,

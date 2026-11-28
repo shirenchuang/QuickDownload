@@ -1480,7 +1480,7 @@ export function App() {
               onExport={openPlaylistCatalog}
               onLoadSelection={loadPlaylistSelection} />
             {subscriptionBanner}
-            {snapshot ? <Queue key={subscriptionScope?.id ?? 'all'} {...queueProps} {...completionProps} filter={filter} onFilter={setFilter} query={queueQuery} onQuery={setQueueQuery}
+            {snapshot ? <Queue key={subscriptionScope?.id ?? 'all'} {...queueProps} {...completionProps} filter={filter} onFilter={setFilter} query={queueQuery} onQuery={setQueueQuery} queuePaused={snapshot.paused}
               libraryTask={libraryTask} onCloseLibraryTask={() => setLibraryTask(undefined)}
               intakeActive={analyzing || hasPreparedItems || playlists.length > 0 || failures.length > 0 || Boolean(linkError)}
               searchRef={searchRef} onReschedule={reschedule} downloadBatches={snapshot.downloadBatches} onResumeBatch={resumeDownloadBatch}

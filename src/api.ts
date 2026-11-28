@@ -209,6 +209,7 @@ export type Task = {
   rateLimitedUntil?: number | null
   rateLimitRetryUsed?: boolean
   waitingForSiteDownloadLimit?: number
+  waitingForSiteRecovery?: boolean
   networkRetry?: { attempt: number; at: number; reason: 'connection' | 'timeout' | 'serviceUnavailable' }
   completedAt?: number | null
   publicationTime?: { modifiedAt: number | null; issue?: 'unavailable' | 'couldNotSet' }

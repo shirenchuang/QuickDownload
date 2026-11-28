@@ -334,6 +334,7 @@ mod tests {
             scheduled_at: None,
             rate_limited_until: None,
             waiting_for_site_download_limit: None,
+            waiting_for_site_recovery: false,
             rate_limit_retry_used: false,
             network_retry: None,
             completed_at: None,
