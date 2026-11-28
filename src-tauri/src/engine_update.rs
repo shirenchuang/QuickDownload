@@ -474,7 +474,7 @@ pub(crate) fn client(connection: &Connection) -> Result<Client, String> {
     builder.build().map_err(network_error)
 }
 
-fn checked_response(response: Result<Response, reqwest::Error>) -> Result<Response, String> {
+pub(crate) fn checked_response(response: Result<Response, reqwest::Error>) -> Result<Response, String> {
     response
         .and_then(Response::error_for_status)
         .map_err(network_error)
@@ -567,7 +567,7 @@ async fn read_release(
     Ok(validate_release(release, channel, target)?)
 }
 
-async fn read_body(mut response: Response, max_bytes: usize) -> Result<Vec<u8>, String> {
+pub(crate) async fn read_body(mut response: Response, max_bytes: usize) -> Result<Vec<u8>, String> {
     let mut contents = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(network_error)? {
         if contents.len() + chunk.len() > max_bytes {
