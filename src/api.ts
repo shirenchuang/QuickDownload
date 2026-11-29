@@ -765,6 +765,8 @@ export const api = {
     invoke<MediaDetailsReport>('batch_media_details', { items }),
   hlsSections: (item: MediaItem) => invoke<HlsSection[]>('hls_sections', { item }),
   listSourceCovers: (item: MediaItem) => invoke<SourceCover[]>('list_source_covers', { item }),
+  previewSourceSubtitle: (item: MediaItem, track: SubtitleChoice) =>
+    invoke<OutputSubtitleReview>('preview_source_subtitle', { item, track }),
   previewBilibiliCover: (url: string) => invoke<string | null>('preview_bilibili_cover', { url }),
   analyzePlaylistPage: (url: string, start: number, end: number) =>
     invoke<{ items: MediaItem[]; warnings: string[]; playlist: PlaylistPageInfo; interrupted: boolean }>(

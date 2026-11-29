@@ -111,6 +111,13 @@ def smoke_media_files(root: Path, port: int, ffmpeg_program="ffmpeg") -> None:
         '<track kind="subtitles" label="French" src="/fixture-fr.vtt" srclang="fr"></video>',
         encoding="utf-8",
     )
+    (root / "caption-preview.html").write_text(
+        '<!doctype html><title>Preview captions without media</title>'
+        '<video><source src="/caption-preview-media.mp4" type="video/mp4">'
+        '<track kind="subtitles" src="/fixture.vtt" srclang="en">'
+        '<track kind="subtitles" src="/fixture-fr.vtt" srclang="fr"></video>',
+        encoding="utf-8",
+    )
     copyfile(root / "fixture.mp4", root / "playlist-first.mp4")
     copyfile(root / "fixture.mp4", root / "playlist-second.mp4")
     (root / "shortcut-playlist.xml").write_text(

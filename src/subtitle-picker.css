@@ -50,6 +50,10 @@
   scrollbar-width: thin;
 }
 
+.subtitle-picker-row { display: flex; align-items: center; gap: 5px; }
+.subtitle-picker-row > label { flex: 1; min-width: 0; }
+.subtitle-picker-row > button { flex: none; }
+
 .subtitle-picker-track {
   display: flex;
   align-items: center;

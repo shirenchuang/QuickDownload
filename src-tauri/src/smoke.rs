@@ -6134,6 +6134,44 @@ fn real_media_queue_and_reopen() {
         assert_eq!(hls.heights, vec![360]);
         assert!(hls.subtitles.iter().any(|track| track.id == "en"));
 
+        let caption_page = tools
+            .analyze(
+                vec![format!("{base}/caption-preview.html")],
+                &settings.connection,
+            )
+            .await
+            .unwrap();
+        let caption_item = &caption_page.items[0];
+        for (id, expected) in [
+            ("fr", "Sous-titres de test."),
+            ("en", "QuickDownload test subtitle."),
+        ] {
+            let choice = SubtitleChoice {
+                id: id.into(),
+                automatic: false,
+            };
+            let review = tools
+                .source_subtitle_preview(caption_item, &choice, &settings.connection)
+                .await
+                .unwrap();
+            let json = serde_json::to_value(review).unwrap();
+            assert_eq!(json["kind"], "subtitle");
+            assert_eq!(json["cues"].as_array().unwrap().len(), 1);
+            assert_eq!(json["cues"][0]["text"], expected);
+            assert_eq!(json["cues"][0]["endMillis"], 2000);
+        }
+        let automatic = tools
+            .source_subtitle_preview(
+                caption_item,
+                &SubtitleChoice {
+                    id: "fr".into(),
+                    automatic: true,
+                },
+                &settings.connection,
+            )
+            .await;
+        assert!(matches!(automatic, Err(message) if message.contains("已不可选")));
+
         let queue = Queue::open(&database, settings.clone(), tools.clone()).unwrap();
         queue.set_paused(true).unwrap();
         queue.set_task_notifications(true).unwrap();

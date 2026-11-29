@@ -489,6 +489,23 @@ async fn list_source_covers(
 }
 
 #[tauri::command]
+async fn preview_source_subtitle(
+    queue: State<'_, Queue>,
+    item: MediaItem,
+    track: model::SubtitleChoice,
+) -> Result<output_inventory::Review, queue::SiteRequestError> {
+    let tools = queue.tools.refreshed();
+    let connection = queue.settings().connection;
+    queue
+        .gate_site_request(
+            &item.url,
+            tools.source_subtitle_preview(&item, &track, &connection),
+            |_| &[],
+        )
+        .await
+}
+
+#[tauri::command]
 async fn analyze_playlist_page(
     queue: State<'_, Queue>,
     url: String,
@@ -1901,6 +1918,7 @@ fn main() {
             hls_sections,
             preview_bilibili_cover,
             list_source_covers,
+            preview_source_subtitle,
             analyze_playlist_page,
             analyze_playlist_selection,
             restore_saved_playlist,
