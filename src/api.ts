@@ -742,8 +742,9 @@ export type SubscriptionFile = {
   }[]
 }
 export type SubscriptionFileResult = { added: number; skipped: number }
+type AppInstaller = { platform: string; version: string; url: string; previewArchive: boolean; bytes: number }
 export type AppRelease = { version: string; prerelease: boolean; newer: boolean; changes?: string[];
-  installer?: { platform: string; version: string; url: string; previewArchive: boolean; bytes: number } }
+  installer?: AppInstaller; newerPreviewArchive?: AppInstaller }
 
 export type ExtensionBrowser = 'chrome' | 'edge' | 'chromium'
 export type PreparedBrowserExtension = { folder: string; browsers: ExtensionBrowser[]; version: string; backup?: string }

@@ -57,6 +57,8 @@ pub struct AppRelease {
     changes: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     installer: Option<AppInstaller>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    newer_preview_archive: Option<AppInstaller>,
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -230,6 +232,7 @@ fn select_release(
         newer: *key > current,
         changes: changes(latest.body.as_deref()),
         installer: None,
+        newer_preview_archive: None,
     };
     let newer = published
         .into_iter()
@@ -239,38 +242,47 @@ fn select_release(
     Ok((update, newer))
 }
 
-async fn available_installer<F, Lookup>(
-    releases: Vec<GithubRelease>,
+async fn available_installers<F, Lookup>(
+    releases: &[GithubRelease],
     target: InstallerTarget,
     mut lookup: Lookup,
-) -> Option<AppInstaller>
+) -> (Option<AppInstaller>, Option<AppInstaller>)
 where
     F: Future<Output = Result<Option<PreviewArtifacts>, String>>,
     Lookup: FnMut(u64) -> F,
 {
-    let mut remaining = PREVIEW_INSTALLER_CHECKS;
-    for release in releases {
-        let version = &release.tag_name[1..];
-        if let Some(installer) = target.release_asset(&release, version) {
-            return Some(installer);
-        }
-        if let Some(run) = preview_run(&release).filter(|_| remaining > 0) {
-            remaining -= 1;
-            match lookup(run).await {
-                Ok(Some(artifacts)) => {
-                    if let Some(installer) =
-                        target.preview_asset(artifacts, run, &release.target_commitish, version)
-                    {
-                        return Some(installer);
-                    }
+    let direct = releases.iter().enumerate().find_map(|(index, release)| {
+        target
+            .release_asset(release, &release.tag_name[1..])
+            .map(|installer| (index, installer))
+    });
+    let newer = direct.as_ref().map_or(releases.len(), |(index, _)| *index);
+    let mut archive = None;
+    for (release, run) in releases[..newer]
+        .iter()
+        .filter_map(|release| preview_run(release).map(|run| (release, run)))
+        .take(PREVIEW_INSTALLER_CHECKS)
+    {
+        match lookup(run).await {
+            Ok(Some(artifacts)) => {
+                archive = target.preview_asset(
+                    artifacts,
+                    run,
+                    &release.target_commitish,
+                    &release.tag_name[1..],
+                );
+                if archive.is_some() {
+                    break;
                 }
-                Ok(None) => {}
-                // A network error or API rate limit should leave direct release assets usable.
-                Err(_) => remaining = 0,
             }
+            Ok(None) => {}
+            Err(_) => break,
         }
     }
-    None
+    match direct {
+        Some((_, installer)) => (Some(installer), archive),
+        None => (archive, None),
+    }
 }
 
 async fn github_json<T: DeserializeOwned>(
@@ -324,8 +336,8 @@ pub async fn check_app_release(
         return Ok(update);
     };
     let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
-    update.installer =
-        available_installer(newer, target, |run| lookup_preview(&client, run, deadline)).await;
+    (update.installer, update.newer_preview_archive) =
+        available_installers(&newer, target, |run| lookup_preview(&client, run, deadline)).await;
     Ok(update)
 }
 
@@ -357,6 +369,7 @@ mod tests {
                 newer: true,
                 changes: vec![],
                 installer: None,
+                newer_preview_archive: None,
             }
         );
         assert!(!select_release(fixture(), "0.12.0").unwrap().0.newer);
@@ -475,24 +488,26 @@ mod tests {
         assert_eq!(update.version, "0.192.31");
         assert_eq!(update.changes, ["修复下载。"]);
         let mut calls = vec![];
-        let installer = available_installer(candidates, InstallerTarget::WindowsX64, |run| {
-            calls.push(run);
-            let artifacts = (run == 2).then_some(PreviewArtifacts {
-                artifacts: vec![PreviewArtifact {
-                    id: 42,
-                    name: "QuickDownload-windows-x64".into(),
-                    expired: false,
-                    size_in_bytes: 256,
-                    workflow_run: Some(ArtifactRun {
-                        id: run,
-                        head_sha: COMMIT.to_owned(),
-                    }),
-                }],
-            });
-            std::future::ready(Ok(artifacts))
-        })
-        .await
-        .unwrap();
+        let (installer, newer_preview) =
+            available_installers(&candidates, InstallerTarget::WindowsX64, |run| {
+                calls.push(run);
+                let artifacts = (run == 2).then_some(PreviewArtifacts {
+                    artifacts: vec![PreviewArtifact {
+                        id: 42,
+                        name: "QuickDownload-windows-x64".into(),
+                        expired: false,
+                        size_in_bytes: 256,
+                        workflow_run: Some(ArtifactRun {
+                            id: run,
+                            head_sha: COMMIT.to_owned(),
+                        }),
+                    }],
+                });
+                std::future::ready(Ok(artifacts))
+            })
+            .await;
+        let installer = installer.unwrap();
+        assert!(newer_preview.is_none());
         assert_eq!(calls, [1, 2]);
         assert_eq!(installer.version, "0.192.30");
         assert!(installer.url.ends_with("/actions/runs/2/artifacts/42"));
@@ -514,16 +529,18 @@ mod tests {
             releases.push(stable);
             let (_, candidates) = select_release(releases, "0.192.29").unwrap();
             let mut calls = vec![];
-            let installer = available_installer(candidates, InstallerTarget::AppleSilicon, |run| {
-                calls.push(run);
-                std::future::ready(if error {
-                    Err("transient error".to_owned())
-                } else {
-                    Ok(None)
+            let (installer, newer_preview) =
+                available_installers(&candidates, InstallerTarget::AppleSilicon, |run| {
+                    calls.push(run);
+                    std::future::ready(if error {
+                        Err("transient error".to_owned())
+                    } else {
+                        Ok(None)
+                    })
                 })
-            })
-            .await
-            .unwrap();
+                .await;
+            let installer = installer.unwrap();
+            assert!(newer_preview.is_none());
             assert_eq!(
                 calls.len(),
                 if error { 1 } else { PREVIEW_INSTALLER_CHECKS }
@@ -533,5 +550,62 @@ mod tests {
         }
         let (_, current) = select_release(vec![preview_release(30, 9)], "0.192.30").unwrap();
         assert!(current.is_empty());
+    }
+
+    #[tokio::test]
+    async fn direct_installer_is_primary_and_only_newer_archives_are_checked() {
+        for target in [
+            InstallerTarget::AppleSilicon,
+            InstallerTarget::IntelMac,
+            InstallerTarget::WindowsX64,
+        ] {
+            let uploaded = |version: &str| ReleaseAsset {
+                name: target.asset_name(version),
+                state: "uploaded".into(),
+                size: 1024,
+            };
+            let mut previous = preview_release(32, 32);
+            previous.assets.push(uploaded("0.192.32"));
+            let (_, mut candidates) = select_release(
+                vec![preview_release(31, 31), previous, preview_release(33, 33)],
+                "0.192.30",
+            )
+            .unwrap();
+            let (installer, archive) = available_installers(&candidates, target, |run| {
+                assert_eq!(run, 33);
+                std::future::ready(Ok(Some(PreviewArtifacts {
+                    artifacts: vec![PreviewArtifact {
+                        id: 72,
+                        name: target.artifact_name().into(),
+                        expired: false,
+                        size_in_bytes: 2048,
+                        workflow_run: Some(ArtifactRun {
+                            id: run,
+                            head_sha: COMMIT.into(),
+                        }),
+                    }],
+                })))
+            })
+            .await;
+            let installer = installer.unwrap();
+            let archive = archive.unwrap();
+            assert_eq!(installer.version, "0.192.32");
+            assert!(!installer.preview_archive);
+            assert!(installer.url.ends_with(&target.asset_name("0.192.32")));
+            assert_eq!(archive.version, "0.192.33");
+            assert!(archive.preview_archive);
+
+            candidates[0].assets.push(uploaded("0.192.33"));
+            let (installer, archive) = available_installers(
+                &candidates,
+                target,
+                |_| -> std::future::Ready<Result<_, _>> {
+                    panic!("latest direct installer is available")
+                },
+            )
+            .await;
+            assert_eq!(installer.unwrap().version, "0.192.33");
+            assert!(archive.is_none());
+        }
     }
 }
