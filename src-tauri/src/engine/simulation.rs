@@ -63,6 +63,8 @@ struct PlanRow {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     tracks: Vec<PlannedTrack>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    video_audio: Vec<VideoAudio>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     subtitle_formats: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     processing: Vec<Step>,
@@ -83,6 +85,7 @@ impl PlanRow {
             source_id: None,
             format_ids: Vec::new(),
             tracks: Vec::new(),
+            video_audio: Vec::new(),
             subtitle_formats: Vec::new(),
             processing: Vec::new(),
             warning: Some(warning.into()),
@@ -101,11 +104,23 @@ struct SourceSize {
     source_size_incomplete: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum VideoAudio {
+    Source,
+    Merge,
+    Silent,
+    Unknown,
+}
+
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct PlannedFile {
     name: String,
     bytes: Option<u64>,
     approximate: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    video_audio: Option<VideoAudio>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     processing: Vec<Step>,
 }
@@ -174,22 +189,26 @@ impl SourceTrack {
         self.fps.filter(|value| *value > 0.0)
     }
 
-    fn description(&self, id: &str) -> PlannedTrack {
-        let no_video = self.vcodec.as_deref() == Some("none");
+    fn has_video(&self) -> bool {
         let has_dimensions = [self.width.as_ref(), self.height.as_ref()]
             .into_iter()
             .flatten()
             .any(|size| size.as_f64().is_some_and(|value| value > 0.0));
-        let has_video = !no_video && (self.vcodec.is_some() || has_dimensions);
+        self.vcodec.as_deref() != Some("none") && (known_codec(self.vcodec.as_deref()) || has_dimensions)
+    }
+
+    fn kind(&self) -> &'static str {
+        let no_video = self.vcodec.as_deref() == Some("none");
+        let has_video = self.has_video();
         let no_audio = self.acodec.as_deref() == Some("none");
-        let has_audio = !no_audio && self.acodec.is_some();
+        let has_audio = known_codec(self.acodec.as_deref());
         let hls_audio = no_video
             && !no_audio
             && self
                 .protocol
                 .as_deref()
                 .is_some_and(|protocol| protocol.starts_with("m3u8"));
-        let kind = if has_video && has_audio {
+        if has_video && has_audio {
             "muxed"
         } else if has_video && no_audio {
             "video"
@@ -197,7 +216,12 @@ impl SourceTrack {
             "audio"
         } else {
             "unknown"
-        };
+        }
+    }
+
+    fn description(&self, id: &str) -> PlannedTrack {
+        let kind = self.kind();
+        let has_video = self.has_video();
         let dimension = |size: Option<&Number>| {
             size.filter(|_| has_video)
                 .and_then(Number::as_u64)
@@ -230,9 +254,28 @@ impl SourceTrack {
             audio_codec: self
                 .acodec
                 .as_deref()
-                .filter(|_| has_audio)
+                .filter(|_| known_codec(self.acodec.as_deref()))
                 .and_then(|value| format_label(value, 64)),
         }
+    }
+}
+
+fn known_codec(codec: Option<&str>) -> bool {
+    codec.is_some_and(|codec| !matches!(codec.trim(), "" | "none" | "unknown" | "NA"))
+}
+
+fn video_audio_for(selected: &[SourceTrack]) -> VideoAudio {
+    if !selected.iter().any(SourceTrack::has_video) {
+        return VideoAudio::Unknown;
+    }
+    if selected.iter().any(|track| track.kind() == "audio") {
+        VideoAudio::Merge
+    } else if selected.iter().any(|track| track.kind() == "muxed") {
+        VideoAudio::Source
+    } else if selected.iter().all(|track| track.kind() == "video") {
+        VideoAudio::Silent
+    } else {
+        VideoAudio::Unknown
     }
 }
 
@@ -678,6 +721,7 @@ fn summarize(
     let mut warnings = Vec::new();
     let mut format_ids = Vec::new();
     let mut track_details = Vec::new();
+    let mut video_audio = Vec::new();
     let mut tracks = Vec::new();
     let mut files = Vec::new();
     let mut filenames = HashSet::new();
@@ -724,6 +768,10 @@ fn summarize(
         } else {
             &selection.tracks
         };
+        let selected_audio = options.wants_video().then(|| video_audio_for(selected_tracks));
+        if let Some(audio) = selected_audio.filter(|audio| !video_audio.contains(audio)) {
+            video_audio.push(audio);
+        }
         let mut steps = processing::media_steps(&selection.media, selected_tracks, options);
         if !extras.is_empty() {
             steps.retain(|step| *step != Step::Save);
@@ -756,8 +804,13 @@ fn summarize(
                         name,
                         bytes: None,
                         approximate: false,
+                        video_audio: selected_audio,
                         processing: steps,
                     });
+                } else if let Some(file) = files.iter_mut().find(|file| file.name == name) {
+                    if file.video_audio != selected_audio {
+                        file.video_audio = Some(VideoAudio::Unknown);
+                    }
                 }
             }
         }
@@ -776,6 +829,11 @@ fn summarize(
     }
     if options.wants_pack_audio() {
         warnings.push("独立音轨从最终视频导出，文件数量、名称与大小在处理后确认。");
+    }
+    if video_audio.contains(&VideoAudio::Silent)
+        && (options.wants_pack_audio() || options.needs_transcription(subtitles_selected))
+    {
+        warnings.push("所选设置需要音轨。请为预计无音轨的成品改选含音轨的格式。");
     }
     let source_size = if !includes_media {
         SourceSize::default()
@@ -799,6 +857,7 @@ fn summarize(
         source_id,
         format_ids,
         tracks: track_details,
+        video_audio,
         subtitle_formats,
         processing,
         warning: (!warnings.is_empty()).then(|| warnings.join(" ")),
@@ -953,6 +1012,50 @@ mod tests {
         let unknown = partial(json!({"format_id":"v","filesize":0,"filesize_approx":-1}));
         assert!(unknown["sourceBytes"].is_null());
         assert!(unknown.get("sourceSizeIncomplete").is_none());
+    }
+
+    #[test]
+    fn video_plan_reports_expected_audio_per_selection_without_guessing_unknown_codecs() {
+        let selection = |name: &str, tracks: serde_json::Value| {
+            serde_json::from_value::<SelectedOutput>(json!({
+                "media": {"id":"sample","filename":name,"ext":"mp4"},
+                "tracks": tracks
+            }))
+            .unwrap()
+        };
+        let video = json!({"format_id":"video","vcodec":"avc1","acodec":"none"});
+        let silent = selection("video-only.mp4", json!([video.clone()]));
+        let merged = selection(
+            "merged.mp4",
+            json!([video, {"format_id":"hls-audio","vcodec":"none","protocol":"m3u8_native"}]),
+        );
+        let muxed = selection(
+            "native.mp4",
+            json!([{"format_id":"native","vcodec":"avc1","acodec":"mp4a.40.2"}]),
+        );
+        let unknown = selection(
+            "unknown.mp4",
+            json!([{"format_id":"unknown","width":1280,"height":720,"acodec":"unknown"}]),
+        );
+        let options = crate::smoke::options(Mode::Video);
+        let result = summarize("sample".into(), &options, &[silent, merged, muxed, unknown], false, false);
+        let result = serde_json::to_value(result).unwrap();
+        assert_eq!(result["videoAudio"], json!(["silent", "merge", "source", "unknown"]));
+        let files = result["files"].as_array().unwrap();
+        for (file, expected) in files.iter().zip(["silent", "merge", "source", "unknown"]) {
+            assert_eq!(file["videoAudio"], expected);
+        }
+
+        let mut pack = crate::smoke::options(Mode::Pack);
+        pack.pack_audio = true;
+        let silent = selection("video-only.mp4", json!([{"vcodec":"avc1","acodec":"none"}]));
+        let result = summarize("sample".into(), &pack, &[silent], false, false);
+        assert!(result.warning.unwrap().contains("需要音轨"));
+
+        let audio = selection("audio.m4a", json!([{"vcodec":"none","acodec":"mp4a.40.2"}]));
+        let audio_options = crate::smoke::options(Mode::Audio);
+        let result = summarize("sample".into(), &audio_options, &[audio], false, false);
+        assert!(serde_json::to_value(result).unwrap().get("videoAudio").is_none());
     }
 
     #[test]

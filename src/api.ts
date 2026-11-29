@@ -327,15 +327,17 @@ export type EnqueuePreview = {
 export type SimulatedProcessingStep = 'save' | 'stream' | 'mergeTracks' | 'remux' | 'videoEncode' | 'editingCheck' |
   'proResCheck' | 'keepEditingSource' | 'extractAudio' | 'audioEncode' | 'audioCheck' | 'fastClip' | 'preciseClip' | 'splitChapters' |
   'removeSegments' | 'embedSubtitles' | 'writeMediaInfo' | 'exportPackAudio' | 'normalizeAudio' | 'transcribe' | 'sidecars' | 'unconfirmed'
+export type PlannedVideoAudio = 'source' | 'merge' | 'silent' | 'unknown'
 export type SimulatedPlanRow = {
   key: string
-  files: { name: string; bytes: number | null; approximate: boolean; processing?: SimulatedProcessingStep[] }[]
+  files: { name: string; bytes: number | null; approximate: boolean; processing?: SimulatedProcessingStep[]; videoAudio?: PlannedVideoAudio }[]
   sidecars?: { name: string; kind: 'subtitle' | 'cover' | 'description' | 'infoJson' | 'link' | 'chapters' | 'replayChat' | 'sourceFragments' | 'sourceTracks' | 'conversionSource'; language?: string }[]
   sourceBytes: number | null
   approximate: boolean
   sourceSizeIncomplete?: boolean
   sourceId: string | null
   formatIds: string[]
+  videoAudio?: PlannedVideoAudio[]
   tracks?: {
     id: string; kind: 'video' | 'audio' | 'muxed' | 'unknown'
     width?: number; height?: number

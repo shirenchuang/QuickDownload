@@ -5525,6 +5525,8 @@ fn named_quality_caps_select_portrait_video_and_merge_its_audio() {
                 );
                 assert_eq!(row["tracks"][0]["width"], width, "{row}");
                 assert_eq!(row["tracks"][0]["height"], height, "{row}");
+                assert_eq!(row["videoAudio"], serde_json::json!(["merge"]), "{row}");
+                assert_eq!(row["files"][0]["videoAudio"], "merge", "{row}");
             } else {
                 assert_eq!(row["files"], serde_json::json!([]), "{row}");
                 assert!(
@@ -5539,6 +5541,18 @@ fn named_quality_caps_select_portrait_video_and_merge_its_audio() {
         let path = root.path().join("queue.sqlite3");
         let mut picture_only = named.clone();
         picture_only.advanced.format_selector = Some("geometry-portrait".into());
+        let plan = tools
+            .simulate_download_plan(
+                vec![mixed.clone()],
+                picture_only.clone(),
+                settings.connection.clone(),
+                None,
+            )
+            .await
+            .unwrap();
+        let plan = serde_json::to_value(plan).unwrap();
+        assert_eq!(plan["rows"][0]["videoAudio"], serde_json::json!(["silent"]));
+        assert_eq!(plan["rows"][0]["files"][0]["videoAudio"], "silent");
         let queue = Queue::open(&path, settings.clone(), tools.clone()).unwrap();
         queue.set_paused(true).unwrap();
         assert_eq!(queue.enqueue(vec![mixed.clone()], named.clone()).unwrap().added, 1);

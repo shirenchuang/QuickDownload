@@ -94,6 +94,9 @@
 .download-plan-items .download-plan-sidecars li { border: 0; padding: 2px 0; }
 .download-plan-tracks { list-style: none; margin: 0; padding: 0; }
 .download-plan-items .download-plan-tracks li { display: block; border: 0; padding: 0; overflow-wrap: anywhere; }
+.download-plan-audio { display: flex; align-items: center; gap: 4px; color: var(--accent); font-weight: 600; }
+.download-plan-audio[data-no-audio="true"] { color: var(--amber); }
+.download-plan-audio .icon { flex: none; }
 .download-plan-warning { color: var(--amber); }
 .download-plan-merge { margin: 0 0 9px; padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
 .download-plan-merge > strong { display: block; overflow-wrap: anywhere; font-size: 13px; }

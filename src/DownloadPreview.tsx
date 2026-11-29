@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { open } from '@tauri-apps/plugin-dialog'
 import { api, mediaIdentity, message } from './api'
 import { fileTimeChoices, mediaFixupModes } from './advanced'
-import type { DownloadOptions, EnqueuePreferences, EnqueuePreview, MediaItem, PlanExportFormat, PlanReviewRow, SimulatedPlanRow, SimulatedProcessingStep } from './api'
+import type { DownloadOptions, EnqueuePreferences, EnqueuePreview, MediaItem, PlannedVideoAudio, PlanExportFormat, PlanReviewRow, SimulatedPlanRow, SimulatedProcessingStep } from './api'
 import { clipRanges } from './clips'
 import { retryDelayLabel } from './connection'
 import { formatClipTime } from './MediaDetails'
@@ -43,6 +43,22 @@ const planTrackLabel = {
   muxed: '自带声音',
   unknown: '轨道信息未知',
 } as const
+
+const videoAudioLabels: Record<PlannedVideoAudio, string> = {
+  source: '预计保留原音轨',
+  merge: '预计自动合并音轨',
+  silent: '预计无音轨',
+  unknown: '音轨待确认',
+}
+
+function videoAudioSummary(states?: PlannedVideoAudio[]) {
+  if (!states?.length) return
+  if (states.length === 1) return videoAudioLabels[states[0]]
+  if (states.includes('silent')) {
+    return states.includes('unknown') ? '部分成品预计无音轨，另有成品的音轨待确认' : '部分成品预计无音轨'
+  }
+  return states.includes('unknown') ? '部分成品的音轨待确认' : '预计各成品均含音轨'
+}
 
 const sidecarLabel = {
   subtitle: '字幕',
@@ -95,7 +111,12 @@ function ProcessingSteps({ steps }: { steps: SimulatedProcessingStep[] }) {
 function PlannedFiles({ row }: { row: SimulatedPlanRow }) {
   const steps = row.processing ?? []
   const differsByFile = new Set(row.files.map(file => file.processing?.join('/') ?? '')).size > 1
+  const audio = videoAudioSummary(row.videoAudio)
+  const showFileAudio = (row.videoAudio?.length ?? 0) > 1
   return <div className="download-plan-files">
+    {audio && <p className="download-plan-audio" data-no-audio={row.videoAudio?.includes('silent')}>
+      <Icon name="audio" tiny />{audio}
+    </p>}
     {steps.length > 0 && <div className="download-processing">
       <span>预计处理</span>
       <ProcessingSteps steps={steps} />
@@ -105,6 +126,9 @@ function PlannedFiles({ row }: { row: SimulatedPlanRow }) {
       <span>预计文件名</span>
       <code>{file.name}</code>
       {file.bytes !== null && <span>{file.approximate ? '约 ' : ''}{formatSize(file.bytes)}</span>}
+      {showFileAudio && file.videoAudio && <span className={file.videoAudio === 'silent' ? 'download-plan-warning' : undefined}>
+        {videoAudioLabels[file.videoAudio]}
+      </span>}
       {differsByFile && file.processing?.length ? <ProcessingSteps steps={file.processing} /> : null}
     </div>)}
     {row.sidecars?.length ? <details className="download-plan-sidecars" open={row.sidecars.length <= 6}>
@@ -238,6 +262,7 @@ export default function DownloadPreview({ draft, defaultDestination, onClose, on
   const tagByCollection = draft.options.advanced?.tagByCollection
   const reviewedMedia = checkedRows.filter(row => !row.filtered && !missingPlanDetails(row))
   const processingCount = reviewedMedia.filter(row => row.processing?.some(step => encodingSteps.has(step))).length
+  const silentCount = reviewedMedia.filter(row => row.videoAudio?.includes('silent')).length
   const filteredKeys = new Set(checkedRows.filter(row => row.filtered).map(row => row.key))
   const excluded = omitFiltered && !mergeRequested ? filteredKeys : undefined
   const exportItems = excluded?.size ? draft.items.filter(item => !excluded.has(mediaIdentity(item))) : draft.items
@@ -258,14 +283,15 @@ export default function DownloadPreview({ draft, defaultDestination, onClose, on
   const terms = normalizeSearch(search).trim().split(/\s+/).filter(Boolean)
   const listRows = rows.map((row, index) => {
     const detail = reviewKeys.has(row.key) ? simulatedRows.get(row.key) : undefined
-    const notice = actionsWithNotice.has(actionForRow(row, index, detail)) || Boolean(detail?.warning || detail?.rateLimitedUntil)
+    const notice = actionsWithNotice.has(actionForRow(row, index, detail)) ||
+      Boolean(detail?.warning || detail?.rateLimitedUntil || detail?.videoAudio?.includes('silent'))
     return { row, index, detail, notice }
   })
   const noticeCount = listRows.filter(entry => entry.notice).length
   const visibleRows = listRows.filter(({ row, detail, notice }) => {
     if (onlyNotices && !notice) return false
     if (!terms.length) return true
-    const fields = [row.title, row.folderName, ...(detail?.files.map(file => file.name) ?? []),
+    const fields = [row.title, row.folderName, videoAudioSummary(detail?.videoAudio), ...(detail?.files.map(file => file.name) ?? []),
       ...(detail?.sidecars?.map(file => file.name) ?? [])].filter(Boolean).join(' ')
     const match = normalizeSearch(fields)
     return terms.every(term => match.includes(term))
@@ -370,6 +396,13 @@ export default function DownloadPreview({ draft, defaultDestination, onClose, on
     const item = draft.items[positions.get(row.key) ?? -1]
     const tracks = detail?.tracks?.length ? detail.tracks.map(trackDescription) :
       detail?.formatIds.length ? ['格式 ID ' + detail.formatIds.join(' + ')] : []
+    const audio = videoAudioSummary(detail?.videoAudio)
+    if (audio) tracks.unshift(audio)
+    if (detail?.videoAudio && detail.videoAudio.length > 1) {
+      for (const file of detail.files) {
+        if (file.videoAudio) tracks.push(`${file.name} · ${videoAudioLabels[file.videoAudio]}`)
+      }
+    }
     if (detail?.subtitleFormats?.length) tracks.push('来源字幕格式 · ' + detail.subtitleFormats.map(format => format.toUpperCase()).join(' / '))
     const status = !detail ? 'notChecked' : detail.filtered ? 'filtered' :
       missingPlanDetails(detail) ? (detail.rateLimitedUntil === undefined ? 'missingDetails' : 'rateLimited') : 'reviewed'
@@ -556,6 +589,7 @@ export default function DownloadPreview({ draft, defaultDestination, onClose, on
           已查询 {checkedRows.length} / {reviewItems.length} 项。
           {incomplete.length > 0 && `${incomplete.length} 项未取得详情。`}
           {rows.length > 1 && processingCount > 0 && `${processingCount} 项涉及转码、精确截取或转写。`}
+          {rows.length > 1 && silentCount > 0 && <span className="download-plan-warning">{silentCount} 项包含预计无音轨的视频。</span>}
           {includesMedia && '成品大小在处理后确定。合并、转码及临时文件可能需要额外空间。'}
         </p>
         {incomplete.length > 0 && <button className="media-link-button" type="button" disabled={!canReorder || !readyToRetry.length}
