@@ -13,8 +13,8 @@ import { taskDownloadSpec, taskStatuses } from './task-download-summary'
 import { PlaybackCompatibilityDialog } from './ConvertHistoryVideo'
 import { RelinkOutputs } from './RelinkOutputs'
 import { TaskPages } from './TaskPages'
-import { automaticTranscriptionLabel, hardCaptionProgressLabel, isAutomaticTranscriptionResumable, isTranscribableTask } from './transcription'
-import type { TranscriptionSettingsValue } from './transcription'
+import { automaticTranscriptionLabel, captionVersionTitles, hardCaptionProgressLabel, isAutomaticTranscriptionResumable, isTranscribableTask, taskCaptionView } from './transcription'
+import type { CaptionVersionsView, TranscriptionSettingsValue } from './transcription'
 import { clipRanges } from './clips'
 import { ActionMenu, formatDuration, formatSpeed, Icon, MediaThumbnail, Modal, Platform } from './ui'
 import { belongsToSubscription, canMoveTask, canRestartTask, indexCompletedDownloads, needsTaskAttention } from './task-origin'
@@ -176,11 +176,11 @@ function canConfigureQueuedTranscription(task: Task) {
 const networkRetryLabels = { connection: '连接中断', timeout: '连接超时', serviceUnavailable: '服务暂不可用' }
 const downloadParts = { video: '画面', audio: '声音', subtitle: '字幕', track: '分轨' }
 
-export function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, onOutputs, onPlay, onTranscribe, onMove, onChangePreset, onConfigureTranscription, opening, playDisabled, planned, canPrioritize, onEditSchedule, limitedUntil, retry, batchStopped, queuePaused, pendingMergeInputs = 0, selection, transcriptionStatus, onTranscriptionProgress, onVersions, onSavedVersions }:
+export function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, onOutputs, onPlay, onTranscribe, onMove, onChangePreset, onConfigureTranscription, opening, playDisabled, planned, canPrioritize, onEditSchedule, limitedUntil, retry, batchStopped, queuePaused, pendingMergeInputs = 0, selection, transcriptionStatus, onTranscriptionProgress, captionVersions, onSavedVersions }:
   Omit<Props, 'tasks' | 'busy'> & {
     task: Task; busy: boolean; planned?: boolean; canPrioritize?: boolean; onEditSchedule?: () => void;
     onOutputs?: () => void; onPlay?: () => void; onTranscribe?: () => void; opening?: boolean; playDisabled?: boolean; pendingMergeInputs?: number
-    transcriptionStatus?: string; onTranscriptionProgress?: () => void; onVersions?: () => void
+    transcriptionStatus?: string; onTranscriptionProgress?: () => void; captionVersions?: { view: CaptionVersionsView; open: () => void }
     onSavedVersions?: () => void
     onMove?: () => void; onChangePreset?: () => void; onConfigureTranscription?: () => void
     limitedUntil?: number; selection?: { checked: boolean; onChange: (checked: boolean) => void }
@@ -247,8 +247,9 @@ export function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, o
           </>}
           {transcriptionStatus && <button type="button" className="media-link-button task-transcription-link"
             aria-label={transcriptionStatus + ' ' + name} onClick={onTranscriptionProgress}>{transcriptionStatus}</button>}
-          {onVersions && <button type="button" className="media-link-button task-transcription-link"
-            aria-label={'转写版本 ' + name} onClick={onVersions}>转写版本</button>}
+          {captionVersions && <button type="button" className="media-link-button task-transcription-link" aria-haspopup="dialog"
+            aria-label={captionVersionTitles[captionVersions.view] + ' ' + name}
+            onClick={captionVersions.open}>{captionVersionTitles[captionVersions.view]}</button>}
           {onSavedVersions && <button type="button" className="media-link-button task-saved-versions-link"
             aria-haspopup="dialog" aria-label={'查看已下载版本 ' + name} onClick={onSavedVersions}>
             已下载版本
@@ -376,7 +377,7 @@ export function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, o
 
 function useCompletionActions(props: Props, options: CompletionProps, media: Task[], allowNewTranscription = true) {
   const { transcription, transcriptionAvailable, onTranscriptionConfigured, onPlayError, downloadHistory } = options
-  const [inspecting, setInspecting] = useState<{ task: Task; chooseFile?: boolean; transcriptionOnly?: boolean } | null>(null)
+  const [inspecting, setInspecting] = useState<{ task: Task; chooseFile?: boolean; captionView?: CaptionVersionsView } | null>(null)
   const [opening, setOpening] = useState<string | null>(null)
   const [compatibility, setCompatibility] = useState<{ taskId: string; source: PlaybackCompatibility }>()
   const [transcribing, setTranscribing] = useState<{ task?: Task } | null>(null)
@@ -400,6 +401,7 @@ function useCompletionActions(props: Props, options: CompletionProps, media: Tas
 
   const renderTask = (task: Task) => {
     const job = background.manualByTask.get(task.id)
+    const captionView = taskCaptionView(task)
     const activeManual = job && isActiveTranscriptionJob(job) ? job : undefined
     const manual = activeManual ?? (task.automaticTranscription?.kind === 'running' ? undefined : job)
     let transcriptionStatus = automaticTranscriptionLabel(task)
@@ -422,13 +424,13 @@ function useCompletionActions(props: Props, options: CompletionProps, media: Tas
       onTranscribe={allowNewTranscription && transcriptionAvailable && isTranscribableTask(task) ? () => setTranscribing({ task }) : undefined}
       transcriptionStatus={transcriptionStatus}
       onTranscriptionProgress={manual ? () => background.showManual(manual.id) : () => background.showAutomatic(task.id)}
-      onVersions={task.transcriptionFiles?.length ? () => setInspecting({ task, transcriptionOnly: true }) : undefined}
+      captionVersions={captionView ? { view: captionView, open: () => setInspecting({ task, captionView }) } : undefined}
       opening={opening === task.id} playDisabled={opening !== null} />
   }
 
   const dialogs = <>
     {compatibility && <PlaybackCompatibilityDialog {...compatibility} onClose={() => setCompatibility(undefined)} />}
-    {inspecting && inspectedTask && <TaskOutputs key={inspectedTask.id} task={inspectedTask} chooseFile={inspecting.chooseFile} transcriptionOnly={inspecting.transcriptionOnly}
+    {inspecting && inspectedTask && <TaskOutputs key={inspectedTask.id} task={inspectedTask} chooseFile={inspecting.chooseFile} captionView={inspecting.captionView}
       transcription={transcription} onTranscriptionConfigured={onTranscriptionConfigured} onClose={() => setInspecting(null)} downloadHistory={downloadHistory} />}
     {transcribing && <Suspense fallback={<p className="sr-only" role="status">正在打开转写工具…</p>}>
       <BatchTranscriptionDialog tasks={media} settings={transcription}
@@ -733,7 +735,7 @@ const transcriptionFilters = {
   todo: '待转写',
   working: '排队或处理中',
   resume: '待继续',
-  versions: '有转写版本',
+  versions: '有转写或译文',
 } as const
 type TranscriptionFilter = keyof typeof transcriptionFilters
 
@@ -763,12 +765,11 @@ export function History({ query, onQuery, searchRef, onExported, onPlayError, tr
     for (const task of searched) {
       const manual = manualByTask.get(task.id)
       const automatic = task.automaticTranscription?.kind
-      const hasVersions = Boolean(task.transcriptionFiles?.length)
-      if (hasVersions) versions.push(task)
+      if (taskCaptionView(task)) versions.push(task)
       if (automatic === 'running' || (manual && isActiveTranscriptionJob(manual))) working.push(task)
       else if (manual || isAutomaticTranscriptionResumable(task)) resume.push(task)
       else if (!automatic && task.options.afterDownloadTranscription) working.push(task)
-      else if (!hasVersions && isTranscribableTask(task)) todo.push(task)
+      else if (!task.transcriptionFiles?.length && isTranscribableTask(task)) todo.push(task)
     }
     return { all: searched, todo, working, resume, versions }
   }, [searched, manualByTask])
@@ -813,7 +814,7 @@ export function History({ query, onQuery, searchRef, onExported, onPlayError, tr
           </ActionMenu>
         </div>
       </div>
-      {!!finished.length && <div className="filters history-transcription-filters" role="group" aria-label="按转写状态筛选">
+      {!!finished.length && <div className="filters history-transcription-filters" role="group" aria-label="按转写和翻译状态筛选">
         {(Object.keys(transcriptionFilters) as TranscriptionFilter[]).filter(filter =>
           filter !== 'resume' || resuming || matches.resume.length > 0).map(filter =>
           <button className="filter" type="button" key={filter} aria-pressed={transcriptionFilter === filter}

@@ -35,7 +35,7 @@ import { belongsToSubscription, canMoveTask, canRestartTask } from './task-origi
 import type { SubscriptionTaskView } from './task-origin'
 import { defaultOptions, readAvailablePresets, readDefaultPresetId, storeDefaultPresetId } from './Presets'
 import type { DownloadPreset } from './Presets'
-import type { TranscriptionSettingsValue } from './transcription'
+import type { CaptionVersionsView, TranscriptionSettingsValue } from './transcription'
 import { ActionMenu, formatSpeed, Icon, Modal } from './ui'
 
 const ExternalLinkDialog = lazy(() => import('./ExternalLinkDialog'))
@@ -105,7 +105,7 @@ export function App() {
   const [queueQuery, setQueueQuery] = useState('')
   const [batchScope, setBatchScope] = useState<string>()
   const [libraryTaskId, setLibraryTaskId] = useState<string>()
-  const [transcriptionOutput, setTranscriptionOutput] = useState<{ id: string; versionsOnly: boolean }>()
+  const [transcriptionOutput, setTranscriptionOutput] = useState<{ id: string; captionView?: CaptionVersionsView }>()
   const [batchResultsOpen, setBatchResultsOpen] = useState(false)
   const [subscriptionScope, setSubscriptionScope] = useState<SubscriptionOrigin>()
   const [historyQuery, setHistoryQuery] = useState('')
@@ -1749,7 +1749,7 @@ export function App() {
         </button>
       </div>
     </Modal>}
-    {transcriptionTask && <TaskOutputs key={transcriptionTask.id} task={transcriptionTask} transcriptionOnly={transcriptionOutput?.versionsOnly}
+    {transcriptionTask && <TaskOutputs key={transcriptionTask.id} task={transcriptionTask} captionView={transcriptionOutput?.captionView}
       transcription={snapshot?.settings.transcription} onTranscriptionConfigured={transcriptionInstalled}
       onClose={() => setTranscriptionOutput(undefined)} downloadHistory={completionProps.downloadHistory} />}
     {toast && <div className="toast" data-error={toast.error} role={toast.error ? 'alert' : 'status'}>{toast.text}</div>}

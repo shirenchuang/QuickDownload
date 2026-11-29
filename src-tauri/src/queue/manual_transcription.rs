@@ -196,7 +196,7 @@ impl Job {
             id: self.id,
             kind,
             phase,
-            versions_in_history: self.destination.is_none() && kind != "translation",
+            versions_in_history: self.destination.is_none(),
             error: self.error,
             sources: self
                 .entries
@@ -644,6 +644,9 @@ mod tests {
         drop(queue);
 
         let queue = paused_queue(root.path());
+        let summaries = queue.list_manual_transcription_jobs().unwrap();
+        let saved_translation = summaries.iter().find(|job| job.id == translation_id).unwrap();
+        assert!(saved_translation.versions_in_history);
         for (id, index, path, bytes) in [
             (transcription_id, 0, video, b"captioned version".as_slice()),
             (transcription_id, 1, text, b"transcript".as_slice()),

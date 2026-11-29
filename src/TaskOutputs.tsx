@@ -22,7 +22,8 @@ import { HistoryClips, SubtitleClipDialog } from './HistoryClips'
 import { HistoryTagEditor } from './HistoryTagEditor'
 import { RelinkOutputs } from './RelinkOutputs'
 import { TaskDownloadVersions } from './TaskDownloadVersions'
-import type { TranscriptionSettingsValue } from './transcription'
+import { captionVersionTitles } from './transcription'
+import type { CaptionVersionsView, TranscriptionSettingsValue } from './transcription'
 import { fpsLabel } from './video-picture'
 import './task-outputs.css'
 
@@ -315,10 +316,10 @@ function ReviewContents({ taskId, item, file, onBack, locked, transcription, onT
   </>
 }
 
-export function TaskOutputs({ task, chooseFile, transcriptionOnly, transcription, onTranscriptionConfigured, onClose, downloadHistory }: {
+export function TaskOutputs({ task, chooseFile, captionView, transcription, onTranscriptionConfigured, onClose, downloadHistory }: {
   task: Task
   chooseFile?: boolean
-  transcriptionOnly?: boolean
+  captionView?: CaptionVersionsView
   transcription?: TranscriptionSettingsValue
   onTranscriptionConfigured: (settings: TranscriptionSettingsValue) => void
   onClose: () => void
@@ -378,18 +379,20 @@ export function TaskOutputs({ task, chooseFile, transcriptionOnly, transcription
     if (outcome.kind === 'compatibility') setCompatibility(outcome)
   }
 
-  const files = transcriptionOnly ? inventory?.files.filter(file => file.transcription) :
+  const versionTitle = captionView && captionVersionTitles[captionView]
+  const files = captionView ? inventory?.files.filter(file =>
+    (captionView !== 'translation' && file.transcription) || (captionView !== 'transcription' && Boolean(file.translationSource))) :
     chooseFile ? inventory?.files.filter(file => file.review === 'media') : inventory?.files
   const sections = outputSections.flatMap(([id, label]) => {
     const matching = files?.filter(file => outputSection(file) === id)
     return matching?.length ? [{ id, label: chooseFile && id === 'captions' ? '转写版本' : label, files: matching }] : []
   })
-  const showSections = !transcriptionOnly && (sections.length > 1 || Boolean(chooseFile && inventory?.missingPrimary))
+  const showSections = !captionView && (sections.length > 1 || Boolean(chooseFile && inventory?.missingPrimary))
   const locked = exporting
   const canRelink = !loading && Boolean(inventory?.missingPrimary || (!inventory && error) || inventory?.files.length === 0)
-  const canRepeat = downloadHistory && !chooseFile && !transcriptionOnly && !task.batchMerge && safeWebUrl(task.item.url)
+  const canRepeat = downloadHistory && !chooseFile && !captionView && !task.batchMerge && safeWebUrl(task.item.url)
 
-  return <><Modal title={reviewing?.review ? reviews[reviewing.review].title : transcriptionOnly ? '转写版本' : chooseFile ? '选择播放文件' : '成品文件'}
+  return <><Modal title={reviewing?.review ? reviews[reviewing.review].title : versionTitle ?? (chooseFile ? '选择播放文件' : '成品文件')}
     className="task-output-dialog" onClose={onClose} closeDisabled={locked || relinking}>
     {reviewing && <ReviewContents key={reviewing.name} file={reviewing} taskId={task.id} item={task.item} onBack={() => setReviewing(null)}
       locked={locked} transcription={transcription} onTranscriptionConfigured={onTranscriptionConfigured}
@@ -404,11 +407,11 @@ export function TaskOutputs({ task, chooseFile, transcriptionOnly, transcription
         主成品有缺失。{chooseFile && !!files?.length && '可以播放下方仍可访问的文件。'}
       </p>}
       {chooseFile && files?.length === 0 && <p className="output-notice">没有可播放的音频或视频文件。</p>}
-      {transcriptionOnly && files?.length === 0 && <p className="output-notice">找不到转写版本。请检查原文件夹。</p>}
+      {versionTitle && files?.length === 0 && <p className="output-notice">找不到{versionTitle}。请检查原文件夹。</p>}
       <div className="output-list" aria-busy={loading || working || relinking}>
         {sections.map(section => <section className="output-section" key={section.id}>
           {showSections && <h3>{section.label}</h3>}
-          <ul aria-label={showSections ? section.label : transcriptionOnly ? '转写版本' : '任务成品'}>
+          <ul aria-label={showSections ? section.label : versionTitle ?? '任务成品'}>
             {section.files.map(file => <FileRow key={file.name} file={file} disabled={working || loading || relinking}
               showTime={Boolean(task.options.advanced?.fileTime)} showPrimary={!showSections}
               onPlay={() => void runFileAction(() => play(file.name))}
@@ -420,7 +423,7 @@ export function TaskOutputs({ task, chooseFile, transcriptionOnly, transcription
         </section>)}
       </div>
       {error && <p className="dialog-error" role="alert">{error}</p>}
-      {!chooseFile && !transcriptionOnly && downloadHistory && <TaskDownloadVersions task={task} tasks={downloadHistory.tasks}
+      {!chooseFile && !captionView && downloadHistory && <TaskDownloadVersions task={task} tasks={downloadHistory.tasks}
         disabled={working || relinking || locked} onOpen={id => { onClose(); downloadHistory.onOpenTask(id) }} />}
       {showRelink && <RelinkOutputs ids={[task.id]} single onBusy={setRelinking} onComplete={refresh} />}
       <div className="dialog-actions output-actions">
