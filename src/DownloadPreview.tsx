@@ -36,6 +36,7 @@ import { trackDimensions, videoAudioLabels, videoAudioSummary } from './plan-med
 import './download-preview.css'
 
 export type EnqueueDraft = { items: MediaItem[]; options: DownloadOptions; preferences: EnqueuePreferences; orderLabel?: string }
+export type PlanItemsChange = 'order' | { key: string; selected: boolean }
 type ExportChoice = PlanExportFormat | 'review'
 type EnqueuePreviewRow = EnqueuePreview['rows'][number]
 type RemovedPlanItem = { item: MediaItem; index: number; report: PlanReviewRow }
@@ -152,7 +153,7 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
   context: Pick<DownloadEditorContext, 'defaultDestination' | 'libraryTasks' | 'transcription' | 'onTranscriptionInstalled'>
   onClose: () => void
   onConfirm: (allowDuplicate?: true, excluded?: ReadonlySet<string>) => Promise<boolean>
-  onItemsChange: (items: MediaItem[], change: 'order' | 'selection') => void
+  onItemsChange: (items: MediaItem[], change: PlanItemsChange) => void
   onPreferencesChange: (preferences: EnqueuePreferences) => void
   onAdjustAudio: (excluded?: ReadonlySet<string>) => void
   onOpenLibraryTask?: (id: string) => void
@@ -342,7 +343,7 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
     updateItems(items, 'order')
   }
 
-  function updateItems(items: MediaItem[], change: 'order' | 'selection') {
+  function updateItems(items: MediaItem[], change: PlanItemsChange) {
     setLoading(true)
     setError('')
     setExportNotice('')
@@ -357,7 +358,7 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
     const [item] = items.splice(index, 1)
     const report: PlanReviewRow = { ...reviewRow(row, rowIndex), action: 'excludedManually' }
     setRemovedItems(previous => [...previous, { item, index, report }])
-    updateItems(items, 'selection')
+    updateItems(items, { key: row.key, selected: false })
   }
 
   function restoreItem() {
@@ -365,7 +366,7 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
     const items = draft.items.slice()
     items.splice(lastRemoved.index, 0, lastRemoved.item)
     setRemovedItems(previous => previous.slice(0, -1))
-    updateItems(items, 'selection')
+    updateItems(items, { key: mediaIdentity(lastRemoved.item), selected: true })
   }
 
   async function simulate(requested: MediaItem[], continuous = false, restart = false) {

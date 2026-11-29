@@ -20,7 +20,7 @@ import type { BatchOrder, MediaSort } from './batch-order'
 import { ClipEditor, LinkClipSuggestions } from './ClipEditor'
 import { RemoveSegmentsEditor } from './RemoveSegmentsEditor'
 import { normalizeRemoval, removalBoundsError } from './segment-removal'
-import type { EnqueueDraft } from './DownloadPreview'
+import type { EnqueueDraft, PlanItemsChange } from './DownloadPreview'
 import type { DownloadDraftEditor } from './download-draft'
 import { clipOptions, clipRanges, draftRanges, isValidRange, MAX_CLIP_RANGES, mergeLinkTimes, parseClipTime } from './clips'
 import type { ClipDraft } from './clips'
@@ -853,10 +853,18 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
     }
   }
 
-  function changePreviewItems(items: MediaItem[], change: 'order' | 'selection') {
-    if (change === 'order') {
+  function changePreviewItems(items: MediaItem[], change: PlanItemsChange) {
+    if (change === 'order' || batchOrder === 'custom') {
       setManualRanks(new Map(items.map((item, index) => [mediaIdentity(item), index])))
-      setBatchOrder('custom')
+    }
+    if (change === 'order') setBatchOrder('custom')
+    else {
+      setUnchecked(previous => {
+        const next = new Set(previous)
+        if (change.selected) next.delete(change.key)
+        else next.add(change.key)
+        return next
+      })
     }
     setPreview(previous => previous && {
       ...previous, items, orderLabel: change === 'order' ? batchOrderLabels.custom : previous.orderLabel,
