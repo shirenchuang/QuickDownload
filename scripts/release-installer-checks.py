@@ -134,7 +134,7 @@ def public_preview(tag, directory):
     if ref['type'] != 'commit' or ref['sha'] != commit:
         raise ValueError(f'The published tag {tag} does not match {commit}.')
 
-    def verify_release():
+    def verify_release(require_manifests=True):
         release = github(f'releases/tags/{tag}')
         if release['draft'] or not release['prerelease'] or release['target_commitish'] != commit:
             raise ValueError(f'{tag} must be a published preview of {commit}.')
@@ -148,14 +148,18 @@ def public_preview(tag, directory):
                     or asset['size'] != files[name].stat().st_size):
                 raise ValueError(f'{name} differs from the verified local file.')
             assets[name] = asset['browser_download_url']
-        if any(name not in assets for name in MANIFESTS):
-            raise ValueError('Publish the verified checksum and source manifests first.')
+        if require_manifests and any(name not in assets for name in MANIFESTS):
+            raise ValueError('GitHub has not confirmed both checksum and source manifests.')
         return assets
 
+    def upload_missing(group, present):
+        missing = [str(files[name].resolve()) for name in group if name not in present]
+        if missing:
+            subprocess.run(['gh', 'release', 'upload', tag, *missing, '--repo', REPOSITORY], check=True)
+
+    upload_missing(MANIFESTS, verify_release(require_manifests=False))
     present = verify_release()
-    missing = [str(files[name].resolve()) for name in names if name not in present]
-    if missing:
-        subprocess.run(['gh', 'release', 'upload', tag, *missing, '--repo', REPOSITORY], check=True)
+    upload_missing(names, present)
     published = verify_release()
     for name in names:
         url = f'https://github.com/{REPOSITORY}/releases/download/{tag}/{name}'
