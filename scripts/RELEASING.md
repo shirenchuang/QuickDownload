@@ -8,14 +8,14 @@ macOS 的 aria2c 从锁定的官方源码构建。安装包随附源码、许可
 
 运行 **Desktop installers** 时建议选择 `main`。试用构建会缓存 Rust 依赖、锁定的工具归档和本机构建的 Whisper、aria2c。复用归档时重新校验锁定的 SHA-256。复用本机工具时核对缓存文件并实际启动检查。运行镜像变更或缓存无效时重新构建。正式签名工作流会从锁定源重新准备媒体工具。
 
-试用构建发布前会检查 macOS 镜像和 Windows NSIS 的内容。Windows 会安装该次生成的安装包，用客户端下载本机测试视频，再重开核对历史。三平台通过后，从同一构建下载三个安装包和 `QuickDownload-preview-checksums`，把 DMG、EXE、`SHA256SUMS.txt` 和 `SOURCE-COMMIT.txt` 放到同一目录。确认源码属于主分支，再建立完整提交对应的预览 Release，并附上两份清单。
+试用构建发布前会检查 macOS 镜像和 Windows NSIS 的内容。Windows 会安装该次生成的安装包，用客户端下载本机测试视频，再重开核对历史。三平台通过后，从同一构建下载三个安装包和 `QuickDownload-preview-checksums`，把 DMG、EXE、`SHA256SUMS.txt` 和 `SOURCE-COMMIT.txt` 放到同一目录。确认源码属于主分支，再建立完整提交对应的预览 Release。
 
 ```sh
 git fetch origin main --tags
 python3.12 scripts/release-installer-checks.py public-preview v0.192.53 /绝对路径/已验证预览目录
 ```
 
-此命令核对远端发布标签、源码和已公开的清单，将缺少的安装包附到已有预览 Release，再核对远端资产的大小及 SHA-256，并以未登录请求验证下载内容。重复执行会跳过一致的资产。在发布正文给出三平台直链，标明预览的签名状态、工具源码和许可证。 [GitHub 发布资产](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases) · [第三方组件声明](notices/THIRD-PARTY-NOTICES.md)
+此命令核对远端发布标签、源码和本地清单，先补齐已验证的清单，再把缺少的安装包附到预览 Release。发布后核对远端资产的大小及 SHA-256，并以未登录请求验证下载内容。重复执行会跳过一致的资产。在发布正文给出三平台直链，标明预览的签名状态、工具源码和许可证。 [GitHub 发布资产](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases) · [第三方组件声明](notices/THIRD-PARTY-NOTICES.md)
 
 也可以在 `main` 运行 **Publish preview installer downloads**，填写已有预览标签和同一提交的 **Desktop installers** 成功运行编号。工作流从 GitHub Actions 直接取得这批安装包，再执行同一组发布校验。
 
