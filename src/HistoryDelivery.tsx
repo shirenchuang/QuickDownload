@@ -4,6 +4,7 @@ import type { DeliveryPreview, DeliveryProgress, DeliveryReceipt, DeliveryVerifi
 import { BatchMediaSelection } from './BatchMediaSelection'
 import { deliveryFileChoices, deliveryFileKey, deliveryFileKeys, findDeliveryGroups } from './delivery-files'
 import type { DeliveryFileChoice } from './delivery-files'
+import { RelinkOutputs } from './RelinkOutputs'
 import { TaskPages } from './TaskPages'
 import { historyJobId } from './history-operation'
 import { formatSize } from './size-limits'
@@ -37,6 +38,9 @@ export default function HistoryDelivery({ tasks, batch, onClose }: {
   const [fileChoice, setFileChoice] = useState<DeliveryFileChoice | 'manual'>('common')
   const [fileQuery, setFileQuery] = useState('')
   const [preview, setPreview] = useState<DeliveryPreview>()
+  const [needsRecheck, setNeedsRecheck] = useState(false)
+  const [relink, setRelink] = useState<{ ids: string[]; updated: boolean }>()
+  const [relinkBusy, setRelinkBusy] = useState(false)
   const [loading, setLoading] = useState(false)
   const [includeLinks, setIncludeLinks] = useState(false)
   const [job, setJob] = useState<string>()
@@ -58,6 +62,7 @@ export default function HistoryDelivery({ tasks, batch, onClose }: {
   const visibleGroups = useMemo(() => findDeliveryGroups(preview?.groups ?? [], search), [preview, search])
   const visibleKeys = useMemo(() => deliveryFileKeys(visibleGroups, 'all'), [visibleGroups])
   const outsideSearch = search ? selectedFiles.filter(file => !visibleKeys.has(deliveryFileKey(file.taskId, file.name))).length : 0
+  const relinkIds = preview?.warnings.flatMap(warning => warning.relink ? [warning.relink.id] : []) ?? []
 
   function chooseFiles(choice: DeliveryFileChoice) {
     if (!preview) return
@@ -65,27 +70,44 @@ export default function HistoryDelivery({ tasks, batch, onClose }: {
     setFilesChecked(deliveryFileKeys(preview.groups, choice))
   }
 
-  async function inspect() {
+  async function inspect(keepSelection = false) {
     if (!selectedIds.length || busy) return
     setLoading(true)
+    setNeedsRecheck(keepSelection)
     setError('')
+    setSaveError('')
     setStatus('')
     try {
       const result = await api.prepareHistoryDelivery(selectedIds, batch?.id)
-      const choice = fileChoice === 'manual' ? 'common' : fileChoice
       setPreview(result)
-      setFileChoice(choice)
-      setFilesChecked(deliveryFileKeys(result.groups, choice))
-      setFileQuery('')
+      if (keepSelection && fileChoice === 'manual') {
+        const available = deliveryFileKeys(result.groups, 'all')
+        setFilesChecked(previous => new Set([...previous].filter(key => available.has(key))))
+        setStatus('已重新核对成品并保留仍可用的勾选。可按需加入新找到的文件。')
+      } else {
+        const choice = fileChoice === 'manual' ? 'common' : fileChoice
+        setFileChoice(choice)
+        setFilesChecked(deliveryFileKeys(result.groups, choice))
+        if (keepSelection) setStatus('已重新核对成品并按所选内容更新文件。')
+      }
+      if (!keepSelection) setFileQuery('')
+      setNeedsRecheck(false)
     } catch (failure) {
-      setError(message(failure))
+      if (keepSelection) setSaveError(message(failure))
+      else setError(message(failure))
     } finally {
       setLoading(false)
     }
   }
 
+  function closeRelink() {
+    if (relinkBusy) return
+    setRelink(undefined)
+    if (relink?.updated) void inspect(true)
+  }
+
   async function save() {
-    if (!selectedFiles.length || busy) return
+    if (!selectedFiles.length || busy || needsRecheck) return
     const id = historyJobId()
     setJob(id)
     setError('')
@@ -183,7 +205,7 @@ export default function HistoryDelivery({ tasks, batch, onClose }: {
     </div>
   </Modal>
 
-  return <Modal key="export" title={title} className="batch-media-dialog history-delivery" onClose={onClose} closeDisabled={busy}>
+  return <><Modal key="export" title={title} className="batch-media-dialog history-delivery" onClose={onClose} closeDisabled={busy}>
     <div className="batch-media-body">
       {batch && <div className="delivery-batch">
         <strong>{batch.title}</strong>
@@ -196,6 +218,21 @@ export default function HistoryDelivery({ tasks, batch, onClose }: {
         itemKey={task => task.id} title={task => task.item.title} detail={task => task.item.source}
         label="要导出成品的历史任务" unit="任务" empty="当前没有可选的下载记录。" limit={taskLimit} busy={busy} />}
       {preview && !receipt && <>
+        {preview.warnings.length > 0 && <details className="batch-media-warnings delivery-warnings" open>
+          <summary>{preview.warnings.length} 项需要检查</summary>
+          <ul>{preview.warnings.map(({ message: warning, relink: target }, index) => <li key={target?.id ?? index}>
+            <span>{warning}</span>
+            {target && <button type="button" className="media-link-button" aria-haspopup="dialog" disabled={busy}
+              aria-label={'重新关联 ' + target.title}
+              onClick={() => setRelink({ ids: [target.id], updated: false })}>重新关联</button>}
+          </li>)}</ul>
+          <div className="delivery-warning-actions">
+            {relinkIds.length > 1 && <button type="button" className="secondary-button" aria-haspopup="dialog" disabled={busy}
+              onClick={() => setRelink({ ids: relinkIds, updated: false })}>批量关联成品</button>}
+            {!needsRecheck && !saveError && <button type="button" className="media-link-button" disabled={busy}
+              onClick={() => void inspect(true)}>重新核对成品</button>}
+          </div>
+        </details>}
         {preview.groups.length > 0 && <div className="batch-media-options delivery-file-controls">
           <label>打包内容
             <select value={fileChoice} disabled={busy} onChange={event => chooseFiles(event.currentTarget.value as DeliveryFileChoice)}>
@@ -238,10 +275,6 @@ export default function HistoryDelivery({ tasks, batch, onClose }: {
             </label></li>
           })}</ul>
         </details>} />
-        {preview.warnings.length > 0 && <details className="batch-media-warnings" open>
-          <summary>{preview.warnings.length} 项需要检查</summary>
-          <ul>{preview.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>
-        </details>}
         {preview.groups.length > 0 && <>
           <p className="field-hint">ZIP 按任务分文件夹，附 CSV 成品清单和 SHA-256 校验清单。</p>
           <label className="checkline"><input type="checkbox" disabled={busy} checked={includeLinks}
@@ -265,7 +298,11 @@ export default function HistoryDelivery({ tasks, batch, onClose }: {
       {status && <p className="field-hint" role="status">{status}</p>}
       {error && <p className="dialog-error" role="alert">{error}</p>}
     </div>
-    {saveError && <p className="dialog-error delivery-save-error" role="alert">{saveError}</p>}
+    {saveError && <div className="delivery-save-error">
+      <p className="dialog-error" role="alert">{saveError}</p>
+      {!needsRecheck && <button type="button" className="media-link-button" disabled={busy}
+        onClick={() => void inspect(true)}>重新核对成品</button>}
+    </div>}
     <div className="dialog-actions">
       {job ? <button className="secondary-button" type="button" disabled={cancelling} onClick={() => void cancel()}>
         {cancelling ? '正在停止…' : '停止导出'}</button> : receipt ? <>
@@ -276,12 +313,27 @@ export default function HistoryDelivery({ tasks, batch, onClose }: {
             setPreview(undefined)
             setError('')
             setSaveError('')
+            setNeedsRecheck(false)
             setStatus('')
           } : onClose}>{preview ? '返回选择任务' : filtered ? '返回批次明细' : batch ? '返回批次结果' : '取消'}</button>
-          {preview ? <button className="primary-button" type="button" disabled={busy || !selectedFiles.length} onClick={() => void save()}>
+          {needsRecheck ? <button className="primary-button" type="button" disabled={busy} onClick={() => void inspect(true)}>
+            {loading ? '正在重新核对…' : '重新核对成品'}</button> : preview ?
+          <button className="primary-button" type="button" disabled={busy || !selectedFiles.length} onClick={() => void save()}>
             <Icon name="pack" tiny />{saveError ? '重新保存 ZIP…' : '保存 ZIP…'}</button> : <button className="primary-button" type="button" disabled={busy || !selectedIds.length}
               onClick={() => void inspect()}>{loading ? '正在核对…' : '核对成品'}</button>}
         </>}
     </div>
   </Modal>
+    {relink && <Modal title="重新关联成品" className="batch-media-dialog" onClose={closeRelink} closeDisabled={relinkBusy}>
+      <div className="batch-media-body">
+        <RelinkOutputs ids={relink.ids} single={relink.ids.length === 1} onBusy={setRelinkBusy}
+          onComplete={() => setRelink(current => current && { ...current, updated: true })} />
+      </div>
+      <div className="dialog-actions">
+        <button type="button" className={relink.updated ? 'primary-button' : 'secondary-button'} disabled={relinkBusy} onClick={closeRelink}>
+          {relink.updated ? '返回导出并重新核对' : '返回导出'}
+        </button>
+      </div>
+    </Modal>}
+  </>
 }

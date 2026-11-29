@@ -4779,6 +4779,7 @@ mod tests {
         };
         let preview = json!(delivery::preview(&queue, ids.clone(), None).unwrap());
         assert_eq!(preview["warnings"].as_array().unwrap().len(), 1);
+        assert_eq!(preview["warnings"][0]["relink"]["id"], ids[0]);
         let groups = preview["groups"].as_array().unwrap();
         assert_eq!(groups.len(), 2);
         assert!(groups
@@ -4918,6 +4919,28 @@ mod tests {
         assert_eq!(fs::read_dir(&out).unwrap().count(), 1);
         assert_eq!(fs::read(dirs[0].join("采访.mp4")).unwrap(), video);
         assert_eq!(fs::read(dirs[0].join("采访.zh.srt")).unwrap(), subtitle);
+
+        let moved = work.path().join("移动后的成品");
+        fs::rename(&dirs[1], &moved).unwrap();
+        let missing = json!(delivery::preview(&queue, ids.clone(), None).unwrap());
+        assert_eq!(missing["groups"].as_array().unwrap().len(), 1);
+        assert_eq!(missing["warnings"][1]["relink"]["id"], ids[1]);
+        let (_, changes) = crate::history_relink::plan(
+            vec![queue.finished_task(&ids[1]).unwrap()],
+            &moved,
+            true,
+        )
+        .unwrap();
+        let receipt = crate::history_relink::confirm(&queue, changes, vec![ids[1].clone()]).unwrap();
+        assert_eq!(json!(receipt)["updated"], 1);
+        let refreshed = json!(delivery::preview(&queue, ids.clone(), None).unwrap());
+        assert_eq!(refreshed["groups"].as_array().unwrap().len(), 2);
+        assert_eq!(refreshed["warnings"].as_array().unwrap().len(), 1);
+        assert_eq!(refreshed["groups"][1]["taskId"], ids[1]);
+        assert_eq!(
+            fs::read(queue.output_path(&ids[1]).unwrap()).unwrap(),
+            video
+        );
         assert!(queue
             .snapshot()
             .tasks
@@ -4966,6 +4989,7 @@ mod tests {
         let preview = json!(delivery::preview(&queue, lookup.clone(), Some(&batch)).unwrap());
         assert_eq!(preview["groups"].as_array().unwrap().len(), 1);
         assert_eq!(preview["warnings"].as_array().unwrap().len(), 1);
+        assert!(preview["warnings"][0].get("relink").is_none());
         let selection = |preview: &Value| {
             preview["groups"]
                 .as_array()
