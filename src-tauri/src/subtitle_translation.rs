@@ -13,8 +13,14 @@ use tokio::{fs, io::AsyncReadExt, sync::watch};
 pub(crate) mod history;
 
 const ENDPOINT: &str = "https://api.deepseek.com/chat/completions";
+const BALANCE_ENDPOINT: &str = "https://api.deepseek.com/user/balance";
 const INVALID_RESPONSE: &str = "DeepSeek 返回的译文不完整，请重试。";
 const NETWORK_ERROR: &str = "无法连接 DeepSeek，请检查网络后重试。";
+const AUTH_ERROR: &str = "DeepSeek 拒绝了请求，请检查 API 密钥及权限。";
+const BALANCE_ERROR: &str = "DeepSeek 账户余额不足，请充值或选择保留原声语言。";
+const RATE_LIMIT_ERROR: &str = "DeepSeek 请求过多，请稍后重试。";
+const INVALID_BALANCE: &str = "DeepSeek 未返回有效的账户状态，请稍后重试。";
+const MAX_BALANCE_REPLY: usize = 16 * 1024;
 const MAX_REPLY: usize = 256 * 1024;
 const MAX_SUBTITLE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_CUE_BYTES: usize = 8 * 1024;
@@ -109,6 +115,20 @@ pub(crate) async fn save_deepseek_translation_key(
     tokio::task::spawn_blocking(move || store.write(api_key.as_deref()))
         .await
         .map_err(|_| WRITE_KEY)?
+}
+
+#[tauri::command]
+pub(crate) async fn check_deepseek_translation_connection(
+    store: State<'_, KeyStore>,
+) -> Result<(), String> {
+    let store = store.inner().clone();
+    let key = tokio::task::spawn_blocking(move || store.read())
+        .await
+        .map_err(|_| READ_KEY)??
+        .ok_or("请先保存 DeepSeek API 密钥。")?;
+    Translator::new(key)?
+        .check_connection(BALANCE_ENDPOINT)
+        .await
 }
 
 #[derive(Serialize, Deserialize)]
@@ -266,6 +286,40 @@ impl Translator {
         self.bilingual
     }
 
+    async fn check_connection(&self, endpoint: &str) -> Result<(), String> {
+        #[derive(Deserialize)]
+        struct Balance {
+            is_available: bool,
+        }
+
+        let response = self
+            .client
+            .get(endpoint)
+            .bearer_auth(&self.key)
+            .timeout(Duration::from_secs(12))
+            .send()
+            .await
+            .map_err(|_| NETWORK_ERROR)?;
+        match response.status() {
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => return Err(AUTH_ERROR.into()),
+            StatusCode::PAYMENT_REQUIRED => return Err(BALANCE_ERROR.into()),
+            StatusCode::TOO_MANY_REQUESTS => return Err(RATE_LIMIT_ERROR.into()),
+            status if !status.is_success() => {
+                return Err(format!(
+                    "DeepSeek 暂时无法验证账户（HTTP {}）。",
+                    status.as_u16()
+                ))
+            }
+            _ => {}
+        }
+        let data = read_reply(response, MAX_BALANCE_REPLY, INVALID_BALANCE).await?;
+        let balance: Balance = serde_json::from_slice(&data).map_err(|_| INVALID_BALANCE)?;
+        if !balance.is_available {
+            return Err(BALANCE_ERROR.into());
+        }
+        Ok(())
+    }
+
     #[cfg(test)]
     pub(crate) fn for_test(endpoint: String) -> Self {
         Self {
@@ -357,7 +411,7 @@ impl Translator {
                 { "role": "user", "content": json!({ "items": lines }).to_string() }
             ],
         });
-        let mut response = self
+        let response = self
             .client
             .post(&self.endpoint)
             .bearer_auth(&self.key)
@@ -367,27 +421,32 @@ impl Translator {
             .await
             .map_err(|_| NETWORK_ERROR)?;
         match response.status() {
-            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
-                return Err("DeepSeek 拒绝了请求，请检查 API 密钥及权限。".into())
-            }
-            StatusCode::PAYMENT_REQUIRED => {
-                return Err("DeepSeek 账户余额不足，请充值或选择保留原声语言。".into())
-            }
-            StatusCode::TOO_MANY_REQUESTS => return Err("DeepSeek 请求过多，请稍后重试。".into()),
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => return Err(AUTH_ERROR.into()),
+            StatusCode::PAYMENT_REQUIRED => return Err(BALANCE_ERROR.into()),
+            StatusCode::TOO_MANY_REQUESTS => return Err(RATE_LIMIT_ERROR.into()),
             status if !status.is_success() => {
                 return Err(format!("DeepSeek 暂时无法翻译（HTTP {status}）。"))
             }
             _ => {}
         }
-        let mut data = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(|_| NETWORK_ERROR)? {
-            if data.len() + chunk.len() > MAX_REPLY {
-                return Err(INVALID_RESPONSE.into());
-            }
-            data.extend_from_slice(&chunk);
-        }
+        let data = read_reply(response, MAX_REPLY, INVALID_RESPONSE).await?;
         translated_lines(&data, cues)
     }
+}
+
+async fn read_reply(
+    mut response: reqwest::Response,
+    limit: usize,
+    invalid: &str,
+) -> Result<Vec<u8>, String> {
+    let mut data = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| NETWORK_ERROR)? {
+        if chunk.len() > limit - data.len() {
+            return Err(invalid.into());
+        }
+        data.extend_from_slice(&chunk);
+    }
+    Ok(data)
 }
 
 fn translated_lines(data: &[u8], cues: &[Cue]) -> Result<Vec<String>, String> {
@@ -450,6 +509,85 @@ fn translated_lines(data: &[u8], cues: &[Cue]) -> Result<Vec<String>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn checks_stored_credential_and_balance_with_a_bodyless_request() {
+        use std::io::{BufRead, BufReader};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}/user/balance", listener.local_addr().unwrap());
+        let root = tempfile::tempdir().unwrap();
+        let store = KeyStore::new(root.path());
+        store.write(Some("fixture-only-key")).unwrap();
+        let translator = Translator {
+            key: store.read().unwrap().unwrap(),
+            ..Translator::for_test(endpoint.clone())
+        };
+        let cases = [
+            (
+                "200 OK",
+                r#"{"is_available":true,"balance_infos":[]}"#,
+                Ok(()),
+            ),
+            ("200 OK", r#"{"is_available":false}"#, Err(BALANCE_ERROR)),
+            ("401 Unauthorized", "", Err(AUTH_ERROR)),
+            ("403 Forbidden", "", Err(AUTH_ERROR)),
+            ("402 Payment Required", "", Err(BALANCE_ERROR)),
+            ("429 Too Many Requests", "", Err(RATE_LIMIT_ERROR)),
+            ("200 OK", "invalid payload", Err(INVALID_BALANCE)),
+            (
+                "503 Service Unavailable",
+                "",
+                Err("DeepSeek 暂时无法验证账户（HTTP 503）。"),
+            ),
+        ];
+        let fixture = std::thread::spawn(move || {
+            for (status, body, _) in cases {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut lines = BufReader::new(&mut stream).lines();
+                assert_eq!(lines.next().unwrap().unwrap(), "GET /user/balance HTTP/1.1");
+                let mut authorized = false;
+                for line in lines {
+                    let line = line.unwrap();
+                    if line.is_empty() {
+                        break;
+                    }
+                    if let Some((key, value)) = line.split_once(':') {
+                        if key.eq_ignore_ascii_case("authorization") {
+                            assert_eq!(value.trim(), "Bearer fixture-only-key");
+                            authorized = true;
+                        }
+                        if key.eq_ignore_ascii_case("content-length") {
+                            assert_eq!(value.trim(), "0");
+                        }
+                        assert!(!key.eq_ignore_ascii_case("transfer-encoding"));
+                    }
+                }
+                assert!(authorized);
+                write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len(),
+                )
+                .unwrap();
+            }
+        });
+        for (_, _, expected) in cases {
+            assert_eq!(
+                translator.check_connection(&endpoint).await,
+                expected.map_err(str::to_owned)
+            );
+        }
+        fixture.join().unwrap();
+        assert_eq!(
+            translator.check_connection(&endpoint).await,
+            Err(NETWORK_ERROR.into())
+        );
+        assert_eq!(store.read().unwrap().as_deref(), Some("fixture-only-key"));
+    }
 
     #[tokio::test]
     async fn translates_text_only_and_preserves_timing() {

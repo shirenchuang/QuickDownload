@@ -2013,6 +2013,7 @@ fn main() {
             automatic_transcription::set_queued_transcription,
             automatic_transcription::resume_automatic_transcription,
             subtitle_translation::deepseek_translation_status,
+            subtitle_translation::check_deepseek_translation_connection,
             subtitle_translation::save_deepseek_translation_key,
             merge_history_command::prepare_history_subtitles,
             merge_history_command::translate_history_subtitles,
