@@ -6460,7 +6460,7 @@ mod tests {
             queue.manual_transcription_file(manual_id, 0, 0).unwrap(),
             path
         );
-        assert!(queue.resume_manual_transcription_job(manual_id).is_err());
+        assert!(queue.resume_manual_transcription_job(manual_id, false).is_err());
         let task = queue.finished_task(&id).unwrap();
         let inventory = json!(output_inventory::inventory(&task).unwrap());
         let files = inventory["files"].as_array().unwrap();
@@ -6648,7 +6648,7 @@ mod tests {
             drop(queue);
 
             let queue = Queue::open(&database, settings, tools).unwrap();
-            let job = queue.resume_manual_transcription_job(job_id).unwrap();
+            let job = queue.resume_manual_transcription_job(job_id, false).unwrap();
             assert!(matches!(
                 job.work,
                 manual_transcription::Work::Translation {
@@ -7144,7 +7144,7 @@ mod tests {
                 reopened.manual_transcription_file(job_id, 0, 0).unwrap(),
                 first.files[0]
             );
-            let resumed = reopened.resume_manual_transcription_job(job_id).unwrap();
+            let resumed = reopened.resume_manual_transcription_job(job_id, false).unwrap();
             assert_eq!(resumed.pending_sources(), [local_source.clone()]);
             let retained_files = resumed.local_files();
             let manual_transcription::Work::Transcription {
@@ -7236,7 +7236,7 @@ mod tests {
                 json!(reopened.list_manual_transcription_jobs().unwrap())[0]["sources"][1]["error"]
                     .is_null()
             );
-            let resumed = reopened.resume_manual_transcription_job(job_id).unwrap();
+            let resumed = reopened.resume_manual_transcription_job(job_id, false).unwrap();
             assert_eq!(resumed.pending_sources(), [local_source.clone()]);
             let retained_files = resumed.local_files();
             assert_eq!(
@@ -7276,7 +7276,7 @@ mod tests {
             );
             assert_eq!(fs::read_to_string(&first.files[0]).unwrap(), preserved);
             assert_eq!(fs::read(&outputs[0]).unwrap(), original);
-            assert!(reopened.resume_manual_transcription_job(job_id).is_err());
+            assert!(reopened.resume_manual_transcription_job(job_id, false).is_err());
             reopened.remove_manual_transcription_job(job_id).unwrap();
             assert!(reopened
                 .list_manual_transcription_jobs()

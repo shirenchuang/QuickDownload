@@ -1420,7 +1420,7 @@ export function App() {
     </div>
   </div>
 
-  return <BackgroundTranscriptionProvider tasks={tasks} onOpenOutput={setTranscriptionOutput}>
+  return <BackgroundTranscriptionProvider tasks={tasks} onOpenOutput={setTranscriptionOutput} onAutomaticChanged={refresh}>
     <div className="window"
       onDragEnter={event => {
         if (!desktop || analyzing || enqueueing || !hasLinkText(event.dataTransfer)) return

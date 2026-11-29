@@ -103,6 +103,8 @@ pub(crate) struct Summary {
     kind: &'static str,
     phase: Phase,
     versions_in_history: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    can_keep_original_language: bool,
     sources: Vec<SourceSummary>,
     error: Option<String>,
 }
@@ -197,6 +199,13 @@ impl Job {
             kind,
             phase,
             versions_in_history: self.destination.is_none(),
+            can_keep_original_language: matches!(
+                self.work,
+                Work::Transcription {
+                    translate_to_chinese: true,
+                    ..
+                }
+            ),
             error: self.error,
             sources: self
                 .entries
@@ -321,7 +330,11 @@ impl Queue {
         .collect()
     }
 
-    pub(crate) fn resume_manual_transcription_job(&self, id: Uuid) -> Result<Job, String> {
+    pub(crate) fn resume_manual_transcription_job(
+        &self,
+        id: Uuid,
+        original_language: bool,
+    ) -> Result<Job, String> {
         let runtime = self.state.lock().expect("queue lock");
         let (mut job, phase) = fetch(&runtime.db, id)
             .map_err(|_| READ_ERROR)?
@@ -330,6 +343,19 @@ impl Queue {
             || job.saved_count() == job.entries.len()
         {
             return Err("这个任务没有可继续处理的文件。".into());
+        }
+        if original_language {
+            match &mut job.work {
+                Work::Transcription {
+                    translate_to_chinese,
+                    bilingual,
+                    ..
+                } if *translate_to_chinese => {
+                    *translate_to_chinese = false;
+                    *bilingual = false;
+                }
+                _ => return Err("这项任务没有可切换的转写语言。".into()),
+            }
         }
         job.error = None;
         for entry in &mut job.entries {
@@ -520,6 +546,79 @@ mod tests {
     use super::*;
     use crate::{engine::published_dir, history_relink, model::Mode, smoke::options};
     use std::fs;
+
+    #[test]
+    fn resuming_in_the_original_language_keeps_completed_files_and_other_options() {
+        let root = tempfile::tempdir().unwrap();
+        let queue = paused_queue(root.path());
+        let id = Uuid::new_v4();
+        let local_ids = [Uuid::new_v4(), Uuid::new_v4()];
+        let sources = local_ids
+            .into_iter()
+            .enumerate()
+            .map(|(index, local_id)| Source::Local {
+                local_id,
+                name: format!("课程 {index}.mp4"),
+            })
+            .collect::<Vec<_>>();
+        let local = local_ids
+            .into_iter()
+            .enumerate()
+            .map(|(index, id)| (id, root.path().join(format!("课程 {index}.mp4"))))
+            .collect();
+        let work = Work::Transcription {
+            output: transcription::OutputOptions {
+                format: transcription::Format::Srt,
+                include_transcript: true,
+            },
+            video: Some(VideoMode::Soft),
+            translate_to_chinese: true,
+            bilingual: true,
+            audio_stream: Some(2),
+            language: transcription::Language::En,
+        };
+        let saved = root.path().join("课程 0 - 双语转写.mkv");
+        fs::write(&saved, "已生成的双语成品").unwrap();
+        let job = Job::new(id, work, sources.clone(), &local, Some(root.path().into())).unwrap();
+        queue.save_manual_transcription_job(&job).unwrap();
+        assert!(queue.resume_manual_transcription_job(id, true).is_err());
+        queue
+            .checkpoint_manual_transcription_file(id, &sources[0], &[&saved])
+            .unwrap();
+        queue
+            .finish_manual_transcription_job(
+                id,
+                false,
+                false,
+                Some("翻译服务不可用".into()),
+                std::iter::empty(),
+            )
+            .unwrap();
+        drop(queue);
+
+        let queue = paused_queue(root.path());
+        assert!(queue.list_manual_transcription_jobs().unwrap()[0].can_keep_original_language);
+        let job = queue.resume_manual_transcription_job(id, true).unwrap();
+        assert_eq!(job.pending_sources(), [sources[1].clone()]);
+        assert_eq!(job.destination(), Some(root.path()));
+        assert!(matches!(
+            job.work,
+            Work::Transcription {
+                output: transcription::OutputOptions {
+                    format: transcription::Format::Srt,
+                    include_transcript: true
+                },
+                video: Some(VideoMode::Soft),
+                translate_to_chinese: false,
+                bilingual: false,
+                audio_stream: Some(2),
+                language: transcription::Language::En,
+            }
+        ));
+        assert!(!queue.list_manual_transcription_jobs().unwrap()[0].can_keep_original_language);
+        assert_eq!(queue.manual_transcription_file(id, 0, 0).unwrap(), saved);
+        assert_eq!(fs::read_to_string(saved).unwrap(), "已生成的双语成品");
+    }
 
     #[test]
     fn locates_saved_transcription_and_translation_after_relinking_and_reopening() {

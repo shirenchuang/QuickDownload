@@ -20,6 +20,7 @@ type Job = {
   sources: ManualTranscriptionJob['sources']
   state: ManualTranscriptionJob['phase'] | 'starting' | 'stopping'
   versionsInHistory: boolean
+  canKeepOriginalLanguage?: boolean
   progress?: BatchTranscriptionProgress
   error: string | null
 }
@@ -75,8 +76,9 @@ function CurrentProgress({ progress, stopping = false }: { progress: BatchTransc
   </>
 }
 
-export function BackgroundTranscriptionProvider({ children, tasks, onOpenOutput }: {
+export function BackgroundTranscriptionProvider({ children, tasks, onOpenOutput, onAutomaticChanged }: {
   children: ReactNode; tasks: Task[]; onOpenOutput: (view: { id: string; captionView?: CaptionVersionsView }) => void
+  onAutomaticChanged: () => Promise<void>
 }) {
   const [saved, setSaved] = useState<ManualTranscriptionJob[]>([])
   const [attempt, setAttempt] = useState<Job>()
@@ -230,20 +232,21 @@ export function BackgroundTranscriptionProvider({ children, tasks, onOpenOutput 
     }
   }
 
-  function retry(job: Job) {
+  function retry(job: Job, originalLanguage = false) {
     try {
       track({ ...job, error: null, state: 'starting' },
-        update => api.resumeManualTranscriptionJob(job.id, update))
+        update => api.resumeManualTranscriptionJob(job.id, update, originalLanguage))
     } catch (failure) {
       setJobError({ text: message(failure) })
     }
   }
 
-  async function updateAutomatic(id: string, action: 'stop' | 'resume') {
+  async function updateAutomatic(id: string, action: 'stop' | 'resume' | 'original') {
     setAutomaticError('')
     setUpdatingAutomatic(id)
     try {
-      await (action === 'stop' ? api.cancelAutomaticTranscription(id) : api.resumeAutomaticTranscription(id))
+      await (action === 'stop' ? api.cancelAutomaticTranscription(id) : api.resumeAutomaticTranscription(id, action === 'original'))
+      await onAutomaticChanged()
     } catch (failure) {
       setAutomaticError(message(failure))
     } finally {
@@ -302,9 +305,13 @@ export function BackgroundTranscriptionProvider({ children, tasks, onOpenOutput 
             {state?.kind === 'failed' && <p className="dialog-error" role="alert">{state.error}</p>}
             {(!state || running) && <button type="button" className="media-link-button" disabled={Boolean(updatingAutomatic)}
               onClick={() => void updateAutomatic(task.id, 'stop')}>{running ? '停止转写' : '取消自动转写'}</button>}
-            {isAutomaticTranscriptionResumable(task) &&
+            {isAutomaticTranscriptionResumable(task) && <div className="transcription-job-result">
               <button type="button" className="secondary-button" disabled={Boolean(updatingAutomatic)}
-                onClick={() => void updateAutomatic(task.id, 'resume')}>{task.status === 'done' ? '继续转写' : '恢复下载后转写'}</button>}
+                onClick={() => void updateAutomatic(task.id, 'resume')}>{task.status === 'done' ? '继续转写' : '恢复下载后转写'}</button>
+              {task.status === 'done' && task.options.afterDownloadTranscription?.translateToChinese &&
+                <button type="button" className="media-link-button" disabled={Boolean(updatingAutomatic)}
+                  onClick={() => void updateAutomatic(task.id, 'original')}>保留原声继续</button>}
+            </div>}
           </article>
         })}
         {automaticError && <p className="dialog-error" role="alert">{automaticError}</p>}
@@ -370,6 +377,8 @@ export function BackgroundTranscriptionProvider({ children, tasks, onOpenOutput 
             {!working && <div className="transcription-job-result">
               {remaining > 0 && <button type="button" className="secondary-button" disabled={active || Boolean(choosingLocal)}
                 onClick={() => retry(job)}>{subtitleVideo ? '继续生成字幕视频' : `继续${verb}剩余文件`}</button>}
+              {remaining > 0 && job.canKeepOriginalLanguage && <button type="button" className="media-link-button"
+                disabled={active || Boolean(choosingLocal)} onClick={() => retry(job, true)}>保留原声继续</button>}
               <button type="button" className="media-link-button" title="移除任务记录，保留已生成的文件" disabled={Boolean(choosingLocal)}
                 onClick={() => void remove(job.id)}>移除记录</button>
             </div>}

@@ -23,6 +23,17 @@ pub(crate) struct Options {
     bilingual: bool,
 }
 
+impl Options {
+    pub(crate) fn keep_original_language(&mut self) -> bool {
+        if !self.translate_to_chinese {
+            return false;
+        }
+        self.translate_to_chinese = false;
+        self.bilingual = false;
+        true
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum Output {
@@ -258,8 +269,9 @@ pub(crate) async fn set_queued_transcription(
 pub(crate) fn resume_automatic_transcription(
     queue: tauri::State<'_, Queue>,
     id: String,
+    original_language: Option<bool>,
 ) -> Result<(), String> {
-    queue.resume_automatic_transcription(&id)
+    queue.resume_automatic_transcription(&id, original_language.unwrap_or_default())
 }
 
 #[tauri::command]
