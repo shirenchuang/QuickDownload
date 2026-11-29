@@ -57,6 +57,48 @@
 }
 .output-notice { margin-top: 9px; color: var(--amber); font-size: 12px; }
 .output-actions { justify-content: space-between; }
+.task-download-versions { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line); }
+.task-download-versions > summary {
+  width: fit-content;
+  padding-block: 4px;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.task-download-versions > summary span {
+  margin-inline-start: 4px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.task-download-version-list {
+  display: grid;
+  gap: 4px;
+  max-height: min(270px, 34vh);
+  overflow: auto;
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 0;
+}
+.task-download-version {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 8px;
+  border-radius: 6px;
+  background: var(--surface);
+}
+.task-download-version-path {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.task-download-version .secondary-button { padding: 4px 7px; white-space: nowrap; }
+@media (max-width: 475px) {
+  .task-download-version { grid-template-columns: minmax(0, 1fr); }
+}
 .output-review-name, .output-review-tracks span { overflow-wrap: anywhere; }
 .output-review-summary { margin-top: 9px; color: var(--muted); font-size: 12px; }
 .output-review-tracks {

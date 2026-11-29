@@ -21,6 +21,7 @@ import { ConvertHistoryVideo, PlaybackCompatibilityDialog } from './ConvertHisto
 import { HistoryClips, SubtitleClipDialog } from './HistoryClips'
 import { HistoryTagEditor } from './HistoryTagEditor'
 import { RelinkOutputs } from './RelinkOutputs'
+import { TaskDownloadVersions } from './TaskDownloadVersions'
 import type { TranscriptionSettingsValue } from './transcription'
 import { fpsLabel } from './video-picture'
 import './task-outputs.css'
@@ -29,8 +30,10 @@ const HistoryTranscription = lazy(() => import('./HistoryTranscription'))
 const HistoryFrames = lazy(() => import('./HistoryFrames'))
 const HistoryDownloadAgain = lazy(() => import('./HistoryDownloadAgain'))
 
-export type RepeatDownloadContext = {
+export type DownloadHistoryContext = {
   editorContext: DownloadEditorContext
+  tasks: Task[]
+  onOpenTask: (id: string) => void
   onPlanAdded: (result: EnqueueResult, planned: boolean) => void
 }
 
@@ -312,14 +315,14 @@ function ReviewContents({ taskId, item, file, onBack, locked, transcription, onT
   </>
 }
 
-export function TaskOutputs({ task, chooseFile, transcriptionOnly, transcription, onTranscriptionConfigured, onClose, repeatDownload }: {
+export function TaskOutputs({ task, chooseFile, transcriptionOnly, transcription, onTranscriptionConfigured, onClose, downloadHistory }: {
   task: Task
   chooseFile?: boolean
   transcriptionOnly?: boolean
   transcription?: TranscriptionSettingsValue
   onTranscriptionConfigured: (settings: TranscriptionSettingsValue) => void
   onClose: () => void
-  repeatDownload?: RepeatDownloadContext
+  downloadHistory?: DownloadHistoryContext
 }) {
   const [inventory, setInventory] = useState<Inventory | null>(null)
   const [refreshKey, setRefreshKey] = useState(0)
@@ -384,7 +387,7 @@ export function TaskOutputs({ task, chooseFile, transcriptionOnly, transcription
   const showSections = !transcriptionOnly && (sections.length > 1 || Boolean(chooseFile && inventory?.missingPrimary))
   const locked = exporting
   const canRelink = !loading && Boolean(inventory?.missingPrimary || (!inventory && error) || inventory?.files.length === 0)
-  const canRepeat = repeatDownload && !chooseFile && !transcriptionOnly && !task.batchMerge && safeWebUrl(task.item.url)
+  const canRepeat = downloadHistory && !chooseFile && !transcriptionOnly && !task.batchMerge && safeWebUrl(task.item.url)
 
   return <><Modal title={reviewing?.review ? reviews[reviewing.review].title : transcriptionOnly ? '转写版本' : chooseFile ? '选择播放文件' : '成品文件'}
     className="task-output-dialog" onClose={onClose} closeDisabled={locked || relinking}>
@@ -417,6 +420,8 @@ export function TaskOutputs({ task, chooseFile, transcriptionOnly, transcription
         </section>)}
       </div>
       {error && <p className="dialog-error" role="alert">{error}</p>}
+      {!chooseFile && !transcriptionOnly && downloadHistory && <TaskDownloadVersions task={task} tasks={downloadHistory.tasks}
+        disabled={working || relinking || locked} onOpen={id => { onClose(); downloadHistory.onOpenTask(id) }} />}
       {showRelink && <RelinkOutputs ids={[task.id]} single onBusy={setRelinking} onComplete={refresh} />}
       <div className="dialog-actions output-actions">
         <span role="status">{loading ? '正在读取成品…' : files ? `${files.length} 个文件` : ''}</span>
@@ -435,12 +440,12 @@ export function TaskOutputs({ task, chooseFile, transcriptionOnly, transcription
     </div>
   </Modal>
     {compatibility && <PlaybackCompatibilityDialog taskId={task.id} source={compatibility} onClose={() => setCompatibility(undefined)} />}
-    {repeating && repeatDownload && <Suspense fallback={<Modal title="另存下载版本" onClose={() => setRepeating(false)}>
+    {repeating && downloadHistory && <Suspense fallback={<Modal title="另存下载版本" onClose={() => setRepeating(false)}>
       <p className="detail-text" role="status">正在打开下载选项…</p>
     </Modal>}>
-      <HistoryDownloadAgain task={task} editorContext={repeatDownload.editorContext}
+      <HistoryDownloadAgain task={task} editorContext={downloadHistory.editorContext}
         onClose={() => setRepeating(false)} onPlanAdded={(result, planned) => {
-          repeatDownload.onPlanAdded(result, planned)
+          downloadHistory.onPlanAdded(result, planned)
           onClose()
         }} />
     </Suspense>}

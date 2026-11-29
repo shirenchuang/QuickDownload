@@ -9,6 +9,42 @@ const server = await createServer({
 })
 after(() => server.close())
 const { emptyMediaFilters, mediaFilterMatch, sourceResolution } = await server.ssrLoadModule('/src/batch-metadata.ts')
+const { otherDownloads } = await server.ssrLoadModule('/src/task-origin.ts')
+
+test('other downloads include verified aliases and exclude ambiguous sources or skipped tasks', () => {
+  const item = {
+    url: 'https://www.youtube.com/watch?v=saved',
+    title: '采访',
+    mediaId: 'saved',
+    archiveKeys: ['youtube saved'],
+  }
+  const original = { id: 'original', item, status: 'done' }
+  const candidate = (id, additions, status = 'done', rest = {}) => ({
+    id, status, item: { ...item, ...additions }, ...rest,
+  })
+  const tasks = [
+    original,
+    candidate('audio', { url: 'https://youtu.be/saved' }, 'done', { completedAt: 2 }),
+    candidate('same-link', { mediaId: null, archiveKeys: [] }, 'waiting'),
+    candidate('different', { url: 'https://example.com/interview', archiveKeys: ['generic saved'] }),
+    candidate('changed', { mediaId: 'new' }),
+    candidate('archived', {}, 'archived'),
+    candidate('filtered', {}, 'filtered'),
+    candidate('merge', {}, 'done', { batchMerge: {} }),
+    candidate('subtitle', {}, 'done', { completedAt: 3 }),
+  ]
+  assert.deepEqual(otherDownloads(original, tasks).map(task => task.id), ['subtitle', 'audio', 'same-link'])
+  assert.deepEqual(otherDownloads(tasks[7], tasks), [])
+  const playlist = 'https://example.com/playlist'
+  const indexed = candidate('playlist-work', { url: playlist, playlistIndex: 2, archiveKeys: [] })
+  const collection = [
+    candidate('ambiguity', { url: playlist, playlistIndex: 2, mediaId: null, archiveKeys: [] }),
+    candidate('current-work', { url: playlist, playlistIndex: 2, mediaId: 'new', archiveKeys: ['youtube new'] }),
+    candidate('same-work', { url: playlist, playlistIndex: 2, archiveKeys: [] }),
+    candidate('different-position', { url: playlist, playlistIndex: 3, archiveKeys: [] }),
+  ]
+  assert.deepEqual(otherDownloads(indexed, collection).map(task => task.id), ['same-work'])
+})
 
 const video = (width, height) => ({ width, height, videoCodec: 'avc1' })
 const media = (...formats) => ({ formats, heights: formats.flatMap(format => format.height ?? []), isFlat: false })
