@@ -90,7 +90,10 @@ function Download-TestMedia($process, [string]$url, [string]$title) {
     $link.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($url)
     Invoke-Button $process '解析链接'
     Invoke-Button $process '下载视频'
+    # Wait for completion in the queue before leaving it. Enqueueing can still navigate there.
+    $null = Wait-Control $process "查看文件 $title" ([System.Windows.Automation.ControlType]::Button)
     Invoke-Button $process '历史记录'
+    $null = Wait-Control $process '搜索历史记录' ([System.Windows.Automation.ControlType]::Edit)
     $null = Wait-Control $process "查看文件 $title" ([System.Windows.Automation.ControlType]::Button)
 }
 
