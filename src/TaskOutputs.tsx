@@ -399,7 +399,9 @@ export function TaskOutputs({ task, chooseFile, captionView, transcription, onTr
       onExporting={setExporting} onPlay={play} />}
     <div hidden={reviewing !== null}>
       <p className="detail-name">{task.item.title}</p>
-      {task.skippedFragments && <p className="output-notice">下载时跳过了无法取得的分片，成品可能缺少部分内容。</p>}
+      {task.skippedFragments && <p className="output-notice">{task.batchMerge
+        ? '合并来源曾跳过缺失分片，成品可能缺少部分内容。'
+        : '下载时跳过了无法取得的分片，成品可能缺少部分内容。'}</p>}
       {!!task.mediaIssues?.length && <p className="output-notice">媒体兼容性提示 · {task.mediaIssues.map(issue => compatibilityIssues[issue]).join('；')}</p>}
       {task.publicationTime?.issue === 'unavailable' && <p className="output-notice">未取得来源发布日期，文件采用保存时间。</p>}
       {task.publicationTime?.issue === 'couldNotSet' && <p className="output-notice">部分文件或目录未能设置发布日期。</p>}

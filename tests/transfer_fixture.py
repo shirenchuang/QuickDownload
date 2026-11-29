@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from media_fixture import MediaRequestHandler, media_files
 
 
-def batch_merge_files(root: Path, port: int) -> None:
+def batch_merge_files(root: Path, port: int, ffmpeg: str = "ffmpeg") -> None:
     feed = ['<?xml version="1.0" encoding="UTF-8"?>', '<rss version="2.0"><channel>',
             '<title>QuickDownload batch merge fixture</title>',
             '<description>Two generated videos for testing playlist merge order.</description>',
@@ -25,7 +25,7 @@ def batch_merge_files(root: Path, port: int) -> None:
     for color, size, duration in (("blue", "320x180", "1.8"), ("red", "160x90", "1.2")):
         filename = f"batch-{color}.mp4"
         run_process(
-            ("ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+            (ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
              "-f", "lavfi", "-i", f"color={color}:size={size}:rate=25",
              "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100",
              "-t", duration, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",

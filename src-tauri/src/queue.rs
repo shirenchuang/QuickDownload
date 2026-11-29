@@ -319,6 +319,11 @@ struct EnqueuePreviewRow {
     duplicate: bool,
     #[serde(rename = "existingTaskId", skip_serializing_if = "Option::is_none")]
     existing_task_id: Option<String>,
+    #[serde(
+        rename = "existingTaskSkippedFragments",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    existing_task_skipped_fragments: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     archived: bool,
 }
@@ -352,6 +357,7 @@ struct PlannedItem {
     item: MediaItem,
     destination: PathBuf,
     duplicate_id: Option<String>,
+    duplicate_skipped_fragments: bool,
 }
 
 struct Runtime {
@@ -904,6 +910,7 @@ impl Queue {
             item,
             destination,
             duplicate_id,
+            ..
         } in plan
         {
             let archive_boundary = duplicate_id.is_some()
@@ -1133,6 +1140,7 @@ impl Queue {
                     folder_name,
                     duplicate,
                     existing_task_id: entry.duplicate_id.filter(|_| duplicate),
+                    existing_task_skipped_fragments: duplicate && entry.duplicate_skipped_fragments,
                     archived,
                 })
             })
@@ -2272,9 +2280,9 @@ impl Queue {
         match update {
             Update::Started => worker.trace.enter(DiagnosticStage::InvokingTool),
             Update::Diagnostic(event) => worker.trace.record(event),
-            Update::FragmentSkipped => {
-                persist = !task.skipped_fragments;
-                task.skipped_fragments = true;
+            Update::SourceFragmentsSkipped(skipped) => {
+                persist = task.skipped_fragments != skipped;
+                task.skipped_fragments = skipped;
             }
             Update::NetworkFailure(reason) => {
                 if task.status == Status::Downloading {
@@ -3101,7 +3109,10 @@ fn equivalent_task(
         .iter()
         .copied()
         .filter(|&index| equivalent_output(&tasks[index], media, destination, recipe))
-        .min_by_key(|&index| tasks[index].status != Status::Done)
+        .min_by_key(|&index| {
+            let task = &tasks[index];
+            (task.status != Status::Done, task.skipped_fragments)
+        })
 }
 
 fn apply_task_failure(task: &mut Task, trace: TraceBuilder, message: &str) {
@@ -3378,17 +3389,18 @@ fn plan_items_indexed(
             || task_destination(&item, &snapshot.settings),
             Path::to_path_buf,
         );
-        let duplicate_id = if let Some(candidates) = existing.get(&identity) {
+        let duplicate = if let Some(candidates) = existing.get(&identity) {
             let recipe = effective_recipe(options, &item)?;
             equivalent_task(&snapshot.tasks, candidates, &item, &destination, &recipe)
-                .map(|index| snapshot.tasks[index].id.clone())
+                .map(|index| &snapshot.tasks[index])
         } else {
             None
         };
         plan.push(PlannedItem {
             item,
             destination,
-            duplicate_id,
+            duplicate_id: duplicate.map(|task| task.id.clone()),
+            duplicate_skipped_fragments: duplicate.is_some_and(|task| task.skipped_fragments),
         });
     }
     Ok(plan)
@@ -7782,7 +7794,7 @@ mod tests {
         let item = media(1);
         let recipe = options(Mode::Video);
         queue.enqueue(vec![item.clone()], recipe.clone()).unwrap();
-        let finish = |queue: &Queue, index, contents: &[u8]| {
+        let finish = |queue: &Queue, index, contents: &[u8], skipped_fragments| {
             let mut runtime = queue.state.lock().unwrap();
             let mut next = runtime.snapshot.clone();
             let task: &mut Task = &mut next.tasks[index];
@@ -7791,11 +7803,12 @@ mod tests {
             fs::write(staging.join("episode.mp4"), contents).unwrap();
             let output = publish(task).unwrap();
             task.status = Status::Done;
+            task.skipped_fragments = skipped_fragments;
             task.output_path = Some(output.to_string_lossy().into_owned());
             runtime.commit(next).unwrap();
             output
         };
-        let original = finish(&queue, 0, b"original output");
+        let original = finish(&queue, 0, b"original output", true);
         drop(queue);
 
         let queue = paused_queue(temp.path());
@@ -7815,13 +7828,32 @@ mod tests {
                 .added,
             1
         );
-        let duplicate = finish(&queue, 1, b"new output");
+        let duplicate = finish(&queue, 1, b"new output", false);
         assert_ne!(original, duplicate);
         assert_eq!(fs::read(&original).unwrap(), b"original output");
         assert_eq!(fs::read(&duplicate).unwrap(), b"new output");
 
-        fs::remove_file(original).unwrap();
+        let tasks = queue.snapshot().tasks;
+        let preview = || {
+            queue
+                .preview_enqueue(vec![item.clone()], recipe.clone(), None, None)
+                .unwrap()
+        };
+        let preferred = preview();
+        assert_eq!(
+            preferred.rows[0].existing_task_id.as_deref(),
+            Some(tasks[1].id.as_str())
+        );
+        assert!(!preferred.rows[0].existing_task_skipped_fragments);
         fs::remove_file(duplicate).unwrap();
+        let fallback = preview();
+        assert_eq!(
+            fallback.rows[0].existing_task_id.as_deref(),
+            Some(tasks[0].id.as_str())
+        );
+        assert!(fallback.rows[0].existing_task_skipped_fragments);
+
+        fs::remove_file(original).unwrap();
         let preview = queue
             .preview_enqueue(vec![item.clone()], recipe.clone(), None, None)
             .unwrap();
@@ -9120,10 +9152,10 @@ esac
             );
             task
         };
-        queue.progress(&task.id, Update::FragmentSkipped);
+        queue.progress(&task.id, Update::SourceFragmentsSkipped(true));
         let (revision, snapshot, _) = queue.snapshot_update(None);
         assert!(snapshot.unwrap().tasks[0].skipped_fragments);
-        queue.progress(&task.id, Update::FragmentSkipped);
+        queue.progress(&task.id, Update::SourceFragmentsSkipped(true));
         assert_eq!(queue.snapshot_update(None).0, revision);
         let database = temp.path().join("queue.sqlite3");
         let settings = queue.settings();

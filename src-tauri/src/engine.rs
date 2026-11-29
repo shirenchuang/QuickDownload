@@ -240,7 +240,7 @@ enum Aria2Source {
 pub enum Update {
     Started,
     Diagnostic(DiagnosticEvent),
-    FragmentSkipped,
+    SourceFragmentsSkipped(bool),
     NetworkFailure(crate::network_retry::Reason),
     Transfer {
         progress: Option<f64>,
@@ -2052,7 +2052,7 @@ impl Tools {
                     } else if let Some(processor) = line.strip_prefix(transfer_progress::PROCESS_STARTED_PREFIX) {
                         update(if processor == "Merger" { Update::MergingTracks } else { Update::Processing });
                     } else if reports_skipped_fragment(&line) {
-                        update(Update::FragmentSkipped);
+                        update(Update::SourceFragmentsSkipped(true));
                     } else if crate::media_fixup::is_repair_line(&line) {
                         update(Update::Processing);
                     } else if let Some(event) = DiagnosticEvent::from_component_line(&line) {

@@ -103,6 +103,7 @@
 .download-plan-merge { margin: 0 0 9px; padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
 .download-plan-merge > strong { display: block; overflow-wrap: anywhere; font-size: 13px; }
 .download-plan-merge > p { color: var(--muted); font-size: 11px; }
+.download-plan-merge > .output-notice { color: var(--amber); }
 .download-plan-position { flex: 0 0 auto; min-width: 18px; padding: 2px 4px; border-radius: 4px; background: var(--mint); color: var(--accent); text-align: center; font: 11px var(--mono-font); }
 .download-plan-entry { flex: 1; }
 .download-plan-entry .download-plan-saved-version {

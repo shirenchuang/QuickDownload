@@ -47,6 +47,8 @@ function MergeDialog({ tasks, onClose }: { tasks: Task[]; onClose: () => void })
   const cancellationRequested = useRef(false)
   const revealButton = useRef<HTMLButtonElement>(null)
   const keys = new Set(selected.map(fileKey))
+  const tasksWithMissingFragments = new Set(tasks.filter(task => task.skippedFragments).map(task => task.id))
+  const selectedWithMissingFragments = selected.filter(file => tasksWithMissingFragments.has(file.taskId)).length
   const atLimit = selected.length >= maxFiles
   const busy = phase !== 'idle'
   const valid = selected.length >= minFiles && selected.length <= maxFiles && keys.size === selected.length
@@ -159,6 +161,7 @@ function MergeDialog({ tasks, onClose }: { tasks: Task[]; onClose: () => void })
       <span className="merge-receipt-icon"><Icon name="check" /></span>
       <div><strong>视频已保存</strong><p title={receipt.path}>{receipt.name}</p><small>{receipt.path}</small></div>
     </div>
+    {receipt.skippedFragments && <p className="output-notice">合并来源曾跳过缺失分片，成品可能缺少部分内容。</p>}
     {feedback && <p className="dialog-error" role={feedback.kind}>{feedback.text}</p>}
     <div className="dialog-actions">
       <button className="secondary-button" type="button" disabled={locating} onClick={onClose}>完成</button>
@@ -188,7 +191,10 @@ function MergeDialog({ tasks, onClose }: { tasks: Task[]; onClose: () => void })
                   <button type="button" className="merge-task-toggle" aria-expanded={expanded}
                     aria-controls={'merge-output-' + task.id} disabled={busy}
                     onClick={() => setOpenTask(expanded ? null : task.id)}>
-                    <span><strong title={task.item.title}>{task.item.title}</strong><small>{task.item.author || task.item.source}</small></span>
+                    <span>
+                      <strong title={task.item.title}>{task.item.title}</strong>
+                      <small>{task.item.author || task.item.source}{task.skippedFragments && <> · <span className="task-media-warning">有缺段提示</span></>}</small>
+                    </span>
                     <Icon name="chevron" tiny />
                   </button>
                   <div id={'merge-output-' + task.id} className="merge-task-inventory" hidden={!expanded}>
@@ -253,6 +259,9 @@ function MergeDialog({ tasks, onClose }: { tasks: Task[]; onClose: () => void })
           <span><strong>无损拼接 · MKV</strong><small>{mergeModes.copy.description}</small></span>
         </label>
       </fieldset>
+      {selectedWithMissingFragments > 0 && <p className="output-notice">
+        已选 {selectedWithMissingFragments} 个有缺段提示的视频，合并成品可能缺少部分内容。
+      </p>}
       <p className="merge-status">章节和外置字幕保留在原处。</p>
       {feedback && <p className={feedback.kind === 'alert' ? 'dialog-error' : 'merge-status'} role={feedback.kind}>{feedback.text}</p>}
       {busy && <p className="merge-status" role="status">{phase === 'cancelling' ? '正在取消合并…' : '等待选择保存位置或合并完成…'}</p>}
