@@ -44,6 +44,12 @@ export function automaticTranscriptionLabel(task: Task) {
   }
 }
 
+export function isAutomaticTranscriptionResumable(task: Task) {
+  const state = task.automaticTranscription?.kind
+  return Boolean(task.options.afterDownloadTranscription) &&
+    (state === 'failed' || state === 'interrupted' || state === 'cancelled')
+}
+
 export type TranscriptionLanguage = 'auto' | 'zh' | 'en'
 export type TranscriptionQuality = 'fast' | 'balanced' | 'accurate'
 

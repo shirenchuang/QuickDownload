@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import { api, message } from './api'
 import type { BatchMediaSource, BatchTranscriptionOutput, BatchTranscriptionProgress, HistorySubtitle, ManualTranscriptionJob, Task } from './api'
 import { historyJobId } from './history-operation'
+import { isAutomaticTranscriptionResumable } from './transcription'
 import { Icon, Modal } from './ui'
 import './batch-media.css'
 
@@ -35,6 +36,7 @@ type Background = {
   showAutomatic: (id: string) => void
   showManual: (id: string) => void
   jobs: Job[]
+  manualByTask: ReadonlyMap<string, Job>
   hasError: boolean
   automatic: Task[]
 }
@@ -95,6 +97,19 @@ export function BackgroundTranscriptionProvider({ children, tasks, onOpenOutput 
     const record = records.find(job => job.id === attempt.id)
     return [{ ...attempt, sources: record?.sources ?? attempt.sources }, ...records.filter(job => job.id !== attempt.id)]
   }, [saved, attempt])
+  const manualByTask = useMemo(() => {
+    const index = new Map<string, Job>()
+    for (const job of jobs) {
+      if (job.state === 'finished') continue
+      const active = isActiveTranscriptionJob(job)
+      for (const source of job.sources) {
+        if (!('taskId' in source) || source.files.length) continue
+        const current = index.get(source.taskId)
+        if (!current || (active && !isActiveTranscriptionJob(current))) index.set(source.taskId, job)
+      }
+    }
+    return index
+  }, [jobs])
   const manualList = focus?.kind === 'automatic' ? [] : focus ? jobs.filter(job => job.id === focus.id) : jobs
   const savedRunning = saved.some(job => job.phase === 'running')
 
@@ -260,7 +275,8 @@ export function BackgroundTranscriptionProvider({ children, tasks, onOpenOutput 
     setOpen(true)
     void refresh()
   }
-  return <BackgroundContext.Provider value={{ active, start, translate, saveSubtitleVideo, show, showAutomatic, showManual, jobs, automatic, hasError: !!jobError }}>
+  return <BackgroundContext.Provider value={{ active, start, translate, saveSubtitleVideo, show, showAutomatic, showManual, jobs,
+    manualByTask, automatic, hasError: !!jobError }}>
     {children}
     {open && <Modal title="转写与翻译任务" className="batch-media-dialog" onClose={() => setOpen(false)} closeDisabled={Boolean(choosingLocal)}>
       <div className="batch-media-body transcription-jobs">
@@ -285,7 +301,7 @@ export function BackgroundTranscriptionProvider({ children, tasks, onOpenOutput 
             {state?.kind === 'failed' && <p className="dialog-error" role="alert">{state.error}</p>}
             {(!state || running) && <button type="button" className="media-link-button" disabled={Boolean(updatingAutomatic)}
               onClick={() => void updateAutomatic(task.id, 'stop')}>{running ? '停止转写' : '取消自动转写'}</button>}
-            {(state?.kind === 'failed' || state?.kind === 'interrupted' || state?.kind === 'cancelled') &&
+            {isAutomaticTranscriptionResumable(task) &&
               <button type="button" className="secondary-button" disabled={Boolean(updatingAutomatic)}
                 onClick={() => void updateAutomatic(task.id, 'resume')}>{task.status === 'done' ? '继续转写' : '恢复下载后转写'}</button>}
           </article>
