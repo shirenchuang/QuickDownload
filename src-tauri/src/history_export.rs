@@ -1,6 +1,6 @@
 use crate::{
     engine::select_output,
-    model::{DownloadOptions, Mode, Status, Task},
+    model::{DownloadOptions, MissingAttachment, Mode, Status, Task},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -113,6 +113,8 @@ struct HistoryRecord<'a> {
     output_state: OutputState,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     skipped_fragments: bool,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    missing_attachments: &'a [MissingAttachment],
     recipe: &'a DownloadOptions,
     #[serde(skip_serializing_if = "Option::is_none")]
     batch_merge: Option<&'a crate::model::BatchMerge>,
@@ -136,6 +138,7 @@ impl<'a> From<&'a Task> for HistoryRecord<'a> {
             output_path: task.output_path.as_deref(),
             output_state: output_state(task),
             skipped_fragments: task.skipped_fragments,
+            missing_attachments: &task.missing_attachments,
             recipe: &task.options,
             batch_merge: task.batch_merge.as_ref(),
             subscription_origins: &task.subscription_origins,
@@ -145,9 +148,18 @@ impl<'a> From<&'a Task> for HistoryRecord<'a> {
 
 pub(crate) const FRAGMENT_WARNING_COLUMN: &str = "分片下载提示";
 pub(crate) const FRAGMENT_WARNING_TEXT: &str = "已跳过缺失分片";
+pub(crate) const MISSING_ATTACHMENT_COLUMN: &str = "保存时缺少";
 
 pub(crate) fn fragment_warning(skipped: bool) -> &'static str {
     if skipped { FRAGMENT_WARNING_TEXT } else { "" }
+}
+
+pub(crate) fn attachment_warning(attachments: &[MissingAttachment]) -> String {
+    attachments
+        .iter()
+        .map(|attachment| attachment.label())
+        .collect::<Vec<_>>()
+        .join("、")
 }
 
 pub(crate) fn csv_row(output: &mut impl Write, fields: &[&str]) -> io::Result<()> {
@@ -192,6 +204,7 @@ fn write_csv(mut output: impl Write, records: &[HistoryRecord<'_>]) -> io::Resul
             "下载设置（JSON）",
             "来源订阅",
             FRAGMENT_WARNING_COLUMN,
+            MISSING_ATTACHMENT_COLUMN,
         ],
     )?;
     for record in records {
@@ -240,6 +253,7 @@ fn write_csv(mut output: impl Write, records: &[HistoryRecord<'_>]) -> io::Resul
                 &serde_json::to_string(record.recipe).map_err(io::Error::other)?,
                 &subscriptions,
                 fragment_warning(record.skipped_fragments),
+                &attachment_warning(record.missing_attachments),
             ],
         )?;
     }
@@ -359,6 +373,7 @@ mod tests {
             completed_at: None,
             publication_time: None,
             media_issues: Vec::new(),
+            missing_attachments: Vec::new(),
             skipped_fragments: false,
             video_audio: Default::default(),
             ignore_archive: false,
@@ -440,6 +455,7 @@ mod tests {
         video.completed_at = Some(1_795_175_260);
         video.output_path = Some(output.to_string_lossy().into_owned());
         video.skipped_fragments = true;
+        video.missing_attachments = vec![MissingAttachment::Cover];
         video
             .subscription_origins
             .push(crate::model::SubscriptionOrigin {
@@ -475,6 +491,8 @@ mod tests {
         assert_eq!(data[0]["outputState"], "present");
         assert_eq!(data[0]["skippedFragments"], true);
         assert!(data[1].get("skippedFragments").is_none());
+        assert_eq!(data[0]["missingAttachments"], serde_json::json!(["cover"]));
+        assert!(data[1].get("missingAttachments").is_none());
         assert_eq!(data[0]["recipe"]["container"], "mp4");
         assert_eq!(data[0]["subscriptionOrigins"][0]["name"], "=访谈合集");
         assert!(data[1].get("subscriptionOrigins").is_none());
@@ -497,6 +515,8 @@ mod tests {
         assert!(csv.contains("\"来源订阅\""));
         assert!(csv.contains("\"分片下载提示\""));
         assert!(csv.contains("\"已跳过缺失分片\""));
+        assert!(csv.contains("\"保存时缺少\""));
+        assert!(csv.contains("\"封面文件\""));
         assert!(csv.contains("\"'=访谈合集\""));
         assert_eq!(fs::read(output).unwrap(), b"media bytes");
     }

@@ -907,6 +907,26 @@ pub struct TrackPosition {
     pub total: usize,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum MissingAttachment {
+    Subtitle,
+    EmbeddedSubtitles,
+    Cover,
+    Description,
+}
+
+impl MissingAttachment {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Subtitle => "字幕文件",
+            Self::EmbeddedSubtitles => "内嵌字幕",
+            Self::Cover => "封面文件",
+            Self::Description => "简介",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Task {
@@ -966,6 +986,8 @@ pub struct Task {
     pub publication_time: Option<crate::file_times::PublicationTime>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub media_issues: Vec<crate::media_fixup::Issue>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) missing_attachments: Vec<MissingAttachment>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub skipped_fragments: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

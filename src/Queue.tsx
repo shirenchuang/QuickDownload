@@ -10,7 +10,7 @@ import { RestartDownloadDialog } from './RestartDownloadDialog'
 import { TaskOutputs } from './TaskOutputs'
 import type { DownloadHistoryContext } from './TaskOutputs'
 import { SavedDownloadVersionsDialog, TaskDownloadVersions } from './TaskDownloadVersions'
-import { taskDownloadSpec, taskStatuses } from './task-download-summary'
+import { missingAttachmentNotice, taskDownloadSpec, taskStatuses } from './task-download-summary'
 import { PlaybackCompatibilityDialog } from './ConvertHistoryVideo'
 import { RelinkOutputs } from './RelinkOutputs'
 import { TaskPages } from './TaskPages'
@@ -240,6 +240,9 @@ export function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, o
             {checkedAudio.length === 1 ? '无音轨' : `${silentVideos} 个视频无音轨`}
           </span>}
           {task.status === 'done' && !!task.mediaIssues?.length && <span>有兼容性提示</span>}
+          {task.status === 'done' && !!task.missingAttachments?.length && <span className="task-media-warning">
+            {missingAttachmentNotice(task.missingAttachments)}
+          </span>}
           {task.status === 'done' && task.skippedFragments && <span className="task-media-warning">
             {task.batchMerge ? '合并来源有缺段提示' : '已跳过缺失分片'}
           </span>}

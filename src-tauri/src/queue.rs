@@ -2371,6 +2371,7 @@ impl Queue {
                         || current.audio_files != artifacts.audio_files
                         || current.publication_time != artifacts.publication_time
                         || current.media_issues != artifacts.media_issues
+                        || current.missing_attachments != artifacts.missing_attachments
                         || current.video_audio != artifacts.video_audio
                     {
                         let current = &mut next.tasks[index];
@@ -2379,6 +2380,7 @@ impl Queue {
                         current.audio_files.clone_from(&artifacts.audio_files);
                         current.publication_time = artifacts.publication_time;
                         current.media_issues.clone_from(&artifacts.media_issues);
+                        current.missing_attachments.clone_from(&artifacts.missing_attachments);
                         current.video_audio.clone_from(&artifacts.video_audio);
                         if let Err(error) = runtime.commit(next.clone()) {
                             result = Err(error);
@@ -3307,6 +3309,7 @@ fn requeue_from_start(task: &mut Task, active: bool) -> Result<Option<PathBuf>, 
     task.size_result = None;
     task.publication_time = None;
     task.media_issues.clear();
+    task.missing_attachments.clear();
     task.skipped_fragments = false;
     task.video_audio.clear();
     task.media_files.clear();
@@ -3528,6 +3531,7 @@ fn new_task(
         completed_at: None,
         publication_time: None,
         media_issues: Vec::new(),
+        missing_attachments: Vec::new(),
         skipped_fragments: false,
         video_audio: BTreeMap::new(),
         ignore_archive: false,
@@ -5117,6 +5121,32 @@ mod tests {
     }
 
     #[test]
+    fn a_chapter_list_does_not_count_as_a_subtitle_file() {
+        use crate::{chapter_export::Format, model::MissingAttachment, output_inventory};
+
+        let work = tempfile::tempdir().unwrap();
+        let queue = paused_queue(work.path());
+        let mut recipe = options(Mode::Video);
+        recipe.include_subtitles = true;
+        recipe.subtitle_format = "srt".into();
+        recipe.advanced.chapter_sidecar = Some(Format::Srt);
+        queue.enqueue(vec![media(1)], recipe).unwrap();
+        let snapshot = queue.snapshot();
+        let task = &snapshot.tasks[0];
+        let chapters = work.path().join(crate::chapter_export::sidecar_name(
+            Format::Srt,
+            task.options.advanced.ascii_filenames,
+        ));
+        let mut files = vec![chapters, work.path().join("视频.en.vtt")];
+        assert_eq!(
+            output_inventory::missing_file_attachments(task, &files, &[]),
+            [MissingAttachment::Subtitle]
+        );
+        files.push(work.path().join("视频.en.srt"));
+        assert!(output_inventory::missing_file_attachments(task, &files, &[]).is_empty());
+    }
+
+    #[test]
     fn history_delivery_preserves_files_and_only_publishes_a_complete_zip() {
         use crate::history_delivery as delivery;
         use std::io::Read;
@@ -5152,6 +5182,7 @@ mod tests {
             }
             next.tasks[0].media_files.push("已移动.mp4".into());
             next.tasks[0].skipped_fragments = true;
+            next.tasks[0].missing_attachments = vec![crate::model::MissingAttachment::Cover];
             let ids = next
                 .tasks
                 .iter()
@@ -5167,6 +5198,8 @@ mod tests {
         assert_eq!(groups.len(), 2);
         assert_eq!(groups[0]["skippedFragments"], true);
         assert!(groups[1].get("skippedFragments").is_none());
+        assert_eq!(groups[0]["missingAttachments"], json!(["cover"]));
+        assert!(groups[1].get("missingAttachments").is_none());
         assert!(groups
             .iter()
             .all(|group| group["files"].as_array().unwrap().len() == 2));
@@ -5250,6 +5283,8 @@ mod tests {
         assert!(manifest.contains("https://example.test/second"));
         assert!(manifest.contains("\"SHA-256\""));
         assert_eq!(manifest.matches("已跳过缺失分片").count(), 2);
+        assert!(manifest.contains("\"保存时缺少\""));
+        assert_eq!(manifest.matches("\"封面文件\"").count(), 2);
         assert!(!manifest.contains("token=private"));
         assert!(!manifest.contains(work.path().to_str().unwrap()));
         let mut checksums = String::new();

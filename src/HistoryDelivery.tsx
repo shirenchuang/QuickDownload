@@ -8,6 +8,7 @@ import { RelinkOutputs } from './RelinkOutputs'
 import { TaskPages } from './TaskPages'
 import { historyJobId } from './history-operation'
 import { formatSize } from './size-limits'
+import { missingAttachmentNotice } from './task-download-summary'
 import { Icon, Modal } from './ui'
 import './batch-media.css'
 import './history-delivery.css'
@@ -286,6 +287,9 @@ export default function HistoryDelivery({ tasks, batch, onClose }: {
               <summary>
                 <strong>{group.title}</strong><span>{checkedCount} / {keys.length}</span>
                 {group.skippedFragments && <small className="task-media-warning">已跳过缺失分片</small>}
+                {!!group.missingAttachments?.length && <small className="task-media-warning">
+                  {missingAttachmentNotice(group.missingAttachments)}
+                </small>}
               </summary>
               {keys.length > 1 && <button type="button" className="media-link-button delivery-group-toggle" disabled={busy}
                 aria-label={groupAction + ' · ' + group.title} onClick={() => changeFileSelection(keys, !allChecked)}>{groupAction}</button>}

@@ -271,6 +271,7 @@ pub struct DownloadArtifacts {
     pub audio_files: Vec<String>,
     pub publication_time: Option<crate::file_times::PublicationTime>,
     pub media_issues: Vec<crate::media_fixup::Issue>,
+    pub(crate) missing_attachments: Vec<crate::model::MissingAttachment>,
     pub(crate) video_audio: BTreeMap<String, crate::saved_video_audio::Check>,
 }
 
@@ -2454,7 +2455,7 @@ impl Tools {
                 finished_output_files(&staging, options),
             )
         });
-        let video_audio = if let Some(ffprobe) = self.ffprobe.as_deref().filter(|_| options.wants_video()) {
+        let inspected = if let Some(ffprobe) = self.ffprobe.as_deref().filter(|_| options.wants_video()) {
             let paths = media_check_candidates(
                 &staging,
                 &output,
@@ -2465,8 +2466,21 @@ impl Tools {
             );
             crate::saved_video_audio::inspect(&staging, paths, ffprobe, &mut cancelled).await
         } else {
-            BTreeMap::new()
+            crate::saved_video_audio::Inspection::default()
         };
+        let mut missing_attachments =
+            if options.saves_subtitle_sidecars() || options.wants_cover() || options.wants_description()
+            {
+                finished_output_files(&staging, options).map_or_else(
+                    |_| Vec::new(),
+                    |files| crate::output_inventory::missing_file_attachments(task, &files, &subtitle_files),
+                )
+            } else {
+                Vec::new()
+            };
+        if options.advanced.embed_subtitles && inspected.video_without_subtitles {
+            missing_attachments.push(crate::model::MissingAttachment::EmbeddedSubtitles);
+        }
         if *cancelled.borrow() {
             return Err("任务已暂停".into());
         }
@@ -2477,7 +2491,8 @@ impl Tools {
             audio_files,
             publication_time,
             media_issues,
-            video_audio,
+            missing_attachments,
+            video_audio: inspected.audio,
         };
         if size_limits.scope == SizeScope::Output && !size_limits.is_empty() {
             let size = output_size(&staging, options)?;

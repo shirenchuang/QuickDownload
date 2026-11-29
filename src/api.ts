@@ -202,6 +202,8 @@ export type PresetImport = { fileName: string; presets: PortablePreset[]; limit:
 export type SubscriptionOrigin = { id: string; name: string }
 type NetworkFailureReason = 'connection' | 'timeout' | 'serviceUnavailable'
 
+export type MissingAttachment = 'subtitle' | 'embeddedSubtitles' | 'cover' | 'description'
+
 export type Task = {
   id: string
   item: MediaItem
@@ -229,6 +231,7 @@ export type Task = {
   completedAt?: number | null
   publicationTime?: { modifiedAt: number | null; issue?: 'unavailable' | 'couldNotSet' }
   mediaIssues?: ('aspectRatio' | 'dashAudio' | 'hlsContainer' | 'duplicateMoov' | 'timestamps' | 'duration')[]
+  missingAttachments?: MissingAttachment[]
   skippedFragments?: boolean
   videoAudio?: Record<string, { tracks: number }>
   mediaFiles?: string[]
@@ -436,7 +439,7 @@ export type PlaybackCompatibility = {
 }
 export type TaskPlayback = { kind: 'opened' } | { kind: 'chooseFile' } | PlaybackCompatibility
 export type DeliveryPreview = {
-  groups: { taskId: string; title: string; skippedFragments?: boolean; files: OutputFile[] }[]
+  groups: { taskId: string; title: string; skippedFragments?: boolean; missingAttachments?: MissingAttachment[]; files: OutputFile[] }[]
   warnings: { message: string; relink?: { id: string; title: string } }[]
 }
 export type DeliverySelection = Pick<OutputFile, 'name' | 'bytes' | 'modifiedAt'> & { taskId: string }
