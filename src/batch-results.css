@@ -10,9 +10,15 @@
 .batch-result-heading div > span { color: var(--muted); font-size: 11px; }
 .batch-result-heading > .task-badge { flex: none; }
 .batch-result-counts { display: flex; flex-wrap: wrap; gap: 6px; margin: 9px 0; }
-.batch-result-counts div { display: flex; align-items: baseline; gap: 5px; padding: 5px 7px; border-radius: 5px; font-size: 12px; color: var(--muted); background: var(--surface); }
-.batch-result-counts dd { margin: 0; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
+.batch-result-counts button { display: flex; align-items: baseline; gap: 5px; padding: 5px 7px; border: 1px solid transparent; border-radius: 5px; font-size: 12px; color: var(--muted); background: var(--surface); }
+.batch-result-counts button:not(:disabled):hover { border-color: currentColor; }
+.batch-result-counts strong { color: var(--ink); font-variant-numeric: tabular-nums; }
 .batch-result-counts [data-kind="done"] { background: var(--mint); color: var(--accent); }
 .batch-result-counts :is([data-kind="failed"], [data-kind="limited"]) { background: #fbecd8; color: #76511f; }
 .batch-result-extra { margin: 0 0 8px; }
 .batch-result-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.batch-task-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.batch-task-filters .batch-results-search { flex: 1 1 180px; }
+.batch-task-filters > label:last-child { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.batch-task-error { margin: 8px 0 2px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.batch-task-open { margin-top: 8px; }
