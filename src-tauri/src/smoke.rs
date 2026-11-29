@@ -6120,6 +6120,94 @@ fn soft_subtitle_mp4_and_legacy_copy_keep_captions_and_originals() {
                 output_inventory::file(&versions, &versions.transcription_files[1]).unwrap(),
                 copy
             );
+
+            let saved_caption = source.with_file_name("课程片段 - 转写.srt");
+            fs::write(&saved_caption, caption).unwrap();
+            let source_stamp = crate::automatic_transcription::SourceStamp::from_metadata(
+                &source.metadata().unwrap(),
+            );
+            queue
+                .record_transcription_files(
+                    &task.id,
+                    &name,
+                    &source,
+                    &[&saved_caption],
+                    source_stamp,
+                    false,
+                    None,
+                )
+                .unwrap();
+            let did_not_overwrite = source.with_file_name("课程片段 - 转写 - 软字幕.mp4");
+            fs::write(&did_not_overwrite, b"reserved").unwrap();
+            let (_stopped, mut cancelled) = tokio::sync::watch::channel(true);
+            assert!(batch_transcription::video_from_saved_subtitle(
+                &queue,
+                &task.id,
+                &name,
+                "课程片段 - 转写.srt",
+                subtitle_attach::Container::Mkv,
+                (ffmpeg, ffprobe),
+                &mut cancelled,
+            )
+            .await
+            .is_err());
+            assert!(!did_not_overwrite.with_extension("mkv").is_file());
+            for container in [
+                subtitle_attach::Container::Mp4,
+                subtitle_attach::Container::Mkv,
+            ] {
+                let version = batch_transcription::video_from_saved_subtitle(
+                    &queue,
+                    &task.id,
+                    &name,
+                    "课程片段 - 转写.srt",
+                    container,
+                    (ffmpeg, ffprobe),
+                    &mut cancel,
+                )
+                .await
+                .unwrap();
+                assert_eq!(version.parent(), source.parent());
+                assert_eq!(version.extension().unwrap(), container.extension());
+                assert_eq!(captions_in(&version).trim(), caption.trim());
+                for stream in ["0:v:0", "0:a:0"] {
+                    assert_eq!(packet_hash(&version, stream), packet_hash(&source, stream));
+                }
+                let entry = queue.finished_task(&task.id).unwrap();
+                let inventory =
+                    serde_json::to_value(output_inventory::inventory(&entry).unwrap()).unwrap();
+                let version_name = version.file_name().and_then(|value| value.to_str());
+                assert!(inventory["files"].as_array().unwrap().iter().any(|file| {
+                    file["name"].as_str() == version_name
+                        && file["transcriptionOrigin"] == serde_json::json!({
+                            "name": name, "verified": true, "video": true
+                        })
+                }));
+            }
+            assert!(source.with_file_name("课程片段 - 转写 - 软字幕 (2).mp4").is_file());
+            assert_eq!(fs::read(&did_not_overwrite).unwrap(), b"reserved");
+            assert_eq!(fs::read(&source).unwrap(), source_bytes);
+            assert_eq!(fs::read_to_string(&saved_caption).unwrap(), caption);
+            assert_ne!(name, old_name.as_str());
+            assert!(batch_transcription::video_from_saved_subtitle(
+                &queue,
+                &task.id,
+                old_name,
+                "课程片段 - 转写.srt",
+                subtitle_attach::Container::Mkv,
+                (ffmpeg, ffprobe),
+                &mut cancel,
+            )
+            .await
+            .is_err());
+            let reopened = Queue::open(
+                &root.path().join("queue.sqlite3"),
+                queue.snapshot().settings,
+                tools.clone(),
+            )
+            .unwrap();
+            let restored = reopened.finished_task(&task.id).unwrap();
+            assert_eq!(restored.transcription_files.len(), 5);
         }
     });
 }

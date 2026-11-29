@@ -1014,6 +1014,41 @@ pub async fn attach_history_subtitles(
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedSubtitleVideoRequest {
+    id: String,
+    original: String,
+    subtitle: String,
+    container: subtitle_attach::Container,
+    job_id: Uuid,
+}
+
+#[tauri::command]
+pub async fn save_transcription_subtitle_video(
+    queue: State<'_, Queue>,
+    jobs: State<'_, HistoryJobs>,
+    request: SavedSubtitleVideoRequest,
+) -> Result<Option<VideoReceipt>, String> {
+    let (_reservation, mut cancel) = jobs.begin(request.job_id)?;
+    let tools = queue.tools.refreshed();
+    let result = batch_transcription::video_from_saved_subtitle(
+        &queue,
+        &request.id,
+        &request.original,
+        &request.subtitle,
+        request.container,
+        tools.ffmpeg_tools()?,
+        &mut cancel,
+    )
+    .await;
+    match result {
+        Ok(path) => Ok(Some(VideoReceipt::from_path(&path))),
+        Err(_) if *cancel.borrow() => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 enum TrackOptions {
     Subtitle {

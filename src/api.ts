@@ -410,7 +410,7 @@ export type OutputFile = {
   editingSource?: boolean
   sourceTrack?: boolean
   transcription?: boolean
-  transcriptionOrigin?: { name: string; verified: boolean }
+  transcriptionOrigin?: { name: string; verified: boolean; video?: boolean }
   translationSource?: string
   translationTrack?: number
   bilingualTranslation?: boolean
@@ -943,6 +943,8 @@ export const api = {
     invoke<SubtitleAttachmentFile[]>('pick_history_subtitle_files', { id, name }),
   attachHistorySubtitles: (id: string, name: string, options: SubtitleAttachmentOptions, jobId: string) =>
     invoke<HistoryMergeOutput | null>('attach_history_subtitles', { request: { id, name, ...options, jobId } }),
+  saveTranscriptionSubtitleVideo: (id: string, original: string, subtitle: string, container: SubtitleAttachContainer, jobId: string) =>
+    invoke<HistoryMergeOutput | null>('save_transcription_subtitle_video', { request: { id, original, subtitle, container, jobId } }),
   exportHistory: (format: HistoryExportFormat, taskIds?: string[]) =>
     invoke<number | null>('export_history', { format, taskIds }),
   exportTaskFile: (taskIds: string[]) => invoke<number | null>('export_task_file', { taskIds }),

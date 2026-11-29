@@ -2,7 +2,7 @@ use crate::{
     batch_media::{self, Source},
     editing_video,
     engine::safe_component,
-    history_merge,
+    history_merge, output_inventory,
     queue::Queue,
     subtitle_attach,
     subtitle_translation::{self, Translator},
@@ -619,6 +619,90 @@ pub(crate) async fn compatible_playback_copy(
     if let Err(error) =
         queue.record_transcription_files(id, name, source, &[&output], stamp, false, None)
     {
+        let _ = tokio::fs::remove_file(&output).await;
+        return Err(error);
+    }
+    Ok(output)
+}
+
+pub(crate) async fn video_from_saved_subtitle(
+    queue: &Queue,
+    id: &str,
+    original: &str,
+    subtitle: &str,
+    container: subtitle_attach::Container,
+    tools: (&Path, &Path),
+    cancel: &mut watch::Receiver<bool>,
+) -> Result<PathBuf, String> {
+    use crate::automatic_transcription::SourceStamp;
+    const CHANGED: &str = "原视频或字幕已变更。请刷新转写版本。";
+    let stamp = |path: &Path| {
+        std::fs::symlink_metadata(path)
+            .ok()
+            .filter(|info| info.is_file())
+            .and_then(|info| SourceStamp::from_metadata(&info))
+            .ok_or(CHANGED)
+    };
+    let verify = || {
+        let task = queue.finished_task(id)?;
+        let source = output_inventory::transcription_clip_source(&task, subtitle, original)?;
+        if output_inventory::video_file(&task, original)? != source {
+            return Err(CHANGED.into());
+        }
+        let caption = output_inventory::file(&task, subtitle)?;
+        subtitle_attach::file_name(&caption)?;
+        if source.parent() != caption.parent() {
+            return Err(CHANGED.into());
+        }
+        let stamps = (stamp(&source)?, stamp(&caption)?);
+        Ok::<_, String>((source, caption, stamps))
+    };
+    history_merge::check_cancel(cancel)?;
+    let input = verify()?;
+    let (source, caption, (source_stamp, _)) = &input;
+    let parent = source.parent().ok_or("无法定位原视频文件夹。")?;
+    let name = caption
+        .file_stem()
+        .and_then(|part| part.to_str())
+        .ok_or("转写字幕文件名无效。")?;
+    let name = crate::engine::safe_component_limited(name, 180);
+    let extension = container.extension();
+    let scratch = tempfile::Builder::new()
+        .prefix(".quickdownload-caption-")
+        .tempdir_in(parent)
+        .map_err(|_| "无法在原文件夹准备软字幕视频。")?;
+    let draft = scratch.path().join(format!("video.{extension}"));
+    let recode = matches!(container, subtitle_attach::Container::Mp4)
+        && editing_video::caption_mp4_needs_conversion(source, tools.1, cancel).await?;
+    attach_soft_subtitles(
+        source,
+        &draft,
+        subtitle_attach::Track {
+            path: caption.clone(),
+            language: "und".into(),
+            title: "转写字幕".into(),
+            offset_millis: 0,
+        },
+        container,
+        recode,
+        tools,
+        cancel,
+    )
+    .await?;
+    if input != verify()? {
+        return Err(CHANGED.into());
+    }
+    history_merge::check_cancel(cancel)?;
+    let output = publish(draft, &parent.join(format!("{name} - 软字幕.{extension}")))?;
+    if let Err(error) = queue.record_transcription_files(
+        id,
+        original,
+        source,
+        &[&output],
+        Some(*source_stamp),
+        false,
+        None,
+    ) {
         let _ = tokio::fs::remove_file(&output).await;
         return Err(error);
     }
