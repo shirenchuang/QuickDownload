@@ -348,6 +348,7 @@ mod tests {
             subtitle_files: vec![],
             subtitle_translations: Default::default(),
             bilingual_subtitle_translations: Default::default(),
+            subtitle_translation_tracks: Default::default(),
             transcription_files: vec![],
             transcription_sources: Default::default(),
             automatic_transcription: None,

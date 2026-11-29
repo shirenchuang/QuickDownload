@@ -9,7 +9,7 @@ import './batch-media.css'
 
 type Work =
   | { kind: 'transcription'; output: BatchTranscriptionOutput }
-  | { kind: 'translation'; skipExisting: boolean; bilingual: boolean }
+  | { kind: 'translation'; skipExisting: boolean; bilingual: boolean; embeddedTrack?: number }
 
 type Job = {
   id: string
@@ -28,7 +28,7 @@ function jobName(sources: BatchMediaSource[]) {
 type Background = {
   active: boolean
   start: (sources: BatchMediaSource[], output: BatchTranscriptionOutput) => void
-  translate: (sources: HistorySubtitle[], skipExisting: boolean, bilingual: boolean) => void
+  translate: (sources: HistorySubtitle[], skipExisting: boolean, bilingual: boolean, embeddedTrack?: number) => void
   show: () => void
   showAutomatic: (id: string) => void
   jobs: Job[]
@@ -45,6 +45,7 @@ export function isActiveTranscriptionJob(job: Pick<Job, 'state'>) {
 const stages: Record<BatchTranscriptionProgress['stage'], string> = {
   inspect: '正在检查文件',
   extract: '正在提取音频',
+  extractSubtitle: '正在提取字幕',
   recognize: '正在识别语音',
   translate: '正在翻译成简体中文',
   save: '正在生成成品',
@@ -115,8 +116,8 @@ export function BackgroundTranscriptionProvider({ children, tasks, onOpenOutput 
     launch(sources, { kind: 'transcription', output })
   }
 
-  function translate(sources: HistorySubtitle[], skipExisting: boolean, bilingual: boolean) {
-    launch(sources, { kind: 'translation', skipExisting, bilingual })
+  function translate(sources: HistorySubtitle[], skipExisting: boolean, bilingual: boolean, embeddedTrack?: number) {
+    launch(sources, { kind: 'translation', skipExisting, bilingual, embeddedTrack })
   }
 
   function launch(sources: BatchMediaSource[], work: Work) {
@@ -125,7 +126,7 @@ export function BackgroundTranscriptionProvider({ children, tasks, onOpenOutput 
       state: 'starting', versionsInHistory: work.kind === 'transcription', error: null }
     track(job, update => work.kind === 'transcription' ? api.transcribeHistoryBatch(sources, work.output, id, update) :
       api.translateHistorySubtitles(sources.filter((source): source is HistorySubtitle => 'taskId' in source),
-        work.skipExisting, work.bilingual, id, update))
+        work.skipExisting, work.bilingual, work.embeddedTrack, id, update))
   }
 
   function track(job: Job, run: (update: (progress: BatchTranscriptionProgress) => void) => Promise<unknown>) {

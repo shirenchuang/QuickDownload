@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, message } from './api'
-import type { BatchMediaSource } from './api'
+import type { BatchMediaSource, OutputTrack } from './api'
 import { useBackgroundTranscription } from './BackgroundTranscription'
 import { Icon } from './ui'
 
@@ -13,7 +13,7 @@ export function SubtitleTranslationLanguage({ bilingual, onChange }: { bilingual
   </label></div>
 }
 
-export function SubtitleTranslationSetup({ locked, onStart }: { locked: boolean; onStart: () => void }) {
+export function SubtitleTranslationSetup({ locked, embedded, onStart }: { locked: boolean; embedded?: boolean; onStart: () => void }) {
   const background = useBackgroundTranscription()
   const [ready, setReady] = useState<boolean>()
   const [key, setKey] = useState('')
@@ -57,7 +57,7 @@ export function SubtitleTranslationSetup({ locked, onStart }: { locked: boolean;
   }
 
   return <>
-    <p className="field-hint">字幕文字将发送给 DeepSeek。译文以 SRT 另存于各原字幕的文件夹，保留每句的出现时间。</p>
+    <p className="field-hint">字幕文字将发送给 DeepSeek。译文以 SRT 另存于{embedded ? '原视频' : '原字幕'}旁边，沿用字幕时间轴。</p>
     {ready === undefined && <p className="field-hint" role="status">正在检查翻译配置…</p>}
     {(ready === false || editingKey) && <div className="fields">
       <label>DeepSeek API 密钥
@@ -77,10 +77,13 @@ export function SubtitleTranslationSetup({ locked, onStart }: { locked: boolean;
   </>
 }
 
-export function SubtitleTranslation({ taskId, name, locked }: { taskId: string; name: string; locked: boolean }) {
+export function SubtitleTranslation({ taskId, name, locked, tracks }: { taskId: string; name: string; locked: boolean; tracks?: OutputTrack[] }) {
   const background = useBackgroundTranscription()
   const [open, setOpen] = useState(false)
   const [bilingual, setBilingual] = useState(false)
+  const [selected, setSelected] = useState<number>()
+  const textTracks = tracks?.filter(track => track.kind === 'subtitle' && track.subtitleExport?.text)
+  const track = textTracks?.find(track => track.index === selected) ?? textTracks?.find(track => track.default) ?? textTracks?.[0]
   const matches = (source?: BatchMediaSource) => Boolean(source && 'taskId' in source && source.taskId === taskId && source.name === name)
   const latest = background.jobs.find(job => job.kind === 'translation' && job.sources.some(matches))
   const result = latest?.sources.find(matches)
@@ -88,18 +91,27 @@ export function SubtitleTranslation({ taskId, name, locked }: { taskId: string; 
   const pending = active && result && !result.files.length
   const isCurrent = active && matches(latest.progress?.source)
 
-  return <section className="output-translation" aria-label="字幕翻译">
+  if (tracks && !track) return null
+
+  return <section className="output-translation" aria-label={tracks ? '内嵌字幕翻译' : '字幕翻译'}>
     {pending ? <p role="status">{latest.state === 'stopping' ? '正在停止翻译…' :
       !isCurrent ? '等待本批翻译' : latest.progress?.percent === undefined ? '正在处理字幕…' :
         `正在翻译 · ${latest.progress.percent}%`}</p> :
       <button type="button" className="secondary-button" aria-expanded={open} disabled={locked}
-        onClick={() => setOpen(!open)}><Icon name="subs" tiny />翻译字幕</button>}
+        onClick={() => setOpen(!open)}><Icon name="subs" tiny />{tracks ? '翻译内嵌字幕' : '翻译字幕'}</button>}
     {result?.files[0] && <p className="detail-text">已保存 {result.files[0]}。在成品清单可预览或定位。</p>}
     {(result?.error || latest?.state === 'failed') && <p className="dialog-error" role="alert">{result?.error ?? latest?.error}</p>}
     {open && !pending && <>
+      {track && <div className="fields"><label>字幕轨
+        <select value={track.index} disabled={locked} onChange={event => setSelected(Number(event.currentTarget.value))}>
+          {textTracks?.map(item => <option key={item.index} value={item.index}>
+            第 {item.index + 1} 轨 · {item.language || '未标注语言'}{item.title && ` · ${item.title}`}
+          </option>)}
+        </select>
+      </label></div>}
       <SubtitleTranslationLanguage bilingual={bilingual} onChange={setBilingual} />
-      <SubtitleTranslationSetup locked={locked} onStart={() => {
-        background.translate([{ taskId, name }], false, bilingual)
+      <SubtitleTranslationSetup locked={locked} embedded={Boolean(track)} onStart={() => {
+        background.translate([{ taskId, name }], false, bilingual, track?.index)
         setOpen(false)
       }} />
     </>}

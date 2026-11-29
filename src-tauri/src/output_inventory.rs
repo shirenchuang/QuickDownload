@@ -84,6 +84,8 @@ pub(crate) struct OutputFile {
     transcription_origin: Option<TranscriptionOrigin>,
     #[serde(skip_serializing_if = "Option::is_none")]
     translation_source: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    translation_track: Option<usize>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     bilingual_translation: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -578,6 +580,7 @@ pub fn inventory(task: &Task) -> Result<Inventory, String> {
                 transcription_origin,
                 bilingual_translation: translation_source.is_some()
                     && task.bilingual_subtitle_translations.contains(&name),
+                translation_track: task.subtitle_translation_tracks.get(&name).copied(),
                 translation_source,
                 name,
                 bytes: metadata.len(),
@@ -681,12 +684,14 @@ pub(crate) fn available_subtitle_translation(
     task: &Task,
     source: &str,
     bilingual: bool,
+    embedded_track: Option<usize>,
 ) -> Option<PathBuf> {
     let location = Location::of(task).ok()?;
     task.subtitle_translations
         .iter()
         .find_map(|(name, original)| {
-            (source == original && task.bilingual_subtitle_translations.contains(name) == bilingual)
+            (source == original && task.bilingual_subtitle_translations.contains(name) == bilingual
+                && task.subtitle_translation_tracks.get(name).copied() == embedded_track)
                 .then(|| location.file(name))
                 .flatten()
                 .map(|(path, _)| path)

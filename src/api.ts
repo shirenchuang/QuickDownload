@@ -408,6 +408,7 @@ export type OutputFile = {
   transcription?: boolean
   transcriptionOrigin?: { name: string; verified: boolean }
   translationSource?: string
+  translationTrack?: number
   bilingualTranslation?: boolean
   review?: 'media' | 'subtitle' | 'source' | 'description' | 'replayChat'
 }
@@ -557,7 +558,7 @@ export type BatchTagReceipt = {
 }
 export type BatchTranscriptionProgress = BatchFileProgress & {
   source?: BatchMediaSource
-  stage: 'inspect' | 'extract' | 'recognize' | 'translate' | 'save'
+  stage: 'inspect' | 'extract' | 'extractSubtitle' | 'recognize' | 'translate' | 'save'
   percent?: number
 }
 export type BatchTranscriptionReceipt = {
@@ -897,9 +898,9 @@ export const api = {
   resumeAutomaticTranscription: (id: string) => invoke<void>('resume_automatic_transcription', { id }),
   saveDeepSeekTranslationKey: (apiKey: string | null) => invoke<boolean>('save_deepseek_translation_key', { apiKey }),
   prepareHistorySubtitles: (ids: string[], bilingual: boolean) => invoke<HistorySubtitleDiscovery>('prepare_history_subtitles', { ids, bilingual }),
-  translateHistorySubtitles: (sources: HistorySubtitle[], skipExisting: boolean, bilingual: boolean,
+  translateHistorySubtitles: (sources: HistorySubtitle[], skipExisting: boolean, bilingual: boolean, embeddedTrack: number | undefined,
     jobId: string, update: (progress: BatchTranscriptionProgress) => void) =>
-    invoke<BatchTranscriptionReceipt>('translate_history_subtitles', { sources, skipExisting, bilingual, jobId, onProgress: new Channel(update) }),
+    invoke<BatchTranscriptionReceipt>('translate_history_subtitles', { sources, skipExisting, bilingual, embeddedTrack, jobId, onProgress: new Channel(update) }),
   transcribeHistoryBatch: (sources: BatchMediaSource[], output: BatchTranscriptionOutput,
     jobId: string, update: (progress: BatchTranscriptionProgress) => void) =>
     invoke<BatchTranscriptionReceipt | null>('transcribe_history_batch', {
