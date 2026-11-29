@@ -204,6 +204,11 @@ type NetworkFailureReason = 'connection' | 'timeout' | 'serviceUnavailable'
 
 export type MissingAttachment = 'subtitle' | 'embeddedSubtitles' | 'cover' | 'description'
 export type MissingSubtitleTrack = { id: string; automatic?: boolean; fileOnly?: boolean }
+export type AttachmentRecoveryStatus = {
+  complete: MissingAttachment[]
+  recoveredSubtitleTracks: MissingSubtitleTrack[]
+  remainingSubtitleTracks: MissingSubtitleTrack[]
+}
 
 export type Task = {
   id: string
@@ -823,6 +828,7 @@ export const api = {
     invoke<EnqueueResult>('enqueue', { items, options, ...preferences }),
   enqueueAttachmentRecovery: (sourceId: string, item: MediaItem, options: DownloadOptions) =>
     invoke<EnqueueResult>('enqueue_attachment_recovery', { sourceId, item, options }),
+  taskAttachmentRecoveryStatus: (id: string) => invoke<AttachmentRecoveryStatus>('task_attachment_recovery_status', { id }),
   previewEnqueue: (items: MediaItem[], options: DownloadOptions, preferences: EnqueuePreferences & { allowDuplicate?: true }) =>
     invoke<EnqueuePreview>('preview_enqueue', { items, options, ...preferences }),
   checkLibraryMatches: (items: MediaItem[], kind: LibraryMediaKind) =>

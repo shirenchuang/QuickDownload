@@ -1,6 +1,6 @@
 import { Fragment, lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { api, message, safeWebUrl } from './api'
-import type { ClipRange, EnqueueResult, MediaItem, OutputFile, OutputReview, OutputTrack, PlaybackCompatibility, PreviewedSubtitleTrack, Task, TaskOutputs as Inventory } from './api'
+import type { AttachmentRecoveryStatus, ClipRange, EnqueueResult, MediaItem, OutputFile, OutputReview, OutputTrack, PlaybackCompatibility, PreviewedSubtitleTrack, Task, TaskOutputs as Inventory } from './api'
 import type { DownloadEditorContext } from './Inspector'
 import { formatClipTime } from './MediaDetails'
 import { mediaTagFields } from './media-tags'
@@ -23,7 +23,7 @@ import { HistoryTagEditor } from './HistoryTagEditor'
 import { RelinkOutputs } from './RelinkOutputs'
 import RecoverDownloadAttachments, { canRecoverDownloadAttachments } from './RecoverDownloadAttachments'
 import { TaskDownloadVersions } from './TaskDownloadVersions'
-import { missingAttachmentNotice, taskDownloadSpec, taskStatuses } from './task-download-summary'
+import { describeAttachments, missingAttachmentNotice, taskDownloadSpec, taskStatuses } from './task-download-summary'
 import { captionVersionTitles } from './transcription'
 import type { CaptionVersionsView, TranscriptionSettingsValue } from './transcription'
 import { fpsLabel } from './video-picture'
@@ -366,8 +366,15 @@ export function TaskOutputs({ task, chooseFile, captionView, transcription, onTr
   const [relinking, setRelinking] = useState(false)
   const [repeating, setRepeating] = useState(false)
   const [recoveringAttachments, setRecoveringAttachments] = useState(false)
+  const [checkedRecovery, setCheckedRecovery] = useState<{ key: string; status: AttachmentRecoveryStatus }>()
   const reviewOrigin = useRef<HTMLButtonElement>(null)
   const translationCount = Object.keys(task.subtitleTranslations ?? {}).length
+  const recoveryKey = !chooseFile && !captionView && !!task.missingAttachments?.length
+    ? downloadHistory?.tasks.filter(candidate => candidate.status === 'done' &&
+      candidate.attachmentRecoverySources?.includes(task.id))
+      .map(candidate => JSON.stringify([candidate.id, candidate.outputPath, candidate.completedAt])).join('\n')
+    : undefined
+  const recoveryRequest = recoveryKey ? JSON.stringify([task.id, refreshKey, recoveryKey]) : undefined
 
   useEffect(() => {
     if (!reviewing) reviewOrigin.current?.focus()
@@ -385,6 +392,15 @@ export function TaskOutputs({ task, chooseFile, captionView, transcription, onTr
     }).finally(() => { if (current) setLoading(false) })
     return () => { current = false }
   }, [task.id, task.transcriptionFiles?.length, translationCount, refreshKey])
+
+  useEffect(() => {
+    if (!recoveryRequest) return
+    let current = true
+    api.taskAttachmentRecoveryStatus(task.id).then(status => {
+      if (current) setCheckedRecovery({ key: recoveryRequest, status })
+    }, () => { if (current) setCheckedRecovery(undefined) })
+    return () => { current = false }
+  }, [task.id, recoveryRequest])
 
   function refresh(reason = '') {
     setError(reason)
@@ -421,7 +437,21 @@ export function TaskOutputs({ task, chooseFile, captionView, transcription, onTr
   const locked = exporting
   const canRelink = !loading && Boolean(inventory?.missingPrimary || (!inventory && error) || inventory?.files.length === 0)
   const canRepeat = downloadHistory && !chooseFile && !captionView && !task.batchMerge && safeWebUrl(task.item.url)
-  const canRecoverAttachments = canRepeat && canRecoverDownloadAttachments(task)
+  const recovery = recoveryRequest && checkedRecovery?.key === recoveryRequest ? checkedRecovery.status : undefined
+  const attachments = task.missingAttachments ?? []
+  const remaining = attachments.filter(kind => !recovery?.complete.includes(kind))
+  const recovered = attachments.filter(kind => recovery?.complete.includes(kind) ||
+    (kind === 'subtitle' && recovery?.recoveredSubtitleTracks.length))
+  const remainingTracks = remaining.includes('subtitle')
+    ? recovery?.remainingSubtitleTracks.length ? recovery.remainingSubtitleTracks : task.missingSubtitleTracks
+    : task.missingSubtitleTracks
+  const remainingDescription = remaining.map(kind => describeAttachments(
+    [kind], kind === 'embeddedSubtitles' ? task.missingSubtitleTracks : remainingTracks,
+  )).join('、')
+  const recoveryTask = recovered.length
+    ? { ...task, missingAttachments: remaining, missingSubtitleTracks: remainingTracks }
+    : task
+  const canRecoverAttachments = canRepeat && canRecoverDownloadAttachments(recoveryTask)
   const showDownloadHistory = downloadHistory && !chooseFile && !captionView
   const inputs = task.batchMerge?.inputs
 
@@ -436,8 +466,11 @@ export function TaskOutputs({ task, chooseFile, captionView, transcription, onTr
         ? '合并来源曾跳过缺失分片，成品可能缺少部分内容。'
         : '下载时跳过了无法取得的分片，成品可能缺少部分内容。'}</p>}
       {!!task.mediaIssues?.length && <p className="output-notice">媒体兼容性提示 · {task.mediaIssues.map(issue => compatibilityIssues[issue]).join('；')}</p>}
-      {!!task.missingAttachments?.length && <p className="output-notice">
-        {missingAttachmentNotice(task.missingAttachments, task.missingSubtitleTracks)}。
+      {recovered.length > 0 ? <>
+        <p className="output-recovered" role="status">已补齐{describeAttachments(recovered, recovery?.recoveredSubtitleTracks)}。</p>
+        {remaining.length > 0 && <p className="output-notice">仍缺{remainingDescription}。</p>}
+      </> : attachments.length > 0 && <p className="output-notice">
+        {missingAttachmentNotice(attachments, task.missingSubtitleTracks)}。
       </p>}
       {canRecoverAttachments && <button type="button" className="media-link-button attachment-recovery-link"
         aria-haspopup="dialog" disabled={working || relinking || locked}
@@ -488,7 +521,7 @@ export function TaskOutputs({ task, chooseFile, captionView, transcription, onTr
     </div>
   </Modal>
     {compatibility && <PlaybackCompatibilityDialog taskId={task.id} source={compatibility} onClose={() => setCompatibility(undefined)} />}
-    {recoveringAttachments && downloadHistory && <RecoverDownloadAttachments task={task}
+    {recoveringAttachments && downloadHistory && <RecoverDownloadAttachments task={recoveryTask}
       onClose={() => setRecoveringAttachments(false)} onAdded={result => {
         downloadHistory.onPlanAdded(result, false)
         onClose()

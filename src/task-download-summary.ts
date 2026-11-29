@@ -29,12 +29,16 @@ function missingTrackName(track: MissingSubtitleTrack) {
   return (name || track.id) + (track.automatic ? '（自动）' : '')
 }
 
-export function missingAttachmentNotice(missing: MissingAttachment[], tracks: MissingSubtitleTrack[] = []) {
-  return '保存时缺少' + missing.map(kind => {
+export function describeAttachments(attachments: MissingAttachment[], tracks: MissingSubtitleTrack[] = []) {
+  return attachments.map(kind => {
     const languages = tracks.filter(track => kind === 'subtitle' || (kind === 'embeddedSubtitles' && !track.fileOnly))
       .map(missingTrackName)
     return attachmentLabels[kind] + (languages.length ? '（' + [...new Set(languages)].join('、') + '）' : '')
   }).join('、')
+}
+
+export function missingAttachmentNotice(missing: MissingAttachment[], tracks?: MissingSubtitleTrack[]) {
+  return '保存时缺少' + describeAttachments(missing, tracks)
 }
 
 function outputExtensions(files?: string[]) {
