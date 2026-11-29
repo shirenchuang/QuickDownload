@@ -873,6 +873,10 @@ impl RetrySuggestion {
 }
 
 impl DiagnosticTrace {
+    pub(crate) fn is_http_rate_limit(&self) -> bool {
+        self.issue.http_status == Some(429)
+    }
+
     pub fn legacy(message: &str) -> Self {
         Self {
             issue: Issue::from_message(message),

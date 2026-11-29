@@ -963,7 +963,7 @@ export function App() {
   }
 
   async function taskAction(id: string, action: TaskAction) {
-    const retrying = action === 'retry' || action === 'restart_from_start'
+    const retrying = action === 'retry' || action === 'restart_from_start' || action === 'retry_site_once'
     if (retrying) setRetryError('')
     setBusy(previous => new Set(previous).add(id))
     try {
@@ -977,11 +977,12 @@ export function App() {
       if (retrying) {
         setRestartTask(null)
         setTaskError(null)
-        if (action === 'restart_from_start') setFilter('all')
-        notify(action === 'restart_from_start' ? '已重新排队，将从头下载' : '任务已重新排队')
+        if (action === 'restart_from_start' || (action === 'retry_site_once' && filter === 'attention')) setFilter('all')
+        notify(action === 'restart_from_start' ? '已重新排队，将从头下载' :
+          action === 'retry_site_once' ? '已安排一次重试，沿用原进度和站点等待时间' : '任务已重新排队')
       }
     } catch (error) {
-      if (retrying) setRetryError(message(error))
+      if (retrying && (taskError?.id === id || restartTask?.id === id)) setRetryError(message(error))
       else notify(message(error), true)
     } finally {
       setBusy(previous => {
@@ -1672,8 +1673,8 @@ export function App() {
       {waitingForSite && <p className="diagnostic-recovery" role="status"><RetryTime until={taskRetryAt} /></p>}
       {taskError.status === 'failed' && <FailureDiagnostics id={taskError.id} key={taskError.id}
         options={taskError.batchMerge ? undefined : taskError.options} disabled={busy.has(taskError.id) || enqueueing}
-        retryLabel={taskError.batchMerge ? '重试合并' : waitingForSite ? '等待后重试' : '重试下载'} retryError={retryError}
-        onRetry={() => void taskAction(taskError.id, 'retry')} onEdit={() => editFailedTask(taskError)}
+        retryLabel={taskError.batchMerge ? '重试合并' : waitingForSite ? failedTask?.siteLimitRetryAvailable ? '到时重试' : '等待后重试' : '重试下载'} retryError={retryError}
+        onRetry={() => void taskAction(taskError.id, failedTask?.siteLimitRetryAvailable ? 'retry_site_once' : 'retry')} onEdit={() => editFailedTask(taskError)}
         onRestart={canRestartTask(taskError) ? () => openRestart(taskError) : undefined}
         onMove={failedTask?.status === 'failed' && canMoveTask(failedTask) ? () => setMovingTasks([failedTask]) : undefined}
         onApply={(options, note) => editFailedTask(taskError, options, note)}

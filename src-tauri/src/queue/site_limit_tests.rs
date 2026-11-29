@@ -877,14 +877,43 @@ fn site_throttle_waits_through_reopen_and_recovers_in_order() {
         .await;
         let failed = snapshot.tasks.last().unwrap();
         assert!(failed.error.as_ref().unwrap().contains("HTTP 429"));
+        assert!(can_retry_site_limit(failed));
+        let failed_id = failed.id.clone();
+        let staging = failed.staging_folder.clone();
         let second_wait = snapshot.site_limits[&site].until;
         assert!((retry_started_at + 240..=now_seconds() + 240).contains(&second_wait));
-        queue.action(&failed.id, "retry").unwrap();
+        queue.action(&failed_id, "retry_site_once").unwrap();
+        let scheduled = queue.snapshot();
+        let task = scheduled.tasks.last().unwrap();
+        assert_eq!(task.status, Status::Waiting);
+        assert!(task.rate_limit_retry_used);
+        assert_eq!(task.staging_folder, staging);
+        assert_eq!(scheduled.site_limits[&site].until, second_wait);
+        assert!(queue.action(&failed_id, "retry_site_once").is_err());
+        queue.set_paused(true).unwrap();
+        drop(queue);
+
+        let queue = Queue::open(&database, settings.clone(), tools.clone()).unwrap();
+        let reopened = queue.snapshot();
+        assert_eq!(reopened.tasks.last().unwrap().status, Status::Waiting);
+        assert!(reopened.tasks.last().unwrap().rate_limit_retry_used);
+        assert_eq!(reopened.site_limits[&site].until, second_wait);
+        move_deadline(&queue, &site, now_seconds(), 3);
+        queue.set_paused(false).unwrap();
+        let failed_again = wait(&queue, |snapshot| {
+            snapshot.tasks.last().unwrap().status == Status::Failed
+        })
+        .await;
+        let next_wait = failed_again.site_limits[&site].until;
+        assert!(next_wait > second_wait);
+        assert!(can_retry_site_limit(failed_again.tasks.last().unwrap()));
+
+        queue.action(&failed_id, "retry").unwrap();
         let snapshot = queue.snapshot();
         assert_eq!(snapshot.tasks.last().unwrap().status, Status::Waiting);
         assert!(!snapshot.tasks.last().unwrap().rate_limit_retry_used);
-        assert_eq!(snapshot.site_limits[&site].until, second_wait);
-        queue.action(&failed.id, "remove").unwrap();
+        assert_eq!(snapshot.site_limits[&site].until, next_wait);
+        queue.action(&failed_id, "remove").unwrap();
         drop(queue);
 
         let queue = Queue::open(&temp.path().join("disabled.sqlite3"), settings, tools).unwrap();
