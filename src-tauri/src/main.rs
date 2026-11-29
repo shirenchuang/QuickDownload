@@ -863,15 +863,36 @@ fn save_website_setting(
     queue.save_website_setting(&site, setting)
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+enum RevealOutcome {
+    Opened,
+    ShowFiles,
+}
+
 #[tauri::command]
-fn reveal_task(app: AppHandle, queue: State<'_, Queue>, id: String) -> Result<(), String> {
-    let path = queue.output_path(&id)?;
-    if path.is_dir() {
+async fn reveal_task(
+    app: AppHandle,
+    queue: State<'_, Queue>,
+    id: String,
+) -> Result<RevealOutcome, String> {
+    let queue = queue.inner().clone();
+    let path = tauri::async_runtime::spawn_blocking(move || queue.revealable_output_path(&id))
+        .await
+        .map_err(|_| "无法核对成品位置。")??;
+    let Some(path) = path else {
+        return Ok(RevealOutcome::ShowFiles);
+    };
+    let opened = if path.is_dir() {
         app.opener().open_path(path.to_string_lossy(), None::<&str>)
     } else {
-        app.opener().reveal_item_in_dir(path)
+        app.opener().reveal_item_in_dir(&path)
+    };
+    match opened {
+        Ok(()) => Ok(RevealOutcome::Opened),
+        Err(_) if !path.exists() => Ok(RevealOutcome::ShowFiles),
+        Err(error) => Err(format!("无法打开成品位置。{error}")),
     }
-    .map_err(|error| format!("无法打开成品位置。{error}"))
 }
 
 #[tauri::command]

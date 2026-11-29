@@ -355,8 +355,8 @@ export function TaskOutputs({ task, chooseFile, transcriptionOnly, transcription
     return () => { current = false }
   }, [task.id, task.transcriptionFiles?.length, translationCount, refreshKey])
 
-  function refresh() {
-    setError('')
+  function refresh(reason = '') {
+    setError(reason)
     setLoading(true)
     setRefreshKey(previous => previous + 1)
   }
@@ -367,7 +367,7 @@ export function TaskOutputs({ task, chooseFile, transcriptionOnly, transcription
     try {
       await action()
     } catch (failure) {
-      setError(message(failure))
+      refresh(message(failure))
     } finally {
       setWorking(false)
     }
@@ -433,7 +433,7 @@ export function TaskOutputs({ task, chooseFile, transcriptionOnly, transcription
           aria-expanded={showRelink} onClick={() => setShowRelink(previous => !previous)}>
           <Icon name="folder" tiny />{showRelink ? '收起关联选项' : '重新关联成品'}
         </button>}
-        <button className="secondary-button" type="button" disabled={loading || working || relinking} onClick={refresh}>
+        <button className="secondary-button" type="button" disabled={loading || working || relinking} onClick={() => refresh()}>
           <Icon name="retry" tiny />刷新
         </button>
       </div>

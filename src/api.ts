@@ -835,7 +835,7 @@ export const api = {
   installTranscriptionModel: (quality: TranscriptionQuality, language: TranscriptionLanguage) =>
     invoke<TranscriptionSettingsValue | null>('install_transcription_model', { quality, language }),
   cancelTranscriptionModel: () => invoke<void>('cancel_transcription_model'),
-  revealTask: (id: string) => invoke<void>('reveal_task', { id }),
+  revealTask: (id: string) => invoke<'opened' | 'showFiles'>('reveal_task', { id }),
   taskOutputs: (id: string) => invoke<TaskOutputs>('task_outputs', { id }),
   prepareHistoryPlaylist: (ids: string[]) => invoke<HistoryPlaylistPreview>('prepare_history_playlist', { ids }),
   exportHistoryPlaylist: (files: HistoryMergeSource[], relative: boolean, jobId: string) =>
