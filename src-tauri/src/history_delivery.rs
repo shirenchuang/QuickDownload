@@ -5,10 +5,10 @@ use crate::{
         attachment_warning, csv_row, fragment_warning, FRAGMENT_WARNING_COLUMN,
         MISSING_ATTACHMENT_COLUMN,
     },
-    model::{MissingAttachment, MissingSubtitleTrack, Task, MAX_SAFE_JSON_INTEGER},
+    model::{MissingAttachment, MissingSubtitleTrack, Status, Task, MAX_SAFE_JSON_INTEGER},
     output_folders::storage::{inspect_destination, Storage},
     output_inventory::{self, OutputFile},
-    queue::Queue,
+    queue::{recovery_tasks_by_source, verified_attachment_recovery, Queue},
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -44,7 +44,16 @@ pub(crate) struct PreviewGroup {
     missing_attachments: Vec<MissingAttachment>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     missing_subtitle_tracks: Vec<MissingSubtitleTrack>,
-    files: Vec<OutputFile>,
+    files: Vec<PreviewFile>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PreviewFile {
+    #[serde(flatten)]
+    file: OutputFile,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recovery_task_id: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -82,6 +91,7 @@ impl Preview {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Selection {
     task_id: String,
+    recovery_task_id: Option<String>,
     name: String,
     bytes: u64,
     modified_at: Option<i64>,
@@ -126,67 +136,99 @@ pub(crate) fn preview(
     if !(1..=limit).contains(&ids.len()) {
         return Err(format!("请选择 1 到 {limit} 项下载历史。"));
     }
-    let batch_snapshot = batch_id
-        .map(|id| {
-            let snapshot = queue.snapshot();
-            if !snapshot.download_batches.contains_key(id) {
-                return Err("此批次已移除，请刷新批次结果。");
-            }
-            Ok(snapshot)
-        })
-        .transpose()?;
-    let batch_tasks: HashMap<_, _> = batch_snapshot
+    let snapshot = queue.snapshot();
+    if batch_id.is_some_and(|id| !snapshot.download_batches.contains_key(id)) {
+        return Err("此批次已移除，请刷新批次结果。".into());
+    }
+    let tasks: HashMap<_, _> = snapshot
+        .tasks
         .iter()
-        .flat_map(|snapshot| snapshot.tasks.iter())
         .filter(|task| {
-            task.batch_id.as_deref() == batch_id && task.status == crate::model::Status::Done
+            task.status == Status::Done
+                && batch_id.is_none_or(|id| task.batch_id.as_deref() == Some(id))
         })
         .map(|task| (task.id.as_str(), task))
         .collect();
+    let recoveries = recovery_tasks_by_source(&snapshot.tasks);
     let mut result = Preview {
         groups: Vec::new(),
         warnings: Vec::new(),
     };
     let mut seen = HashSet::new();
-    let mut count = 0;
+    let mut included = HashSet::new();
+    let mut claimed_recoveries = HashSet::new();
     for id in ids {
         if !seen.insert(id.clone()) {
             continue;
         }
-        let task = if batch_id.is_some() {
-            batch_tasks.get(id.as_str()).copied().cloned()
-        } else {
-            queue.finished_task(&id).ok()
-        };
-        let Some(task) = task else {
+        let Some(&task) = tasks.get(id.as_str()) else {
             result.warn("有一项下载历史已无法访问。".into(), None);
             continue;
         };
         let title = &task.item.title;
-        match output_inventory::inventory(&task) {
+        let mut files = match output_inventory::inventory(task) {
             Ok(inventory) if !inventory.files.is_empty() => {
                 if inventory.missing_primary {
-                    result.warn(format!("「{title}」的部分主成品已无法访问。"), Some(&task));
+                    result.warn(format!("「{title}」的部分主成品已无法访问。"), Some(task));
                 }
-                count += inventory.files.len();
-                if count > MAX_FILES {
-                    return Err(format!(
-                        "本次最多核对 {MAX_FILES} 个文件，请减少任务后重试。"
-                    ));
-                }
-                result.groups.push(PreviewGroup {
-                    task_id: id,
-                    title: title.clone(),
-                    skipped_fragments: task.skipped_fragments,
-                    missing_attachments: task.missing_attachments,
-                    missing_subtitle_tracks: task.missing_subtitle_tracks,
-                    files: inventory.files,
-                });
+                inventory
+                    .files
+                    .into_iter()
+                    .map(|file| PreviewFile {
+                        file,
+                        recovery_task_id: None,
+                    })
+                    .collect::<Vec<_>>()
             }
-            Ok(_) => result.warn(format!("「{title}」没有可用的成品。"), Some(&task)),
-            Err(error) => result.warn(format!("「{title}」{error}"), Some(&task)),
+            Ok(_) => {
+                result.warn(format!("「{title}」没有可用的主成品。"), Some(task));
+                Vec::new()
+            }
+            Err(error) => {
+                result.warn(format!("「{title}」{error}"), Some(task));
+                Vec::new()
+            }
+        };
+        if let Some(related) = recoveries.get(id.as_str()) {
+            let recovery = verified_attachment_recovery(task, related);
+            files.extend(recovery.files.into_iter().filter_map(|entry| {
+                claimed_recoveries
+                    .insert((entry.task_id.clone(), entry.file.name.clone()))
+                    .then_some(PreviewFile {
+                        recovery_task_id: Some(entry.task_id),
+                        file: entry.file,
+                    })
+            }));
+        }
+        for entry in &files {
+            included.insert((
+                entry.recovery_task_id.as_deref().unwrap_or(&id).to_owned(),
+                entry.file.name.clone(),
+            ));
+            if included.len() > MAX_FILES {
+                return Err(format!(
+                    "本次最多核对 {MAX_FILES} 个文件，请减少任务后重试。"
+                ));
+            }
+        }
+        if !files.is_empty() {
+            result.groups.push(PreviewGroup {
+                task_id: id,
+                title: title.clone(),
+                skipped_fragments: task.skipped_fragments,
+                missing_attachments: task.missing_attachments.clone(),
+                missing_subtitle_tracks: task.missing_subtitle_tracks.clone(),
+                files,
+            });
         }
     }
+    for group in &mut result.groups {
+        group.files.retain(|entry| {
+            entry.recovery_task_id.is_some()
+                || !claimed_recoveries.contains(&(group.task_id.clone(), entry.file.name.clone()))
+        });
+    }
+    result.groups.retain(|group| !group.files.is_empty());
     Ok(result)
 }
 
@@ -199,8 +241,9 @@ pub(crate) fn validate(files: &[Selection], batch_id: Option<&str>) -> Result<u6
     let mut bytes = 0u64;
     for file in files {
         tasks.insert(file.task_id.as_str());
-        if !selected.insert((file.task_id.as_str(), file.name.as_str())) {
-            return Err("请为同一任务选择不同的成品文件。".into());
+        let owner = file.recovery_task_id.as_deref().unwrap_or(&file.task_id);
+        if !selected.insert((owner, file.name.as_str())) {
+            return Err("请勿重复选择同一个成品文件。".into());
         }
         bytes = bytes
             .checked_add(file.bytes)
@@ -212,6 +255,46 @@ pub(crate) fn validate(files: &[Selection], batch_id: Option<&str>) -> Result<u6
         return Err(format!("每次最多导出 {limit} 项下载历史。"));
     }
     Ok(bytes)
+}
+
+fn validate_recovery_files(queue: &Queue, files: &[Selection]) -> Result<(), String> {
+    if files.iter().all(|file| file.recovery_task_id.is_none()) {
+        return Ok(());
+    }
+    let snapshot = queue.snapshot();
+    let tasks: HashMap<_, _> = snapshot
+        .tasks
+        .iter()
+        .filter(|task| task.status == Status::Done)
+        .map(|task| (task.id.as_str(), task))
+        .collect();
+    let recoveries = recovery_tasks_by_source(&snapshot.tasks);
+    let mut verified = HashMap::new();
+    for file in files {
+        let Some(owner) = &file.recovery_task_id else {
+            continue;
+        };
+        let available = verified.entry(file.task_id.as_str()).or_insert_with(|| {
+            match (
+                tasks.get(file.task_id.as_str()),
+                recoveries.get(file.task_id.as_str()),
+            ) {
+                (Some(source), Some(related)) => verified_attachment_recovery(source, related)
+                    .files
+                    .into_iter()
+                    .map(|entry| (entry.task_id, entry.file.name))
+                    .collect::<HashSet<_>>(),
+                _ => HashSet::new(),
+            }
+        });
+        if !available.contains(&(owner.clone(), file.name.clone())) {
+            return Err(format!(
+                "「{}」的补下载文件已变化，请重新核对成品。",
+                file.name
+            ));
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn export(
@@ -227,6 +310,7 @@ pub(crate) fn export(
     if *cancel.borrow() {
         return Err("已取消成品导出。".into());
     }
+    validate_recovery_files(queue, &files)?;
     let parent = destination
         .parent()
         .filter(|path| path.is_absolute())
@@ -255,6 +339,7 @@ pub(crate) fn export(
     let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
     let total_files = files.len();
     let mut groups = HashMap::new();
+    let mut recovery_owners = HashMap::new();
     let mut used_names = HashSet::new();
     let mut buffer = vec![0u8; 256 * 1024];
     let mut copied_bytes = 0;
@@ -268,6 +353,7 @@ pub(crate) fn export(
     columns.extend([
         FRAGMENT_WARNING_COLUMN,
         MISSING_ATTACHMENT_COLUMN,
+        "附件来源",
         CHECKSUM_COLUMN,
     ]);
     csv_row(&mut manifest, &columns).map_err(zip_error)?;
@@ -295,7 +381,17 @@ pub(crate) fn export(
         };
         report(index, copied_bytes);
         let changed = || format!("「{}」已移动或发生变化，请重新核对成品。", file.name);
-        let path = output_inventory::file(task, &file.name).map_err(|_| changed())?;
+        let owner: &Task = if let Some(id) = &file.recovery_task_id {
+            match recovery_owners.entry(id.clone()) {
+                Entry::Occupied(record) => record.into_mut(),
+                Entry::Vacant(record) => {
+                    record.insert(queue.finished_task(id).map_err(|_| changed())?)
+                }
+            }
+        } else {
+            &*task
+        };
+        let path = output_inventory::file(owner, &file.name).map_err(|_| changed())?;
         let mut input = File::open(&path).map_err(|_| changed())?;
         let metadata = input.metadata().map_err(|_| changed())?;
         let modified = metadata.modified().ok();
@@ -355,6 +451,11 @@ pub(crate) fn export(
         record.push(fragment_warning(task.skipped_fragments));
         let missing = attachment_warning(&task.missing_attachments, &task.missing_subtitle_tracks);
         record.push(&missing);
+        record.push(if file.recovery_task_id.is_some() {
+            "补下载"
+        } else {
+            ""
+        });
         let digest = hex::encode(hash.finalize());
         record.push(&digest);
         csv_row(&mut manifest, &record).map_err(zip_error)?;

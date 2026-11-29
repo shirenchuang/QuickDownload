@@ -64,7 +64,9 @@ mod subscription_check;
 mod subscription_files;
 mod subscription_runs;
 mod task_files;
-pub(crate) use attachment_recovery::AttachmentRecoveryStatus;
+pub(crate) use attachment_recovery::{
+    recovery_tasks_by_source, verified_attachment_recovery, AttachmentRecoveryStatus,
+};
 use batch_merge::BatchMergePreview;
 use destinations::DestinationState;
 pub(crate) use guided_retry::{GuidedRetryPreview, GuidedRetryRequest, GuidedRetryResult};
@@ -5400,6 +5402,224 @@ mod tests {
         );
         files.push(work.path().join("视频.en.srt"));
         assert!(output_inventory::missing_file_attachments(task, &files, &[]).is_empty());
+    }
+
+    #[test]
+    fn delivery_keeps_verified_recovery_with_the_original_and_rechecks_its_owner() {
+        use crate::{
+            history_delivery as delivery,
+            model::{MissingAttachment, MissingSubtitleTrack, Subtitle},
+        };
+        use std::io::Read;
+
+        let work = tempfile::tempdir().unwrap();
+        let queue = paused_queue(work.path());
+        fs::create_dir_all(queue.settings().destination).unwrap();
+        let mut item = media(1);
+        item.title = "课程".into();
+        item.subtitles.push(Subtitle {
+            id: "fr".into(),
+            label: "法语".into(),
+            automatic: false,
+            formats: vec!["srt".into()],
+        });
+        let batch = queue
+            .enqueue(vec![item.clone(), media(2)], options(Mode::Video))
+            .unwrap()
+            .batch_id
+            .unwrap();
+        let ids = queue
+            .snapshot()
+            .tasks
+            .iter()
+            .map(|task| task.id.clone())
+            .collect::<Vec<_>>();
+        let finish = |id: &str, files: &[(&str, &[u8])]| {
+            let mut runtime = queue.state.lock().unwrap();
+            let mut next = runtime.snapshot.clone();
+            let task = next.tasks.iter_mut().find(|task| task.id == id).unwrap();
+            let folder = published_dir(task);
+            fs::create_dir_all(&folder).unwrap();
+            for (name, bytes) in files {
+                fs::write(folder.join(name), bytes).unwrap();
+            }
+            task.output_path = Some(folder.to_string_lossy().into_owned());
+            task.status = Status::Done;
+            runtime.commit(next).unwrap();
+            folder
+        };
+        finish(
+            &ids[0],
+            &[("课程.mp4", b"video"), ("课程.fr.srt", b"earlier file")],
+        );
+        finish(
+            &ids[1],
+            &[("课程.mp4", b"other video"), ("课程.fr.srt", b"unrelated")],
+        );
+        {
+            let mut runtime = queue.state.lock().unwrap();
+            let mut next = runtime.snapshot.clone();
+            next.tasks[0].missing_attachments =
+                vec![MissingAttachment::Subtitle, MissingAttachment::Description];
+            next.tasks[0].missing_subtitle_tracks = vec![MissingSubtitleTrack {
+                id: "fr".into(),
+                automatic: Some(false),
+                file_only: false,
+            }];
+            runtime.commit(next).unwrap();
+        }
+        let recovery = queue
+            .enqueue_attachment_recovery(
+                &ids[0],
+                item,
+                DownloadOptions {
+                    mode: Mode::Pack,
+                    pack_video: false,
+                    pack_subtitles: true,
+                    pack_cover: false,
+                    pack_description: true,
+                    subtitle_language: Some("fr".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .task_id
+            .unwrap();
+        let recovered_folder = finish(
+            &recovery,
+            &[
+                ("课程.fr.srt", b"recovered file"),
+                ("课程.description", b"description"),
+            ],
+        );
+        let preview = json!(delivery::preview(&queue, vec![ids[0].clone()], Some(&batch)).unwrap());
+        let files = preview["groups"][0]["files"].as_array().unwrap();
+        assert_eq!(preview["groups"].as_array().unwrap().len(), 1);
+        assert_eq!(files.len(), 4);
+        let attachments = files
+            .iter()
+            .filter(|file| file["recoveryTaskId"] == recovery)
+            .collect::<Vec<_>>();
+        assert_eq!(attachments.len(), 2);
+        assert!(attachments.iter().any(|file| file["name"] == "课程.fr.srt"));
+        let both =
+            json!(delivery::preview(&queue, vec![recovery.clone(), ids[0].clone()], None).unwrap());
+        assert_eq!(both["groups"].as_array().unwrap().len(), 1);
+        assert_eq!(both["groups"][0]["taskId"], ids[0]);
+
+        let select = |entry: &Value, recovery_task_id: Option<&str>| -> delivery::Selection {
+            serde_json::from_value(json!({
+                "taskId": ids[0], "recoveryTaskId": recovery_task_id,
+                "name": entry["name"], "bytes": entry["bytes"], "modifiedAt": entry["modifiedAt"],
+            }))
+            .unwrap()
+        };
+        let assembled = || {
+            files
+                .iter()
+                .filter(|file| file["name"] != "课程.description")
+                .map(|file| select(file, file["recoveryTaskId"].as_str()))
+                .collect::<Vec<_>>()
+        };
+        let (_, cancel) = watch::channel(false);
+        let scope_ids = vec![ids[0].clone()];
+        let scope = || {
+            Some(delivery::BatchScope {
+                id: &batch,
+                task_ids: Some(&scope_ids),
+            })
+        };
+        let zip_path = work.path().join("交付.zip");
+        let receipt = delivery::export(
+            &queue,
+            assembled(),
+            &zip_path,
+            false,
+            scope(),
+            cancel.clone(),
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(json!(receipt)["files"], 3);
+        let mut archive = zip::ZipArchive::new(fs::File::open(&zip_path).unwrap()).unwrap();
+        let names = archive.file_names()
+            .map(|name| name.unwrap().into_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            names
+                .iter()
+                .filter(|name| name.starts_with("001 - 课程/"))
+                .count(),
+            3
+        );
+        assert!(!names
+            .iter()
+            .any(|name| name.ends_with(".description") || name.starts_with("002")));
+        let mut subtitles = std::collections::BTreeSet::new();
+        for name in names.iter().filter(|name| name.ends_with(".srt")) {
+            let mut body = String::new();
+            archive
+                .by_name(name)
+                .unwrap()
+                .read_to_string(&mut body)
+                .unwrap();
+            subtitles.insert(body);
+        }
+        assert_eq!(
+            subtitles,
+            ["earlier file".to_owned(), "recovered file".to_owned()].into()
+        );
+        let mut manifest = String::new();
+        archive
+            .by_name("成品清单.csv")
+            .unwrap()
+            .read_to_string(&mut manifest)
+            .unwrap();
+        assert!(manifest.contains("\"附件来源\""));
+        assert_eq!(manifest.matches("\"补下载\"").count(), 1);
+        let mut batch_manifest = String::new();
+        archive
+            .by_name("批次清单.csv")
+            .unwrap()
+            .read_to_string(&mut batch_manifest)
+            .unwrap();
+        assert!(batch_manifest.contains("\"3\""));
+        assert!(!batch_manifest.contains("Episode 2"));
+        assert_eq!(
+            json!(delivery::verify(&zip_path, cancel.clone(), |_| {}).unwrap())["issueCount"],
+            0
+        );
+
+        let recovered_subtitle = attachments
+            .iter()
+            .find(|file| file["name"] == "课程.fr.srt")
+            .unwrap();
+        let other_zip = work.path().join("无法交付.zip");
+        let forged = select(recovered_subtitle, Some(&ids[1]));
+        assert!(delivery::export(
+            &queue,
+            vec![forged],
+            &other_zip,
+            false,
+            scope(),
+            cancel.clone(),
+            |_| {}
+        )
+        .unwrap_err()
+        .contains("补下载文件已变化"));
+        fs::remove_file(recovered_folder.join("课程.fr.srt")).unwrap();
+        assert!(delivery::export(
+            &queue,
+            assembled(),
+            &other_zip,
+            false,
+            scope(),
+            cancel,
+            |_| {}
+        )
+        .unwrap_err()
+        .contains("请重新核对成品"));
+        assert!(!other_zip.exists());
     }
 
     #[test]

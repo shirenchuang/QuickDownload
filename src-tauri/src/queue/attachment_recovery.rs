@@ -12,15 +12,15 @@ use crate::{
 };
 use serde::Serialize;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::Path,
 };
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RecoveredAttachmentFile {
-    task_id: String,
-    file: output_inventory::OutputFile,
+    pub(crate) task_id: String,
+    pub(crate) file: output_inventory::OutputFile,
 }
 
 #[derive(Default, Serialize)]
@@ -162,12 +162,98 @@ pub(super) fn same_source(original: &MediaItem, item: &MediaItem) -> bool {
             .is_none_or(|(original, refreshed)| original == refreshed)
 }
 
+pub(crate) fn recovery_tasks_by_source(tasks: &[Task]) -> HashMap<&str, Vec<&Task>> {
+    let mut by_source = HashMap::<&str, Vec<&Task>>::new();
+    for task in tasks.iter().filter(|task| task.status == Status::Done) {
+        for source_id in &task.attachment_recovery_sources {
+            by_source.entry(source_id).or_default().push(task);
+        }
+    }
+    by_source
+}
+
+pub(crate) fn verified_attachment_recovery(
+    source: &Task,
+    recoveries: &[&Task],
+) -> AttachmentRecoveryStatus {
+    if source.missing_attachments.is_empty() {
+        return AttachmentRecoveryStatus::default();
+    }
+    let mut recoveries = recoveries
+        .iter()
+        .copied()
+        .filter(|recovery| same_source(&source.item, &recovery.item))
+        .collect::<Vec<_>>();
+    recoveries.reverse();
+    recoveries.sort_by_key(|task| std::cmp::Reverse(task.completed_at));
+    let mut status = AttachmentRecoveryStatus::default();
+    let needs_subtitles = source
+        .missing_attachments
+        .contains(&MissingAttachment::Subtitle);
+    let mut subtitles = BTreeMap::<(String, bool), (Subtitle, Vec<RecoveredAttachmentFile>)>::new();
+    for recovery in recoveries {
+        let Ok(inventory) = output_inventory::inventory(&recovery) else {
+            continue;
+        };
+        for attachment in [MissingAttachment::Cover, MissingAttachment::Description] {
+            if !source.missing_attachments.contains(&attachment)
+                || status.complete.contains(&attachment)
+            {
+                continue;
+            }
+            let files = inventory
+                .saved_attachment_files(&recovery, attachment)
+                .map(|file| RecoveredAttachmentFile {
+                    task_id: recovery.id.clone(),
+                    file: file.clone(),
+                })
+                .collect::<Vec<_>>();
+            if !files.is_empty() {
+                status.complete.push(attachment);
+                status.files.extend(files);
+            }
+        }
+        if needs_subtitles
+            && recovery.options.saves_subtitle_sidecars()
+            && !recovery.skipped_fragments
+            && source.recording_seconds.is_none()
+            && recovery.recording_seconds.is_none()
+            && source.options.subtitle_format == recovery.options.subtitle_format
+            && same_subtitle_timeline(&source.options, &recovery.options)
+        {
+            for (track, file) in inventory.saved_source_subtitles(&recovery) {
+                let (_, files) = subtitles
+                    .entry((track.id.clone(), track.automatic))
+                    .or_insert_with(|| (track.clone(), Vec::new()));
+                if files.first().is_none_or(|file| file.task_id == recovery.id) {
+                    files.push(RecoveredAttachmentFile {
+                        task_id: recovery.id.clone(),
+                        file: file.clone(),
+                    });
+                }
+            }
+        }
+    }
+    if needs_subtitles {
+        let (tracks, files): (Vec<_>, Vec<_>) = subtitles.into_values().unzip();
+        let matched = recovered_subtitle_choices(source, &tracks, &mut status);
+        status.files.extend(
+            files
+                .into_iter()
+                .enumerate()
+                .filter(|(index, _)| matched.contains(index))
+                .flat_map(|(_, files)| files),
+        );
+    }
+    status
+}
+
 impl Queue {
     pub(crate) fn attachment_recovery_status(
         &self,
         source_id: &str,
     ) -> Result<AttachmentRecoveryStatus, String> {
-        let (source, mut recoveries) = {
+        let (source, recoveries) = {
             let runtime = self.state.lock().expect("queue lock");
             let tasks = &runtime.snapshot.tasks;
             let source = tasks
@@ -188,69 +274,10 @@ impl Queue {
                 .collect::<Vec<_>>();
             (source.clone(), recoveries)
         };
-        recoveries.reverse();
-        recoveries.sort_by_key(|task| std::cmp::Reverse(task.completed_at));
-        let mut status = AttachmentRecoveryStatus::default();
-        let needs_subtitles = source
-            .missing_attachments
-            .contains(&MissingAttachment::Subtitle);
-        let mut subtitles =
-            BTreeMap::<(String, bool), (Subtitle, Vec<RecoveredAttachmentFile>)>::new();
-        for recovery in recoveries {
-            let Ok(inventory) = output_inventory::inventory(&recovery) else {
-                continue;
-            };
-            for attachment in [MissingAttachment::Cover, MissingAttachment::Description] {
-                if !source.missing_attachments.contains(&attachment)
-                    || status.complete.contains(&attachment)
-                {
-                    continue;
-                }
-                let files = inventory
-                    .saved_attachment_files(&recovery, attachment)
-                    .map(|file| RecoveredAttachmentFile {
-                        task_id: recovery.id.clone(),
-                        file: file.clone(),
-                    })
-                    .collect::<Vec<_>>();
-                if !files.is_empty() {
-                    status.complete.push(attachment);
-                    status.files.extend(files);
-                }
-            }
-            if needs_subtitles
-                && recovery.options.saves_subtitle_sidecars()
-                && !recovery.skipped_fragments
-                && source.recording_seconds.is_none()
-                && recovery.recording_seconds.is_none()
-                && source.options.subtitle_format == recovery.options.subtitle_format
-                && same_subtitle_timeline(&source.options, &recovery.options)
-            {
-                for (track, file) in inventory.saved_source_subtitles(&recovery) {
-                    let (_, files) = subtitles
-                        .entry((track.id.clone(), track.automatic))
-                        .or_insert_with(|| (track.clone(), Vec::new()));
-                    if files.first().is_none_or(|file| file.task_id == recovery.id) {
-                        files.push(RecoveredAttachmentFile {
-                            task_id: recovery.id.clone(),
-                            file: file.clone(),
-                        });
-                    }
-                }
-            }
-        }
-        if needs_subtitles {
-            let (tracks, files): (Vec<_>, Vec<_>) = subtitles.into_values().unzip();
-            let matched = recovered_subtitle_choices(&source, &tracks, &mut status);
-            status.files.extend(
-                files
-                    .into_iter()
-                    .enumerate()
-                    .filter(|(index, _)| matched.contains(index))
-                    .flat_map(|(_, files)| files),
-            );
-        }
-        Ok(status)
+        Ok(verified_attachment_recovery(
+            &source,
+            &recoveries.iter().collect::<Vec<_>>(),
+        ))
     }
 
     pub(crate) fn enqueue_attachment_recovery(
