@@ -44,6 +44,30 @@ type DraftContent = {
 
 export type SavedDraft = DraftContent & { version: 1 | 2; savedAt: number }
 
+export type InboxDraftTarget = 'active' | number
+
+export function inboxDraftKey(id: number, url: string) {
+  return id + ':' + url
+}
+
+export function inboxDraftTargets(active: SavedDraft | null, parked: ParkedDownloadDraft[]) {
+  const targets = new Map<string, InboxDraftTarget>()
+  for (const draft of parked) {
+    for (const [id, url] of draft.inboxLinks ?? []) {
+      const key = inboxDraftKey(id, url)
+      if (!targets.has(key)) targets.set(key, draft.id)
+    }
+  }
+  if (active?.inboxIds) {
+    for (const [, position] of [...active.itemPositions, ...active.playlistPositions]) {
+      const id = active.inboxIds[position - 1]
+      const url = active.urls[position - 1]
+      if (id && url) targets.set(inboxDraftKey(id, url), 'active')
+    }
+  }
+  return targets
+}
+
 function decode(raw: string): SavedDraft {
   const value: SavedDraft = JSON.parse(raw)
   const editor = value?.editor

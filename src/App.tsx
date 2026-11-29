@@ -17,7 +17,7 @@ import { BackgroundTranscriptionProvider, TranscriptionStatus } from './Backgrou
 import { insertRecovered, linksInText, mergePlaylistMembers, mergePlaylistPage, nextLinkRetryAt, playlistPageSize, recordInputPositions, type PlaylistLoading } from './link-analysis'
 import { mergeLinkTimes } from './clips'
 import { Inspector } from './Inspector'
-import { useDownloadDraft } from './download-draft'
+import { inboxDraftTargets, useDownloadDraft } from './download-draft'
 import type { DownloadDraftEditor, SavedDraft } from './download-draft'
 import { displaySchedule } from './SchedulePicker'
 import { PlaylistPages } from './PlaylistPages'
@@ -457,6 +457,7 @@ export function App() {
       const { draft } = await switchDownloadDraft(id)
       if (!draft) throw new Error('这份暂存草稿已不可用。')
       setDraftLibraryOpen(false)
+      setInboxDialog(null)
       setView('queue')
       applyDownloadDraft(draft)
     } catch (failure) {
@@ -506,6 +507,21 @@ export function App() {
     } finally {
       setSwitchingDraft(false)
     }
+  }
+
+  function resumeInboxDraft(target: 'active' | number) {
+    if (externalBusy) return
+    if (target !== 'active') {
+      void resumeParkedDraft(target)
+      return
+    }
+    if (!savedDownloadDraft) {
+      setSwitchDraftError('这份下载草稿已不可用。')
+      return
+    }
+    setInboxDialog(null)
+    setView('queue')
+    applyDownloadDraft(savedDownloadDraft)
   }
 
   async function dismissExternalLinks(ids: number[], clearRejected = false) {
@@ -1697,6 +1713,7 @@ export function App() {
       onRemove={removeParkedDrafts} onClose={() => setDraftLibraryOpen(false)} />}
     {inboxDialog && <Suspense fallback={<p className="sr-only" role="status">正在打开收件箱…</p>}>
       <ExternalLinkDialog initial={inboxDialog} disabled={externalBusy} onRemove={dismissExternalLinks} onImported={refresh}
+        draftTargets={inboxDraftTargets(savedDownloadDraft, parkedDrafts)} onResumeDraft={resumeInboxDraft}
         switchingDraft={switchingDraft} draftError={switchDraftError}
         onClose={() => setInboxDialog(null)} onAnalyze={entries => void analyzeInboxLinks(entries)} />
     </Suspense>}

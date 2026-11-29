@@ -1,29 +1,32 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, batchLinkLimit, message } from './api'
 import type { ExternalLink, InboxImportReceipt } from './api'
+import { inboxDraftKey } from './download-draft'
+import type { InboxDraftTarget } from './download-draft'
 import { RetryTime, useRetryClock } from './RetryTime'
 import { displaySchedule } from './SchedulePicker'
 import { TaskPages } from './TaskPages'
 import { Icon, Modal } from './ui'
 import './external-inbox.css'
 
-type InboxScope = 'pending' | 'failed' | 'all'
+type InboxScope = 'pending' | 'failed' | 'draft' | 'all'
 
-export default function ExternalLinkDialog({ initial, disabled, switchingDraft, draftError, onClose, onRemove, onImported, onAnalyze }: {
+export default function ExternalLinkDialog({ initial, disabled, switchingDraft, draftError, draftTargets, onClose, onRemove, onImported, onAnalyze, onResumeDraft }: {
   initial: ExternalLink[]
   disabled: boolean
   switchingDraft: boolean
   draftError: string
+  draftTargets: ReadonlyMap<string, InboxDraftTarget>
   onClose: () => void
   onRemove: (ids: number[]) => Promise<void>
   onImported: () => Promise<void>
   onAnalyze: (links: ExternalLink[]) => void
+  onResumeDraft: (target: InboxDraftTarget) => void
 }) {
   const [links, setLinks] = useState(initial)
-  const [page, setPage] = useState(0)
+  const [requestedPage, setPage] = useState(0)
   const [query, setQuery] = useState('')
-  const [scope, setScope] = useState<InboxScope>(() =>
-    initial.some(link => link.analysisFailed) && initial.some(link => !link.analysisFailed) ? 'pending' : 'all')
+  const [scopeChoice, setScope] = useState<InboxScope>()
   const [checked, setChecked] = useState(() => new Set(initial.map(link => link.id)))
   const [working, setWorking] = useState<'refresh' | 'remove' | 'import' | 'export'>()
   const busy = Boolean(working) || switchingDraft
@@ -45,21 +48,28 @@ export default function ExternalLinkDialog({ initial, disabled, switchingDraft, 
       else button?.focus()
     }
   }, [confirmation])
-  const failedCount = links.filter(link => link.analysisFailed).length
-  const matched = filterLinks(links, query, scope)
+  const draftTarget = (link: ExternalLink) => draftTargets.get(inboxDraftKey(link.id, link.url))
+  const stateOf = (link: ExternalLink) => draftTarget(link) !== undefined ? 'draft' : link.analysisFailed ? 'failed' : 'pending'
+  const counts = { pending: 0, failed: 0, draft: 0 }
+  for (const link of links) counts[stateOf(link)]++
+  const scope = scopeChoice ?? (counts.pending > 0 && counts.pending < links.length ? 'pending' : 'all')
+  const matched = filterLinks(links, query, scope, stateOf)
   const last = lastPage(matched)
+  const page = Math.min(requestedPage, last)
   const visible = pageLinks(matched, page)
   const selected = visible.filter(link => checked.has(link.id))
+  const canSelectForAnalysis = visible.some(link => draftTarget(link) === undefined)
   const allChecked = selected.length > 0 && selected.length === visible.length
   const now = useRetryClock(links.map(link => link.retryAt))
-  const readyToAnalyze = selected.filter(link => (link.retryAt ?? 0) <= now)
-  const waiting = selected.length - readyToAnalyze.length
+  const selectedToAnalyze = selected.filter(link => draftTarget(link) === undefined)
+  const readyToAnalyze = selectedToAnalyze.filter(link => (link.retryAt ?? 0) <= now)
+  const waiting = selectedToAnalyze.length - readyToAnalyze.length
   const targets = wholeResult ? confirmation?.matching : confirmation?.selected
 
   function updateLinks(received: ExternalLink[], selectNew = false) {
     const known = new Set(links.map(link => link.id))
     setLinks(received)
-    setPage(index => Math.min(index, lastPage(filterLinks(received, query, scope))))
+    setPage(index => Math.min(index, lastPage(filterLinks(received, query, scope, stateOf))))
     setChecked(previous => new Set(received.filter(link => previous.has(link.id) ||
       (selectNew && !known.has(link.id))).map(link => link.id)))
   }
@@ -190,19 +200,20 @@ export default function ExternalLinkDialog({ initial, disabled, switchingDraft, 
     </p>}
     {notice && <p className="detail-text" role="status">{notice}</p>}
     {links.length > 0 && <>
-      <p className="detail-text">勾选本页要解析的链接。加入队列后，已处理的链接会从收件箱移除。</p>
+      <p className="detail-text">勾选本页要解析的链接。{counts.draft > 0 ? '已有草稿可以直接继续。' : '加入队列后，已处理的链接会从收件箱移除。'}</p>
       <div className="external-inbox-search">
         <Icon name="search" tiny />
         <input type="search" placeholder="搜索作品标题或链接" aria-label="搜索作品标题或链接" data-autofocus
           ref={element => { if (links.length) dialogStart.current = element }}
           value={query} disabled={busy} onChange={event => { setQuery(event.target.value); setPage(0) }} />
-        {(failedCount > 0 || scope !== 'all') && <label className="external-inbox-scope">链接状态
+        {(counts.failed > 0 || counts.draft > 0 || scope !== 'all') && <label className="external-inbox-scope">链接状态
           <select value={scope} disabled={busy} onChange={event => {
             setScope(event.target.value as InboxScope)
             setPage(0)
           }}>
-            <option value="pending">待处理 · {links.length - failedCount}</option>
-            <option value="failed">待重试 · {failedCount}</option>
+            <option value="pending">待解析 · {counts.pending}</option>
+            <option value="failed">待重试 · {counts.failed}</option>
+            {(counts.draft > 0 || scope === 'draft') && <option value="draft">已有草稿 · {counts.draft}</option>}
             <option value="all">全部 · {links.length}</option>
           </select>
         </label>}
@@ -220,29 +231,36 @@ export default function ExternalLinkDialog({ initial, disabled, switchingDraft, 
         <span role="status">已选 {selected.length} / {visible.length} 条</span>
       </div>
       <ul key={page + ':' + query} className="external-inbox-list" aria-label="待处理链接">
-        {visible.map(link => <li key={link.id}>
-          <label>
-            <input type="checkbox" checked={checked.has(link.id)} aria-label={'勾选 ' + (link.title ? `${link.title} · ` : '') + link.url}
-              disabled={busy} onChange={event => {
-                const included = event.target.checked
-                setChecked(previous => {
-                  const next = new Set(previous)
-                  if (included) next.add(link.id)
-                  else next.delete(link.id)
-                  return next
-                })
-              }} />
-            <span>
-              {link.title && <strong dir="auto">{link.title}</strong>}
-              <span dir="ltr" className={link.title ? 'external-inbox-source' : undefined}>{link.url}</span>
-              {link.analysisFailed && <small className="external-inbox-failure">
-                {link.retryAt !== undefined && link.retryAt > now ?
-                  <RetryTime until={link.retryAt} /> : '解析失败 · 可重试'}
-              </small>}
-              <small>收到于 {displaySchedule(link.receivedAt)}</small>
-            </span>
-          </label>
-        </li>)}
+        {visible.map(link => {
+          const draft = draftTarget(link)
+          return <li key={link.id}>
+            <label>
+              <input type="checkbox" checked={checked.has(link.id)} aria-label={'勾选 ' + (link.title ? `${link.title} · ` : '') + link.url}
+                disabled={busy} onChange={event => {
+                  const included = event.target.checked
+                  setChecked(previous => {
+                    const next = new Set(previous)
+                    if (included) next.add(link.id)
+                    else next.delete(link.id)
+                    return next
+                  })
+                }} />
+              <span>
+                {link.title && <strong dir="auto">{link.title}</strong>}
+                <span dir="ltr" className={link.title ? 'external-inbox-source' : undefined}>{link.url}</span>
+                {draft === undefined && link.analysisFailed && <small className="external-inbox-failure">
+                  {link.retryAt !== undefined && link.retryAt > now ?
+                    <RetryTime until={link.retryAt} /> : '解析失败 · 可重试'}
+                </small>}
+                <small>收到于 {displaySchedule(link.receivedAt)}</small>
+              </span>
+            </label>
+            {draft !== undefined && <button type="button" className="secondary-button external-inbox-continue"
+              disabled={disabled || busy} aria-label={`继续草稿 · ${link.title || link.url}`} onClick={() => onResumeDraft(draft)}>
+              继续草稿
+            </button>}
+          </li>
+        })}
       </ul>
       {last > 0 && <nav className="external-inbox-pages" aria-label="收件箱分页">
         <span role="status">第 {page * batchLinkLimit + 1}–{page * batchLinkLimit + visible.length} 条，共 {matched.length} 条</span>
@@ -266,18 +284,18 @@ export default function ExternalLinkDialog({ initial, disabled, switchingDraft, 
           setConfirmation({ selected, matching: matched })
         }}>移除所选</button>
       <button type="button" className="secondary-button" disabled={busy} onClick={onClose}>关闭</button>
-      <button type="button" className="primary-button" disabled={disabled || busy || readyToAnalyze.length === 0}
+      {canSelectForAnalysis && <button type="button" className="primary-button" disabled={disabled || busy || readyToAnalyze.length === 0}
         onClick={() => onAnalyze(readyToAnalyze)}>
         {switchingDraft ? '正在暂存草稿…' : waiting && !readyToAnalyze.length ?
           '等待限流结束' : `解析 ${readyToAnalyze.length} 条链接`}
-      </button>
+      </button>}
     </div>
   </Modal>
 }
 
-function filterLinks(links: ExternalLink[], query: string, scope: InboxScope) {
+function filterLinks(links: ExternalLink[], query: string, scope: InboxScope, stateOf: (link: ExternalLink) => InboxScope) {
   const search = query.trim().normalize('NFKC').toLocaleLowerCase()
-  return links.filter(link => (scope === 'all' || (scope === 'failed') === Boolean(link.analysisFailed)) &&
+  return links.filter(link => (scope === 'all' || scope === stateOf(link)) &&
     (!search || [link.title, link.url].some(value => value?.normalize('NFKC').toLocaleLowerCase().includes(search))))
 }
 
