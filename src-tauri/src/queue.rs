@@ -4998,8 +4998,29 @@ mod tests {
         );
         task.media_files.push("另一段.mp4".into());
         assert_eq!(crate::output_inventory::playback_file(&task).unwrap(), None);
-        task.media_files = vec!["已移动的成品.mp4".into()];
+        task.media_files = vec!["课程.mp4".into()];
+        task.options.keep_source_tracks = true;
+        let subtitle_copy = "课程 - 软字幕.mp4";
+        let retained_audio = "原始轨道/audio/课程.m4a";
+        fs::write(directory.join(subtitle_copy), b"subtitle version").unwrap();
+        fs::create_dir_all(directory.join("原始轨道/audio")).unwrap();
+        fs::write(directory.join(retained_audio), b"retained audio").unwrap();
+        task.transcription_files.push(subtitle_copy.into());
+        fs::rename(directory.join("课程.mp4"), temp.path().join("已移动的成品.mp4")).unwrap();
         assert_eq!(crate::output_inventory::playback_file(&task).unwrap(), None);
+        let inventory =
+            serde_json::to_value(crate::output_inventory::inventory(&task).unwrap()).unwrap();
+        assert_eq!(inventory["missingPrimary"], true);
+        let files = inventory["files"].as_array().unwrap();
+        let by_name = |name: &str| files.iter().find(|file| file["name"] == name).unwrap();
+        assert_eq!(by_name("另一段.mp4")["primary"], false);
+        assert_eq!(by_name(subtitle_copy)["transcription"], true);
+        assert_eq!(by_name(retained_audio)["sourceTrack"], true);
+        for name in [subtitle_copy, retained_audio] {
+            let (path, kind) = crate::output_inventory::review_file(&task, name).unwrap();
+            assert_eq!(path, directory.join(name));
+            assert!(matches!(kind, crate::output_inventory::ReviewKind::Media));
+        }
 
         let mut audio = tasks.remove(0);
         let audio_dir = published_dir(&audio);

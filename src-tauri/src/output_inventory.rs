@@ -527,6 +527,7 @@ pub fn inventory(task: &Task) -> Result<Inventory, String> {
         }
     }
     let video_extension = (location.primary.is_none()
+        && task.media_files.is_empty()
         && task.options.wants_video()
         && !task.options.uses_original_media())
     .then_some(task.options.container.as_str());

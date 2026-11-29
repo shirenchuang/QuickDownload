@@ -1,18 +1,31 @@
+.task-output-dialog { width: min(520px, calc(100vw - 32px)); }
 .output-directory {
   overflow-wrap: anywhere;
   color: var(--muted);
   font: 11px/1.55 var(--mono-font);
 }
-.output-list ul {
-  display: grid;
-  gap: 5px;
-  max-height: min(340px, 46vh);
-  margin: 10px 0 0;
-  padding: 0;
-  list-style: none;
+.output-list {
+  max-height: min(400px, 52vh);
+  margin-top: 10px;
   overflow: auto;
 }
-.output-list ul:empty { margin: 0; }
+.output-list:empty { margin: 0; }
+.output-section + .output-section { margin-top: 12px; }
+.output-section h3 {
+  margin: 0 0 5px;
+  padding: 4px 8px;
+  border-radius: 5px;
+  background: var(--surface);
+  font-size: 12px;
+  font-weight: 650;
+}
+.output-section ul {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
 .output-file {
   display: grid;
   grid-template-columns: 27px minmax(0, 1fr) auto;
