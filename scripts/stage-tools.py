@@ -283,28 +283,57 @@ def smoke_check(target, location, media_only):
                        check=True, capture_output=True, timeout=30)
 
 
+def replace_staged(source, destination):
+    for delay in (0.25, 0.5, 1, 2, 4, None):
+        try:
+            source.replace(destination)
+            return
+        except OSError as error:
+            if delay is None or getattr(error, 'winerror', None) not in (5, 32, 33):
+                raise
+            print(f'Windows error {error.winerror} moving {source.name}. Retrying in {delay:g}s.',
+                  flush=True)
+            time.sleep(delay)
+
+
 def install_staged(staged, output, obsolete):
-    backup = staged.parent / 'previous'
-    backup.mkdir()
     names = {artifact.name for artifact in staged.iterdir()} | obsolete
-    installed = []
-    originals = []
+    # Keep originals outside the staging directory so its cleanup cannot delete
+    # them if Windows still blocks the rollback.
+    backup = Path(tempfile.mkdtemp(prefix='.quickdownload-tools-backup-', dir=output.parent))
+    undo = []
+    discard_backup = False
     try:
         for name in sorted(names):
             current = output / name
             if current.exists() or current.is_symlink():
-                current.replace(backup / name)
-                originals.append(name)
+                saved = backup / name
+                replace_staged(current, saved)
+                undo.append((saved, current))
             next_artifact = staged / name
             if next_artifact.exists():
-                next_artifact.replace(current)
-                installed.append(name)
-    except OSError:
-        for name in reversed(installed):
-            (output / name).replace(staged / name)
-        for name in reversed(originals):
-            (backup / name).replace(output / name)
+                replace_staged(next_artifact, current)
+                undo.append((current, next_artifact))
+        discard_backup = True
+    except OSError as error:
+        rollback_errors = []
+        for source, destination in reversed(undo):
+            try:
+                replace_staged(source, destination)
+            except OSError as rollback_error:
+                rollback_errors.append(f'{source}: {rollback_error}')
+        if rollback_errors:
+            details = '\n'.join(rollback_errors)
+            raise OSError(f'{error}\nUnable to complete rollback:\n{details}\n'
+                          f'Tool staging backup retained at {backup}') from error
+        discard_backup = True
         raise
+    finally:
+        if discard_backup:
+            try:
+                shutil.rmtree(backup)
+            except OSError as error:
+                print(f'Unable to remove tool staging backup {backup}: {error}', flush=True)
 
 
 def stage(target, output, cache, media_only=False, native_cache=None):
