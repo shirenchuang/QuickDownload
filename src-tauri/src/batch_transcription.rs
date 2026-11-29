@@ -97,6 +97,8 @@ pub(crate) enum VideoMode {
 pub(crate) enum Stage {
     Inspect,
     Extract,
+    #[serde(rename = "extractSubtitle")]
+    ExtractSubtitle,
     Recognize,
     Translate,
     Save,

@@ -36,6 +36,8 @@ pub(crate) enum Work {
         skip_existing: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         bilingual: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        embedded_track: Option<usize>,
     },
 }
 
@@ -411,9 +413,10 @@ impl Queue {
                         .transcription_sources
                         .get(&relative)
                         .is_some_and(|source| source.name == *name),
-                    Work::Translation { bilingual, .. } => {
+                    Work::Translation { bilingual, embedded_track, .. } => {
                         task.subtitle_translations.get(&relative) == Some(name)
                             && task.bilingual_subtitle_translations.contains(&relative) == bilingual
+                            && task.subtitle_translation_tracks.get(&relative).copied() == embedded_track
                     }
                 };
                 if registered {
@@ -585,6 +588,7 @@ mod tests {
                     Work::Translation {
                         skip_existing: true,
                         bilingual: false,
+                        embedded_track: None,
                     },
                     vec![source],
                     &HashMap::new(),
@@ -605,6 +609,7 @@ mod tests {
                 stamp,
                 translated_text,
                 false,
+                None,
                 Some(translation_id),
             )
             .unwrap();

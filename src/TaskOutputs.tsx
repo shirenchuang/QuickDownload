@@ -83,6 +83,12 @@ function outputSection(file: OutputFile): typeof outputSections[number][0] {
   return 'other'
 }
 
+function translationOrigin(file: OutputFile) {
+  if (!file.translationSource) return
+  return file.translationTrack === undefined ? `原字幕 · ${file.translationSource}` :
+    `原视频 · ${file.translationSource} · 第 ${file.translationTrack + 1} 轨`
+}
+
 function FileRow({ file, disabled, showTime, showPrimary, onLocate, onReview, onPlay }: {
   file: OutputFile
   disabled: boolean
@@ -97,6 +103,7 @@ function FileRow({ file, disabled, showTime, showPrimary, onLocate, onReview, on
   const review = file.review && reviews[file.review]
   const filename = file.name.slice(file.name.lastIndexOf('/') + 1)
   const translationLabel = file.bilingualTranslation ? '双语译文' : '简体中文译文'
+  const translationSource = translationOrigin(file)
   return <li className="output-file">
     <span className="output-file-icon"><Icon name={icon} /></span>
     <div className="output-file-info">
@@ -107,7 +114,7 @@ function FileRow({ file, disabled, showTime, showPrimary, onLocate, onReview, on
           {file.videoAudioTracks === 0 ? '无音轨' : `${file.videoAudioTracks} 条音轨`}
         </span></>}{showPrimary && file.primary && ' · 主成品'}</small>
       {file.transcriptionOrigin && <small className="output-transcription-source">原文件 · {file.transcriptionOrigin.name}</small>}
-      {file.translationSource && <small className="output-transcription-source">原字幕 · {file.translationSource}</small>}
+      {translationSource && <small className="output-transcription-source">{translationSource}</small>}
       {showTime && file.modifiedAt !== undefined && <small><ModifiedTime seconds={file.modifiedAt} /></small>}
     </div>
     <div className="output-file-actions">
@@ -186,6 +193,8 @@ function ReviewContents({ taskId, item, file, onBack, locked, transcription, onT
 
   const audio = result?.kind === 'media' ? result.tracks.filter(track => track.kind === 'audio') : []
   const video = result?.kind === 'media' && file.kind === 'video' ? result.tracks.filter(track => track.kind === 'video') : []
+  const subtitles = result?.kind === 'media' ? result.tracks.filter(track => track.kind === 'subtitle') : []
+  const translationSource = translationOrigin(file)
   const origin = file.transcriptionOrigin
   return <>
     <p className="detail-name output-review-name">{file.name}</p>
@@ -227,7 +236,7 @@ function ReviewContents({ taskId, item, file, onBack, locked, transcription, onT
         <HistoryClips taskId={taskId} name={file.name} duration={result.duration} chapters={result.chapters ?? []}
           video={video.length > 0} audioTracks={audio}
           preferMkv={result.tracks.some(track => track.kind === 'video' && track.dynamicRange != null && track.dynamicRange !== 'SDR')}
-          hasTextSubtitles={result.tracks.some(track => track.kind === 'subtitle' && track.subtitleExport?.text === true)}
+          hasTextSubtitles={subtitles.some(track => track.subtitleExport?.text === true)}
           locked={locked} onBusyChange={onExporting} />}
       {file.kind === 'video' && result.tracks.some(track => track.kind === 'video') &&
         <ConvertHistoryVideo taskId={taskId} name={file.name} locked={locked} onBusyChange={onExporting}
@@ -238,16 +247,17 @@ function ReviewContents({ taskId, item, file, onBack, locked, transcription, onT
       </Suspense>}
       <EmbeddedTrackExport taskId={taskId} name={file.name} kind="audio" tracks={audio}
         locked={locked} onBusyChange={onExporting} />
-      <EmbeddedTrackExport taskId={taskId} name={file.name} kind="subtitle" tracks={result.tracks.filter(track => track.kind === 'subtitle')}
+      <SubtitleTranslation taskId={taskId} name={file.name} locked={locked} tracks={subtitles} />
+      <EmbeddedTrackExport taskId={taskId} name={file.name} kind="subtitle" tracks={subtitles}
         locked={locked} onBusyChange={onExporting} />
       {file.kind === 'video' && result.tracks.some(track => track.kind === 'video') && <AddSubtitles taskId={taskId}
-        name={file.name} existing={result.tracks.filter(track => track.kind === 'subtitle')}
+        name={file.name} existing={subtitles}
         locked={locked} onBusyChange={onExporting} />}
 
     </>}
     {result?.kind === 'subtitle' && <>
-      {file.translationSource && <p className="detail-text output-transcription-source" title={file.translationSource}>
-        {file.bilingualTranslation && '双语译文 · '}原字幕 · {file.translationSource}
+      {translationSource && <p className="detail-text output-transcription-source" title={file.translationSource}>
+        {file.bilingualTranslation && '双语译文 · '}{translationSource}
       </p>}
       {origin && <p className="detail-text output-transcription-source" title={origin.name}>
         原文件 · {origin.name}{!origin.verified && ' · 已变更或暂不可用'}

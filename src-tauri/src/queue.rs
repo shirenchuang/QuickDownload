@@ -1718,6 +1718,7 @@ impl Queue {
         stamp: crate::automatic_transcription::SourceStamp,
         translation: &str,
         bilingual: bool,
+        embedded_track: Option<usize>,
         manual_job: Option<Uuid>,
     ) -> Result<PathBuf, String> {
         use crate::{automatic_transcription::SourceStamp, output_inventory};
@@ -1735,7 +1736,12 @@ impl Queue {
             .ok()
             .filter(|info| info.is_file())
             .and_then(|info| SourceStamp::from_metadata(&info));
-        if kind != output_inventory::ReviewKind::Subtitle
+        let expected = if embedded_track.is_some() {
+            output_inventory::ReviewKind::Media
+        } else {
+            output_inventory::ReviewKind::Subtitle
+        };
+        if kind != expected
             || current != original_path
             || current_stamp != Some(stamp)
         {
@@ -1747,6 +1753,10 @@ impl Queue {
             .and_then(|name| name.to_str())
             .ok_or("原字幕文件名无效。")?;
         let stem = crate::engine::safe_component(stem);
+        let stem = match embedded_track {
+            Some(index) => format!("{stem} - 字幕{:02}", index.saturating_add(1)),
+            None => stem,
+        };
         let label = if bilingual { "双语字幕" } else { "简体中文" };
         let save_error = "无法在原字幕所在文件夹保存译文。";
         let mut staged = tempfile::NamedTempFile::new_in(parent).map_err(|_| save_error)?;
@@ -1768,6 +1778,9 @@ impl Queue {
                         .map_or_else(|| name.clone(), |(folder, _)| format!("{folder}/{name}"));
                     if bilingual {
                         task.bilingual_subtitle_translations.insert(relative.clone());
+                    }
+                    if let Some(index) = embedded_track {
+                        task.subtitle_translation_tracks.insert(relative.clone(), index);
                     }
                     task.subtitle_translations
                         .insert(relative, source.to_owned());
@@ -3327,6 +3340,7 @@ fn new_task(
         subtitle_files: Vec::new(),
         subtitle_translations: BTreeMap::new(),
         bilingual_subtitle_translations: Default::default(),
+        subtitle_translation_tracks: Default::default(),
         transcription_files: Vec::new(),
         transcription_sources: BTreeMap::new(),
         automatic_transcription: None,
@@ -5696,7 +5710,7 @@ mod tests {
         let original = folder.join(existing);
         let stamp = SourceStamp::from_metadata(&original.metadata().unwrap()).unwrap();
         let saved = queue
-            .save_subtitle_translation(&task.id, existing, &original, stamp, translation, false, None)
+            .save_subtitle_translation(&task.id, existing, &original, stamp, translation, false, None, None)
             .unwrap();
         let discover = |bilingual| batch_media::discover_subtitles(&queue, vec![task.id.clone()], bilingual).unwrap();
         let names = discover(false)
@@ -5719,6 +5733,7 @@ mod tests {
                 .map(source)
                 .collect(),
             true,
+            None,
             None,
             &translator,
             cancel,
@@ -5750,7 +5765,7 @@ mod tests {
         let bilingual = Translator::for_test("http://127.0.0.1:0/chat/completions".into()).with_bilingual(true);
         let (_stop, cancel) = tokio::sync::watch::channel(false);
         let missing_bilingual = tauri::async_runtime::block_on(history::export(
-            &queue, vec![source(existing)], true, None, &bilingual, cancel, |_| {},
+            &queue, vec![source(existing)], true, None, None, &bilingual, cancel, |_| {},
         ));
         assert!(missing_bilingual.files.is_empty());
         assert!(missing_bilingual.results[0].error.as_deref().unwrap().contains("DeepSeek"));
@@ -5760,6 +5775,7 @@ mod tests {
             &queue,
             vec![source(existing), source(service_error)],
             true,
+            None,
             None,
             &translator,
             cancel,
@@ -5819,6 +5835,7 @@ mod tests {
             manual_transcription::Work::Translation {
                 skip_existing: true,
                 bilingual: false,
+                embedded_track: None,
             },
             vec![subtitle_source.clone()],
             &HashMap::new(),
@@ -5827,10 +5844,10 @@ mod tests {
         .unwrap();
         queue.save_manual_transcription_job(&job).unwrap();
         assert!(queue
-            .save_subtitle_translation(&id, name, &source, stamp, translated, false, Some(Uuid::new_v4()),)
+            .save_subtitle_translation(&id, name, &source, stamp, translated, false, None, Some(Uuid::new_v4()),)
             .is_err());
         let path = queue
-            .save_subtitle_translation(&id, name, &source, stamp, translated, false, Some(manual_id))
+            .save_subtitle_translation(&id, name, &source, stamp, translated, false, None, Some(manual_id))
             .unwrap();
         let result = path.file_name().unwrap().to_str().unwrap();
         assert_eq!(result, "example.en - 简体中文 (2).srt");
@@ -5840,7 +5857,7 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), translated);
         let bilingual = "1\n00:00:01,000 --> 00:00:02,000\n你好。\nHello.\n";
         let bilingual_path = queue
-            .save_subtitle_translation(&id, name, &source, stamp, bilingual, true, None)
+            .save_subtitle_translation(&id, name, &source, stamp, bilingual, true, None, None)
             .unwrap();
         assert_eq!(bilingual_path, root.path().join("example.en - 双语字幕.srt"));
         drop(queue);
@@ -5864,8 +5881,8 @@ mod tests {
         assert_eq!(translated_file["translationSource"], name);
         assert_eq!(translated_file["primary"], false);
         assert_eq!(output_inventory::file(&task, result).unwrap(), path);
-        assert_eq!(output_inventory::available_subtitle_translation(&task, name, false), Some(path));
-        assert_eq!(output_inventory::available_subtitle_translation(&task, name, true), Some(bilingual_path.clone()));
+        assert_eq!(output_inventory::available_subtitle_translation(&task, name, false, None), Some(path));
+        assert_eq!(output_inventory::available_subtitle_translation(&task, name, true, None), Some(bilingual_path.clone()));
         let bilingual_file = files.iter().find(|file| file["bilingualTranslation"] == true).unwrap();
         assert_eq!(bilingual_file["translationSource"], name);
         assert_eq!(fs::read_to_string(&bilingual_path).unwrap(), bilingual);
@@ -5873,7 +5890,7 @@ mod tests {
 
         fs::write(&source, "Modified subtitle").unwrap();
         assert!(queue
-            .save_subtitle_translation(&id, name, &source, stamp, translated, false, None)
+            .save_subtitle_translation(&id, name, &source, stamp, translated, false, None, None)
             .is_err());
         assert!(!root.path().join("example.en - 简体中文 (3).srt").exists());
     }
@@ -5921,6 +5938,7 @@ mod tests {
                     sources(),
                     true,
                     None,
+                    None,
                     &translator,
                     cancel.clone(),
                     |_| {},
@@ -5944,6 +5962,7 @@ mod tests {
                     sources(),
                     true,
                     None,
+                    None,
                     &unavailable,
                     cancel.clone(),
                     |_| {},
@@ -5952,6 +5971,172 @@ mod tests {
                 assert_eq!(reused.files, result.files);
             }
             assert_eq!(fs::read_to_string(folder.join(name)).unwrap(), original);
+        });
+    }
+
+    #[test]
+    #[ignore = "requires bundled media tools and the local translation fixture"]
+    fn translates_and_reopens_the_selected_embedded_subtitle_track() {
+        use crate::{
+            batch_media::Source,
+            batch_transcription::ManualJob,
+            output_inventory,
+            subtitle_translation::{history, Translator},
+        };
+
+        tauri::async_runtime::block_on(async {
+            let root = tempfile::tempdir().unwrap();
+            let resources = PathBuf::from(std::env::var_os("QD_TEST_RESOURCES").unwrap());
+            let tools = Tools::discover(&resources, root.path().join("cache"));
+            let (ffmpeg, _) = tools.ffmpeg_tools().unwrap();
+            let database = root.path().join("queue.sqlite3");
+            let settings = Settings {
+                destination: root.path().join("Downloads").to_string_lossy().into_owned(),
+                concurrency: 1,
+                connection: Default::default(),
+                transcription: Default::default(),
+                folder_by: Default::default(),
+            };
+            let queue = Queue::open(&database, settings.clone(), tools.clone()).unwrap();
+            queue.set_paused(true).unwrap();
+            queue.enqueue(vec![media(1)], options(Mode::Video)).unwrap();
+            let task = queue.snapshot().tasks[0].clone();
+            let directory = published_dir(&task);
+            fs::create_dir_all(&directory).unwrap();
+            let name = "采访.mkv";
+            let video = directory.join(name);
+            let first = root.path().join("first.srt");
+            let second = root.path().join("second.srt");
+            fs::write(&first, "1\n00:00:00,250 --> 00:00:01,000\n已经是中文。\n").unwrap();
+            fs::write(&second, "1\n00:00:01,150 --> 00:00:02,500\nHello.\n").unwrap();
+            let ffmpeg = std::process::Command::new(ffmpeg)
+                .args(["-v", "error", "-i"])
+                .arg(std::env::var_os("QD_TEST_FIXTURE_MEDIA").unwrap())
+                .arg("-i")
+                .arg(first)
+                .arg("-i")
+                .arg(second)
+                .args([
+                    "-map", "0:v:0", "-map", "1:s:0", "-map", "2:s:0", "-c", "copy",
+                ])
+                .arg(&video)
+                .output()
+                .unwrap();
+            assert!(
+                ffmpeg.status.success(),
+                "{}",
+                String::from_utf8_lossy(&ffmpeg.stderr)
+            );
+            let original = fs::read(&video).unwrap();
+            {
+                let mut runtime = queue.state.lock().unwrap();
+                let mut next = runtime.snapshot.clone();
+                let task = &mut next.tasks[0];
+                task.status = Status::Done;
+                task.media_files = vec![name.into()];
+                task.output_path = Some(directory.to_string_lossy().into_owned());
+                runtime.commit(next).unwrap();
+            }
+            let source = Source::History {
+                task_id: task.id.clone(),
+                name: name.into(),
+            };
+            let options = manual_transcription::Work::Translation {
+                skip_existing: false,
+                bilingual: true,
+                embedded_track: Some(2),
+            };
+            let job_id = Uuid::new_v4();
+            let job = manual_transcription::Job::new(
+                job_id,
+                options,
+                vec![source.clone()],
+                &HashMap::new(),
+                None,
+            )
+            .unwrap();
+            queue.save_manual_transcription_job(&job).unwrap();
+            drop(queue);
+
+            let queue = Queue::open(&database, settings, tools).unwrap();
+            let job = queue.resume_manual_transcription_job(job_id).unwrap();
+            assert!(matches!(
+                job.work,
+                manual_transcription::Work::Translation {
+                    bilingual: true,
+                    embedded_track: Some(2),
+                    ..
+                }
+            ));
+            let translator = Translator::for_test(
+                std::env::var("QD_TEST_BASE_URL").unwrap() + "/caption-fixture",
+            )
+            .with_bilingual(true);
+            let (_stop, cancel) = tokio::sync::watch::channel(false);
+            let stages = std::sync::Mutex::new(Vec::new());
+            let result = history::export(
+                &queue,
+                job.pending_sources(),
+                false,
+                Some(2),
+                Some(ManualJob {
+                    id: job_id,
+                    completed: 0,
+                }),
+                &translator,
+                cancel.clone(),
+                |progress| stages.lock().unwrap().push(progress.stage),
+            )
+            .await;
+            let output = directory.join("采访 - 字幕03 - 双语字幕.srt");
+            assert_eq!(
+                result.files.as_slice(),
+                std::slice::from_ref(&output),
+                "{:?}",
+                result.results[0].error
+            );
+            assert_eq!(
+                queue.manual_transcription_file(job_id, 0, 0).unwrap(),
+                output
+            );
+            assert_eq!(
+                fs::read_to_string(&output).unwrap(),
+                "1\n00:00:01,150 --> 00:00:02,500\n你好。\nHello.\n\n"
+            );
+            assert!(stages
+                .into_inner()
+                .unwrap()
+                .contains(&crate::batch_transcription::Stage::ExtractSubtitle));
+            let inventory = json!(output_inventory::inventory(
+                &queue.finished_task(&task.id).unwrap()
+            )
+            .unwrap());
+            let files = inventory["files"].as_array().unwrap();
+            assert_eq!(files.len(), 2);
+            let translated = files
+                .iter()
+                .find(|file| file["bilingualTranslation"] == true)
+                .unwrap();
+            assert_eq!(translated["translationSource"], name);
+            assert_eq!(translated["translationTrack"], 2);
+            let invalid = history::export(
+                &queue,
+                vec![source],
+                false,
+                Some(0),
+                None,
+                &translator,
+                cancel,
+                |_| {},
+            )
+            .await;
+            assert!(invalid.files.is_empty());
+            assert!(invalid.results[0]
+                .error
+                .as_deref()
+                .unwrap()
+                .contains("文字的字幕轨"));
+            assert_eq!(fs::read(&video).unwrap(), original);
         });
     }
 

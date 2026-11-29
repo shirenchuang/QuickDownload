@@ -1724,16 +1724,21 @@ pub async fn translate_history_subtitles(
     sources: Vec<batch_media::Source>,
     skip_existing: bool,
     bilingual: Option<bool>,
+    embedded_track: Option<usize>,
     job_id: Uuid,
     on_progress: Channel<batch_transcription::Progress>,
 ) -> Result<batch_transcription::Receipt, String> {
     crate::subtitle_translation::history::validate_sources(&sources)?;
+    if embedded_track.is_some() && sources.len() != 1 {
+        return Err("翻译内嵌字幕时请选择一个成品。".into());
+    }
     let (_reservation, cancel) = jobs.reserve(job_id, true)?;
     let job = ManualTranscriptionJob::new(
         job_id,
         ManualTranscriptionWork::Translation {
             skip_existing,
             bilingual: bilingual.unwrap_or(false),
+            embedded_track,
         },
         sources,
         &HashMap::new(),
@@ -1982,12 +1987,13 @@ async fn process_manual_transcription(
         Translator::new(key)
     };
     match job.work {
-        ManualTranscriptionWork::Translation { skip_existing, bilingual } => {
+        ManualTranscriptionWork::Translation { skip_existing, bilingual, embedded_track } => {
             let translator = translator(false).await?.with_bilingual(bilingual);
             Ok(history::export(
                 queue,
                 sources,
                 skip_existing,
+                embedded_track,
                 manual_job,
                 &translator,
                 cancel,
