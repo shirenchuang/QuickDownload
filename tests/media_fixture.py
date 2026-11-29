@@ -116,6 +116,7 @@ def smoke_media_files(root: Path, port: int, ffmpeg_program="ffmpeg") -> None:
         "@context": "https://schema.org",
         "@type": "VideoObject",
         "name": selection_title,
+        "description": "会话附注。[A&B] '课程' + 原始访谈\n这是完整说明。",
         "author": {"@type": "Organization", "name": 'Studio A & B "原声"'},
         "contentUrl": f"http://127.0.0.1:{port}/fixture.mp4?selection=1",
         "duration": "PT12S",
@@ -148,6 +149,25 @@ def smoke_media_files(root: Path, port: int, ffmpeg_program="ffmpeg") -> None:
         '</item></channel></rss>',
         encoding="utf-8",
     )
+    episodes = ['<?xml version="1.0" encoding="UTF-8"?>',
+                '<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">',
+                '<channel><title>QuickDownload subscription fixture</title>']
+    for index in range(1, 126):
+        title = {121: "访谈 较早", 122: "访谈 预告", 123: "访谈 短片",
+                 124: "访谈 未注明日期", 125: "访谈 正片"}.get(index, f"旧档案 {index}")
+        date = ("Sun, 21 May 2023 08:00:00 GMT" if index <= 121
+                else "Mon, 20 May 2024 08:00:00 GMT")
+        duration = 3 if index == 123 else 12
+        episodes.append(f"<item><title>{title}</title>")
+        if index != 124:
+            episodes.append(f"<pubDate>{date}</pubDate>")
+        if index == 125:
+            episodes.append("<itunes:explicit>true</itunes:explicit>")
+        episodes.extend((f"<itunes:duration>{duration}</itunes:duration>",
+                         f'<enclosure url="http://127.0.0.1:{port}/fixture.mp4?episode={index}" type="video/mp4"/>',
+                         "</item>"))
+    episodes.append("</channel></rss>")
+    (root / "subscription.xml").write_text("\n".join(episodes), encoding="utf-8")
 
 
 def media_files(root: Path, port: int) -> None:
@@ -299,25 +319,6 @@ def media_files(root: Path, port: int) -> None:
             f'<track kind="subtitles" src="{subtitle}" srclang="en" default></video>'
         )
     (root / "playlist.html").write_text("\n".join(playlist), encoding="utf-8")
-    episodes = ['<?xml version="1.0" encoding="UTF-8"?>',
-                '<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">',
-                '<channel><title>QuickDownload subscription fixture</title>']
-    for index in range(1, 126):
-        title = {121: "访谈 较早", 122: "访谈 预告", 123: "访谈 短片",
-                 124: "访谈 未注明日期", 125: "访谈 正片"}.get(index, f"旧档案 {index}")
-        date = ("Sun, 21 May 2023 08:00:00 GMT" if index <= 121
-                else "Mon, 20 May 2024 08:00:00 GMT")
-        duration = 3 if index == 123 else 12
-        episodes.append(f"<item><title>{title}</title>")
-        if index != 124:
-            episodes.append(f"<pubDate>{date}</pubDate>")
-        if index == 125:
-            episodes.append("<itunes:explicit>true</itunes:explicit>")
-        episodes.extend((f"<itunes:duration>{duration}</itunes:duration>",
-                         f'<enclosure url="http://127.0.0.1:{port}/fixture.mp4?episode={index}" type="video/mp4"/>',
-                         "</item>"))
-    episodes.append("</channel></rss>")
-    (root / "subscription.xml").write_text("\n".join(episodes), encoding="utf-8")
 
 
 class MediaRequestHandler(SimpleHTTPRequestHandler):

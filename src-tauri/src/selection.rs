@@ -37,6 +37,10 @@ pub struct SelectionRules {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub publisher_contains: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub description_contains: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description_excludes: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub live_filter: Option<LiveFilter>,
     #[serde(skip_serializing_if = "MissingMetadata::is_allow")]
     pub missing_metadata: MissingMetadata,
@@ -97,7 +101,7 @@ impl Rejection {
             Self::Metadata => "时长或播放量不符合下载筛选条件。",
             Self::MetadataAndRules => "媒体信息不符合时长、播放量或自定义表达式的筛选条件。",
             Self::Rules => "媒体信息未满足任何一条下载筛选表达式。",
-            Self::Content => "标题、发布者或直播状态不符合下载筛选条件。",
+            Self::Content => "标题、简介、发布者或直播状态不符合下载筛选条件。",
             Self::ContentAndRules => "媒体信息不符合内容筛选、数值范围或自定义表达式的组合条件。",
             Self::SourceMetadata => "互动量、来源标注许可或其他下载条件未通过筛选。",
             Self::SubtitleLanguage => "来源没有符合字幕语种优先级的可用字幕。",
@@ -119,11 +123,13 @@ impl SelectionRules {
         self.recent_days.is_some() || self.date_from.is_some() || self.date_through.is_some()
     }
 
-    fn content_terms(&self) -> [Option<&str>; 3] {
+    fn content_terms(&self) -> [Option<&str>; 5] {
         [
             &self.title_contains,
             &self.title_excludes,
             &self.publisher_contains,
+            &self.description_contains,
+            &self.description_excludes,
         ]
         .map(|term| term.as_deref())
     }
@@ -158,7 +164,7 @@ impl SelectionRules {
             .flatten()
             .any(invalid_keyword)
         {
-            return Err("标题和发布者关键词须为 80 字符以内的单行文字。".into());
+            return Err("标题、发布者和简介关键词须为 80 字符以内的单行文字。".into());
         }
         validate_range("时长", self.min_duration_seconds, self.max_duration_seconds)?;
         self.metadata.validate()?;
@@ -207,16 +213,21 @@ impl SelectionRules {
         )
         .collect();
         metadata.extend(self.metadata.conditions(missing));
-        let [include, exclude, publisher] = self.content_terms().map(|term| {
-            term.map(str::trim)
-                .filter(|term| !term.is_empty())
-                .map(literal_pattern)
-        });
-        if let Some(include) = include {
-            metadata.push(format!("title~='{include}'"));
-        }
-        if let Some(exclude) = exclude {
-            metadata.push(format!("title!~=?'{exclude}'"));
+        let [include, exclude, publisher, description, excluded_description] =
+            self.content_terms().map(|term| {
+                term.map(str::trim)
+                    .filter(|term| !term.is_empty())
+                    .map(literal_pattern)
+            });
+        for (field, comparison, term) in [
+            ("title", "~=", include),
+            ("title", "!~=?", exclude),
+            ("description", "~=", description),
+            ("description", "!~=?", excluded_description),
+        ] {
+            if let Some(term) = term {
+                metadata.push(format!("{field}{comparison}'{term}'"));
+            }
         }
         if let Some(live_filter) = self.live_filter {
             metadata.push(live_filter.condition().into());
@@ -346,6 +357,29 @@ mod tests {
             ..Default::default()
         };
         assert!(whitespace_only.is_empty() && whitespace_only.arguments().is_empty());
+    }
+
+    #[test]
+    fn description_filters_round_trip_and_escape_control_syntax() {
+        let value = serde_json::json!({
+            "descriptionContains": " [A&B] '课程' + ",
+            "descriptionExcludes": "预告"
+        });
+        let mut rules: SelectionRules = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&rules).unwrap(), value);
+        assert!(!rules.is_empty());
+        assert!(rules.validate().is_ok());
+        assert_eq!(
+            rules.arguments(),
+            [
+                r"--match-filters=description~='(?i)\x5bA\x26B\x5d \x27课程\x27 \x2b' & description!~=?'(?i)预告'"
+            ]
+        );
+        rules.description_excludes = Some("词\n语".into());
+        assert!(rules.validate().is_err());
+        rules.description_excludes = None;
+        rules.description_contains = Some("字".repeat(MAX_KEYWORD_LENGTH + 1));
+        assert!(rules.validate().is_err());
     }
 
     #[test]

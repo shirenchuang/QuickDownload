@@ -12,6 +12,8 @@ export type SelectionRules = PublicationDates & MediaMetadataRules & {
   titleContains?: string
   titleExcludes?: string
   publisherContains?: string
+  descriptionContains?: string
+  descriptionExcludes?: string
   liveFilter?: LiveFilter
   missingMetadata?: 'allow' | 'skip'
   filters?: string[]
@@ -20,11 +22,16 @@ export type SelectionRules = PublicationDates & MediaMetadataRules & {
 const maxFilters = 6
 const maxFilterLength = 240
 const maxTermLength = 80
-const keywordFields = [
+const titleAndPublisherFields = [
   { key: 'titleContains', label: '标题包含', example: '采访' },
   { key: 'titleExcludes', label: '标题不含', example: '预告' },
   { key: 'publisherContains', label: '发布者包含', example: '频道名称' },
 ] as const
+const descriptionFields = [
+  { key: 'descriptionContains', label: '简介包含', example: '完整课程' },
+  { key: 'descriptionExcludes', label: '简介不含', example: '预告' },
+] as const
+const keywordFields = [...titleAndPublisherFields, ...descriptionFields]
 const liveLabels: Record<LiveFilter, string> = {
   onDemand: '点播与回放',
   replay: '仅直播回放',
@@ -55,7 +62,7 @@ function selectionError(value: SelectionRules) {
     const term = value[key]
     if (term !== undefined && (typeof term !== 'string' || /\p{Cc}/u.test(term) ||
       [...(trimKeyword(term) ?? '')].length > maxTermLength)) {
-      return '标题和发布者关键词须为 80 字符以内的单行文字。'
+      return '标题、发布者和简介关键词须为 80 字符以内的单行文字。'
     }
   }
   if (value.liveFilter !== undefined &&
@@ -95,13 +102,16 @@ export function normalizedSelectionRules(value?: SelectionRules): SelectionRules
   const titleContains = trimKeyword(value.titleContains)
   const titleExcludes = trimKeyword(value.titleExcludes)
   const publisherContains = trimKeyword(value.publisherContains)
+  const descriptionContains = trimKeyword(value.descriptionContains)
+  const descriptionExcludes = trimKeyword(value.descriptionExcludes)
   const filters = [...new Set(value.filters?.map(filter => filter.trim()).filter(Boolean))].sort()
   const hasBounds = hasMetadataBounds(value)
   if (!dateFrom && !dateThrough && recentDays === undefined && maxAge === undefined && !hasBounds && !filters.length &&
-    !titleContains && !titleExcludes && !publisherContains && !liveFilter && !metadata.licenseContains) return undefined
+    !titleContains && !titleExcludes && !publisherContains && !descriptionContains && !descriptionExcludes &&
+    !liveFilter && !metadata.licenseContains) return undefined
   return {
     dateFrom, dateThrough, recentDays, maxAge, minDurationSeconds, maxDurationSeconds, ...metadata,
-    titleContains, titleExcludes, publisherContains, liveFilter,
+    titleContains, titleExcludes, publisherContains, descriptionContains, descriptionExcludes, liveFilter,
     missingMetadata: hasBounds && value.missingMetadata === 'skip' ? 'skip' : undefined,
     filters: filters.length ? filters : undefined,
   }
@@ -147,7 +157,7 @@ export function SelectionRulesPanel({ value = {}, onChange, disabled }: {
     <summary>下载筛选{active ? ' · 已启用' : ''}</summary>
     <fieldset disabled={disabled}>
       <div className="fields">
-        {keywordFields.map(({ key, label, example }) => <label key={key}>{label}
+        {titleAndPublisherFields.map(({ key, label, example }) => <label key={key}>{label}
           <input type="text" value={value[key] ?? ''} placeholder={example} maxLength={maxTermLength * 2}
             onChange={event => onChange({ ...value, [key]: event.currentTarget.value || undefined })} />
         </label>)}
@@ -160,8 +170,18 @@ export function SelectionRulesPanel({ value = {}, onChange, disabled }: {
           </select>
         </label>
       </div>
-      {keywordFields.some(({ key }) => trimKeyword(value[key])) &&
+      {titleAndPublisherFields.some(({ key }) => trimKeyword(value[key])) &&
         <p className="field-hint">关键词按原文字面匹配，忽略大小写。发布者可匹配上传者或频道名称。</p>}
+      <details className="metadata-rule-details">
+        <summary>简介关键词{descriptionFields.some(({ key }) => trimKeyword(value[key])) ? ' · 已启用' : ''}</summary>
+        <div className="fields">
+          {descriptionFields.map(({ key, label, example }) => <label key={key}>{label}
+            <input type="text" value={value[key] ?? ''} placeholder={example} maxLength={maxTermLength * 2}
+              onChange={event => onChange({ ...value, [key]: event.currentTarget.value || undefined })} />
+          </label>)}
+        </div>
+        <p className="field-hint">按字面匹配，忽略大小写。填写「简介包含」时，缺少简介的作品会跳过。</p>
+      </details>
       {value.liveFilter === 'onDemand' && <p className="field-hint">来源未标注直播状态时保留该条目。</p>}
       <PublicationDateFields value={value} rangeClass="fields" onChange={({ dateFrom, dateThrough, recentDays }) =>
         onChange({ ...value, dateFrom, dateThrough, recentDays })} />
