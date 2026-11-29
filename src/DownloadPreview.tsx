@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { open } from '@tauri-apps/plugin-dialog'
 import { api, mediaIdentity, message } from './api'
 import { fileTimeChoices, mediaFixupModes } from './advanced'
-import type { DownloadOptions, EnqueuePreferences, EnqueuePreview, MediaItem, PlannedVideoAudio, PlanExportFormat, PlanReviewRow, SimulatedPlanRow, SimulatedProcessingStep } from './api'
+import type { DownloadOptions, EnqueuePreferences, EnqueuePreview, MediaItem, PlanExportFormat, PlanReviewRow, SimulatedPlanRow, SimulatedProcessingStep } from './api'
 import { clipRanges } from './clips'
 import { retryDelayLabel } from './connection'
 import { formatClipTime } from './MediaDetails'
@@ -26,6 +26,7 @@ import { automaticTranscriptionOutputs, transcriptionOutputLanguage, transcripti
 import type { TranscriptionSettingsValue } from './transcription'
 import { automaticTranscriptionReady, useDeepSeekReadiness, useTranscriptionReadiness } from './useTranscriptionReadiness'
 import { TaskPages } from './TaskPages'
+import { trackDimensions, videoAudioLabels, videoAudioSummary } from './plan-media'
 import './download-preview.css'
 
 export type EnqueueDraft = { items: MediaItem[]; options: DownloadOptions; preferences: EnqueuePreferences; orderLabel?: string }
@@ -45,22 +46,6 @@ const planTrackLabel = {
   muxed: '自带声音',
   unknown: '轨道信息未知',
 } as const
-
-const videoAudioLabels: Record<PlannedVideoAudio, string> = {
-  source: '预计保留原音轨',
-  merge: '预计自动合并音轨',
-  silent: '预计无音轨',
-  unknown: '音轨待确认',
-}
-
-function videoAudioSummary(states?: PlannedVideoAudio[]) {
-  if (!states?.length) return
-  if (states.length === 1) return videoAudioLabels[states[0]]
-  if (states.includes('silent')) {
-    return states.includes('unknown') ? '部分成品预计无音轨，另有成品的音轨待确认' : '部分成品预计无音轨'
-  }
-  return states.includes('unknown') ? '部分成品的音轨待确认' : '预计各成品均含音轨'
-}
 
 const sidecarLabel = {
   subtitle: '字幕',
@@ -94,8 +79,7 @@ function normalizeSearch(text: string) {
 }
 
 function trackDescription(track: NonNullable<SimulatedPlanRow['tracks']>[number]) {
-  const resolution = track.height ? (track.width ? `${track.width}×${track.height}` : `${track.height}p`) : undefined
-  return [planTrackLabel[track.kind], resolution, track.dynamicRange, fpsLabel(track.fps), track.videoCodec,
+  return [planTrackLabel[track.kind], trackDimensions(track), track.dynamicRange, fpsLabel(track.fps), track.videoCodec,
     track.audioCodec, track.note, track.language, track.id].filter(Boolean).join(' · ')
 }
 
