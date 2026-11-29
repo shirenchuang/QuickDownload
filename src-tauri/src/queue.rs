@@ -5213,39 +5213,59 @@ mod tests {
         let queue = paused_queue(work.path());
         fs::create_dir_all(queue.settings().destination).unwrap();
         let mut item = media(1);
-        item.subtitles = ["en", "fr", "de"].into_iter().map(|language| Subtitle {
-            id: language.into(),
-            label: language.into(),
-            automatic: false,
-            formats: vec!["srt".into()],
-        }).collect();
-        queue.enqueue(vec![item.clone()], options(Mode::Video)).unwrap();
+        item.subtitles = ["en", "fr", "de"]
+            .into_iter()
+            .map(|language| Subtitle {
+                id: language.into(),
+                label: language.into(),
+                automatic: false,
+                formats: vec!["srt".into()],
+            })
+            .collect();
+        queue
+            .enqueue(vec![item.clone()], options(Mode::Video))
+            .unwrap();
         let source_id = {
             let mut runtime = queue.state.lock().unwrap();
             let mut next = runtime.snapshot.clone();
             let task = &mut next.tasks[0];
             task.status = Status::Done;
             task.missing_attachments = vec![
-                MissingAttachment::Subtitle, MissingAttachment::Cover, MissingAttachment::Description,
+                MissingAttachment::Subtitle,
+                MissingAttachment::Cover,
+                MissingAttachment::Description,
                 MissingAttachment::EmbeddedSubtitles,
             ];
-            task.missing_subtitle_tracks = ["en", "fr"].into_iter().map(|id| MissingSubtitleTrack {
-                id: id.into(), automatic: Some(false), file_only: false,
-            }).collect();
+            task.missing_subtitle_tracks = ["en", "fr"]
+                .into_iter()
+                .map(|id| MissingSubtitleTrack {
+                    id: id.into(),
+                    automatic: Some(false),
+                    file_only: false,
+                })
+                .collect();
             let id = task.id.clone();
             runtime.commit(next).unwrap();
             id
         };
         let add = |language: &str, cover, description| {
-            queue.enqueue_attachment_recovery(&source_id, item.clone(), DownloadOptions {
-                mode: Mode::Pack,
-                pack_video: false,
-                pack_subtitles: true,
-                pack_cover: cover,
-                pack_description: description,
-                subtitle_language: Some(language.into()),
-                ..Default::default()
-            }).unwrap().task_id.unwrap()
+            queue
+                .enqueue_attachment_recovery(
+                    &source_id,
+                    item.clone(),
+                    DownloadOptions {
+                        mode: Mode::Pack,
+                        pack_video: false,
+                        pack_subtitles: true,
+                        pack_cover: cover,
+                        pack_description: description,
+                        subtitle_language: Some(language.into()),
+                        ..Default::default()
+                    },
+                )
+                .unwrap()
+                .task_id
+                .unwrap()
         };
         let finish = |id: &str, names: &[&str]| {
             let mut runtime = queue.state.lock().unwrap();
@@ -5265,22 +5285,86 @@ mod tests {
         let german = add("de", false, false);
         let french = add("fr", false, true);
         finish(&german, &["课程.de.srt"]);
-        assert!(queue.attachment_recovery_status(&source_id).unwrap().complete.is_empty());
+        let unrelated = queue.attachment_recovery_status(&source_id).unwrap();
+        assert!(unrelated.complete.is_empty());
+        assert!(unrelated.files.is_empty());
         let english_dir = finish(&english, &["课程.en.srt", "课程.jpg"]);
         let partial = queue.attachment_recovery_status(&source_id).unwrap();
         assert_eq!(partial.complete, [MissingAttachment::Cover]);
         assert_eq!(partial.recovered_subtitle_tracks[0].id, "en");
         assert_eq!(partial.remaining_subtitle_tracks[0].id, "fr");
-        finish(&french, &["课程.fr.srt", "课程.description"]);
+        let listed_files = |status: AttachmentRecoveryStatus| {
+            serde_json::to_value(status).unwrap()["files"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|entry| {
+                    (
+                        entry["taskId"].as_str().unwrap().to_owned(),
+                        entry["file"]["name"].as_str().unwrap().to_owned(),
+                    )
+                })
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        assert_eq!(
+            listed_files(partial),
+            [
+                (english.clone(), "课程.en.srt".into()),
+                (english.clone(), "课程.jpg".into()),
+            ]
+            .into()
+        );
+        finish(
+            &french,
+            &["课程.fr.srt", "课程补充.fr.srt", "课程.description"],
+        );
 
         let settings = queue.settings();
         let tools = queue.tools.clone();
         drop(queue);
         let reopened = Queue::open(&work.path().join("queue.sqlite3"), settings, tools).unwrap();
         let done = reopened.attachment_recovery_status(&source_id).unwrap();
-        assert_eq!(done.complete, [MissingAttachment::Cover, MissingAttachment::Description, MissingAttachment::Subtitle]);
+        assert_eq!(done.complete.len(), 3);
+        assert!([
+            MissingAttachment::Cover,
+            MissingAttachment::Description,
+            MissingAttachment::Subtitle
+        ]
+        .iter()
+        .all(|kind| done.complete.contains(kind)));
         assert!(done.remaining_subtitle_tracks.is_empty());
-        assert_eq!(reopened.finished_task(&source_id).unwrap().missing_attachments.len(), 4);
+        assert_eq!(
+            listed_files(done),
+            [
+                (english.clone(), "课程.en.srt".into()),
+                (english.clone(), "课程.jpg".into()),
+                (french.clone(), "课程.fr.srt".into()),
+                (french.clone(), "课程补充.fr.srt".into()),
+                (french.clone(), "课程.description".into()),
+            ]
+            .into()
+        );
+        assert_eq!(
+            reopened
+                .finished_task(&source_id)
+                .unwrap()
+                .missing_attachments
+                .len(),
+            4
+        );
+        let english_task = reopened.finished_task(&english).unwrap();
+        assert_eq!(
+            crate::output_inventory::cover_file(&english_task, "课程.jpg").unwrap(),
+            english_dir.join("课程.jpg")
+        );
+        assert!(crate::output_inventory::cover_file(&english_task, "课程.en.srt").is_err());
+        let french_task = reopened.finished_task(&french).unwrap();
+        assert!(matches!(
+            crate::output_inventory::review_file(&french_task, "课程.description")
+                .unwrap()
+                .1,
+            crate::output_inventory::ReviewKind::Description
+        ));
 
         fs::remove_file(english_dir.join("课程.en.srt")).unwrap();
         fs::remove_file(english_dir.join("课程.jpg")).unwrap();
@@ -5288,6 +5372,8 @@ mod tests {
         assert_eq!(moved.complete, [MissingAttachment::Description]);
         assert_eq!(moved.remaining_subtitle_tracks[0].id, "en");
         assert_eq!(moved.recovered_subtitle_tracks[0].id, "fr");
+        assert!(listed_files(moved).iter().all(|(id, _)| id == &french));
+        assert!(crate::output_inventory::cover_file(&english_task, "课程.jpg").is_err());
     }
 
     #[test]

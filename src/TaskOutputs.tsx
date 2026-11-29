@@ -135,7 +135,7 @@ function translationOrigin(file: OutputFile) {
     `原视频 · ${file.translationSource} · 第 ${file.translationTrack + 1} 轨`
 }
 
-function FileRow({ file, disabled, showTime, showPrimary, onLocate, onReview, onPlay }: {
+function FileRow({ file, disabled, showTime, showPrimary, onLocate, onReview, onPlay, onOpenCover }: {
   file: OutputFile
   disabled: boolean
   showTime: boolean
@@ -143,6 +143,7 @@ function FileRow({ file, disabled, showTime, showPrimary, onLocate, onReview, on
   onLocate: () => void
   onReview: (button: HTMLButtonElement) => void
   onPlay: () => void
+  onOpenCover?: () => void
 }) {
   const { label, icon } = kinds[file.kind]
   const extension = file.kind === 'subtitle' || file.kind === 'audio' ? extensionOf(file.name) : undefined
@@ -156,7 +157,7 @@ function FileRow({ file, disabled, showTime, showPrimary, onLocate, onReview, on
     <div className="output-file-info">
       <strong title={file.name}>{filename}</strong>
       <small>{(file.translationSource ? translationLabel : transcriptionLabel(file)) ?? (file.editingSource ? '转换前媒体' : file.sourceTrack ?
-        (file.kind === 'audio' ? '原始音轨' : '原始画面轨') : label)}{extension && ' · ' + extension} · {formatSize(file.bytes)}
+        (file.kind === 'audio' ? '原始音轨' : '原始画面轨') : file.review === 'description' ? '简介' : label)}{extension && ' · ' + extension} · {formatSize(file.bytes)}
         {file.videoAudioTracks !== undefined && <> · <span className={file.videoAudioTracks === 0 ? 'task-media-warning' : undefined}>
           {file.videoAudioTracks === 0 ? '无音轨' : `${file.videoAudioTracks} 条音轨`}
         </span></>}{showPrimary && file.primary && ' · 主成品'}</small>
@@ -170,6 +171,8 @@ function FileRow({ file, disabled, showTime, showPrimary, onLocate, onReview, on
       {review && <button className="secondary-button" type="button"
         aria-label={(subtitleVideo ? '查看字幕与规格 ' : review.aria) + file.name} disabled={disabled}
         onClick={event => onReview(event.currentTarget)}>{subtitleVideo ? '字幕与规格' : review.action}</button>}
+      {file.kind === 'cover' && onOpenCover && <button type="button" className="secondary-button"
+        aria-label={'打开封面 ' + file.name} disabled={disabled} onClick={onOpenCover}>打开</button>}
       <button className="secondary-button" type="button" aria-label={'定位 ' + file.name} disabled={disabled} onClick={onLocate}>
         <Icon name="folder" tiny />定位
       </button>
@@ -359,8 +362,8 @@ export function TaskOutputs({ task, chooseFile, captionView, transcription, onTr
   const [loading, setLoading] = useState(true)
   const [working, setWorking] = useState(false)
   const [error, setError] = useState('')
-  const [reviewing, setReviewing] = useState<OutputFile | null>(null)
-  const [compatibility, setCompatibility] = useState<PlaybackCompatibility>()
+  const [reviewing, setReviewing] = useState<{ file: OutputFile; id: string; item: MediaItem } | null>(null)
+  const [compatibility, setCompatibility] = useState<{ id: string; source: PlaybackCompatibility }>()
   const [exporting, setExporting] = useState(false)
   const [showRelink, setShowRelink] = useState(false)
   const [relinking, setRelinking] = useState(false)
@@ -420,9 +423,9 @@ export function TaskOutputs({ task, chooseFile, captionView, transcription, onTr
     }
   }
 
-  async function play(name: string) {
-    const outcome = await api.openTaskMedia(task.id, name)
-    if (outcome.kind === 'compatibility') setCompatibility(outcome)
+  async function play(name: string, id = task.id) {
+    const outcome = await api.openTaskMedia(id, name)
+    if (outcome.kind === 'compatibility') setCompatibility({ id, source: outcome })
   }
 
   const versionTitle = captionView && captionVersionTitles[captionView]
@@ -455,11 +458,12 @@ export function TaskOutputs({ task, chooseFile, captionView, transcription, onTr
   const showDownloadHistory = downloadHistory && !chooseFile && !captionView
   const inputs = task.batchMerge?.inputs
 
-  return <><Modal title={reviewing?.review ? reviews[reviewing.review].title : versionTitle ?? (chooseFile ? '选择播放文件' : '成品文件')}
+  return <><Modal title={reviewing?.file.review ? reviews[reviewing.file.review].title : versionTitle ?? (chooseFile ? '选择播放文件' : '成品文件')}
     className="task-output-dialog" onClose={onClose} closeDisabled={locked || relinking}>
-    {reviewing && <ReviewContents key={reviewing.name} file={reviewing} taskId={task.id} item={task.item} onBack={() => setReviewing(null)}
+    {reviewing && <ReviewContents key={JSON.stringify([reviewing.id, reviewing.file.name])}
+      file={reviewing.file} taskId={reviewing.id} item={reviewing.item} onBack={() => setReviewing(null)}
       locked={locked} transcription={transcription} onTranscriptionConfigured={onTranscriptionConfigured}
-      onExporting={setExporting} onPlay={play} />}
+      onExporting={setExporting} onPlay={name => play(name, reviewing.id)} />}
     <div hidden={reviewing !== null}>
       <p className="detail-name">{task.item.title}</p>
       {task.skippedFragments && <p className="output-notice">{task.batchMerge
@@ -468,6 +472,20 @@ export function TaskOutputs({ task, chooseFile, captionView, transcription, onTr
       {!!task.mediaIssues?.length && <p className="output-notice">媒体兼容性提示 · {task.mediaIssues.map(issue => compatibilityIssues[issue]).join('；')}</p>}
       {recovered.length > 0 ? <>
         <p className="output-recovered" role="status">已补齐{describeAttachments(recovered, recovery?.recoveredSubtitleTracks)}。</p>
+        {!!recovery?.files?.length && <div className="output-list output-section recovered-output-list" aria-busy={working}>
+          <ul aria-label="已补下载的文件">
+            {recovery.files.map(({ taskId, file }) => <FileRow key={JSON.stringify([taskId, file.name])}
+              file={file} disabled={working || relinking || locked} showTime={false} showPrimary={false}
+              onPlay={() => void runFileAction(() => play(file.name, taskId))}
+              onOpenCover={() => void runFileAction(() => api.openTaskCover(taskId, file.name))}
+              onLocate={() => void runFileAction(() => api.revealTaskFile(taskId, file.name))}
+              onReview={button => {
+                reviewOrigin.current = button
+                const item = downloadHistory?.tasks.find(candidate => candidate.id === taskId)?.item ?? task.item
+                setReviewing({ file, id: taskId, item })
+              }} />)}
+          </ul>
+        </div>}
         {remaining.length > 0 && <p className="output-notice">仍缺{remainingDescription}。</p>}
       </> : attachments.length > 0 && <p className="output-notice">
         {missingAttachmentNotice(attachments, task.missingSubtitleTracks)}。
@@ -490,9 +508,10 @@ export function TaskOutputs({ task, chooseFile, captionView, transcription, onTr
             {section.files.map(file => <FileRow key={file.name} file={file} disabled={working || loading || relinking}
               showTime={Boolean(task.options.advanced?.fileTime)} showPrimary={!showSections}
               onPlay={() => void runFileAction(() => play(file.name))}
+              onOpenCover={() => void runFileAction(() => api.openTaskCover(task.id, file.name))}
               onLocate={() => void runFileAction(() => api.revealTaskFile(task.id, file.name))} onReview={button => {
                 reviewOrigin.current = button
-                setReviewing(file)
+                setReviewing({ file, id: task.id, item: task.item })
               }} />)}
           </ul>
         </section>)}
@@ -520,7 +539,7 @@ export function TaskOutputs({ task, chooseFile, captionView, transcription, onTr
       </div>
     </div>
   </Modal>
-    {compatibility && <PlaybackCompatibilityDialog taskId={task.id} source={compatibility} onClose={() => setCompatibility(undefined)} />}
+    {compatibility && <PlaybackCompatibilityDialog taskId={compatibility.id} source={compatibility.source} onClose={() => setCompatibility(undefined)} />}
     {recoveringAttachments && downloadHistory && <RecoverDownloadAttachments task={recoveryTask}
       onClose={() => setRecoveringAttachments(false)} onAdded={result => {
         downloadHistory.onPlanAdded(result, false)

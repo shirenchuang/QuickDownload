@@ -11,7 +11,17 @@ use crate::{
     output_inventory,
 };
 use serde::Serialize;
-use std::path::Path;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RecoveredAttachmentFile {
+    task_id: String,
+    file: output_inventory::OutputFile,
+}
 
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -19,6 +29,7 @@ pub(crate) struct AttachmentRecoveryStatus {
     pub(crate) complete: Vec<MissingAttachment>,
     pub(crate) recovered_subtitle_tracks: Vec<MissingSubtitleTrack>,
     pub(crate) remaining_subtitle_tracks: Vec<MissingSubtitleTrack>,
+    pub(crate) files: Vec<RecoveredAttachmentFile>,
 }
 
 fn same_subtitle_timeline(left: &DownloadOptions, right: &DownloadOptions) -> bool {
@@ -44,7 +55,7 @@ fn recovered_subtitle_choices(
     source: &Task,
     tracks: &[Subtitle],
     status: &mut AttachmentRecoveryStatus,
-) {
+) -> BTreeSet<usize> {
     let selection = source.options.subtitle_selection();
     let mut requested = source.missing_subtitle_tracks.clone();
     if requested.is_empty()
@@ -76,13 +87,26 @@ fn recovered_subtitle_choices(
         };
         if selected.len() >= required {
             status.complete.push(MissingAttachment::Subtitle);
+            if selection == SubtitleSelection::Preferred {
+                return (0..tracks.len()).collect();
+            }
+            return tracks
+                .iter()
+                .enumerate()
+                .filter(|(_, track)| {
+                    selected
+                        .iter()
+                        .any(|selected| std::ptr::eq(*selected, *track))
+                })
+                .map(|(index, _)| index)
+                .collect();
         }
-        return;
+        return BTreeSet::new();
     }
     let mut order = (0..requested.len()).collect::<Vec<_>>();
     order.sort_by_key(|&index| std::cmp::Reverse(requested[index].id.len()));
     let mut matched = vec![false; requested.len()];
-    let mut used = std::collections::BTreeSet::new();
+    let mut used = BTreeSet::new();
     for index in order {
         let requested = &requested[index];
         if let Some((track_index, _)) = tracks.iter().enumerate().find(|(track_index, track)| {
@@ -122,6 +146,7 @@ fn recovered_subtitle_choices(
     if status.remaining_subtitle_tracks.is_empty() {
         status.complete.push(MissingAttachment::Subtitle);
     }
+    used
 }
 
 pub(super) fn same_source(original: &MediaItem, item: &MediaItem) -> bool {
@@ -142,7 +167,7 @@ impl Queue {
         &self,
         source_id: &str,
     ) -> Result<AttachmentRecoveryStatus, String> {
-        let (source, recoveries) = {
+        let (source, mut recoveries) = {
             let runtime = self.state.lock().expect("queue lock");
             let tasks = &runtime.snapshot.tasks;
             let source = tasks
@@ -163,21 +188,34 @@ impl Queue {
                 .collect::<Vec<_>>();
             (source.clone(), recoveries)
         };
+        recoveries.reverse();
+        recoveries.sort_by_key(|task| std::cmp::Reverse(task.completed_at));
         let mut status = AttachmentRecoveryStatus::default();
         let needs_subtitles = source
             .missing_attachments
             .contains(&MissingAttachment::Subtitle);
-        let mut subtitles = Vec::<Subtitle>::new();
+        let mut subtitles =
+            BTreeMap::<(String, bool), (Subtitle, Vec<RecoveredAttachmentFile>)>::new();
         for recovery in recoveries {
             let Ok(inventory) = output_inventory::inventory(&recovery) else {
                 continue;
             };
             for attachment in [MissingAttachment::Cover, MissingAttachment::Description] {
-                if source.missing_attachments.contains(&attachment)
-                    && !status.complete.contains(&attachment)
-                    && inventory.has_saved_attachment(&recovery, attachment)
+                if !source.missing_attachments.contains(&attachment)
+                    || status.complete.contains(&attachment)
                 {
+                    continue;
+                }
+                let files = inventory
+                    .saved_attachment_files(&recovery, attachment)
+                    .map(|file| RecoveredAttachmentFile {
+                        task_id: recovery.id.clone(),
+                        file: file.clone(),
+                    })
+                    .collect::<Vec<_>>();
+                if !files.is_empty() {
                     status.complete.push(attachment);
+                    status.files.extend(files);
                 }
             }
             if needs_subtitles
@@ -188,17 +226,29 @@ impl Queue {
                 && source.options.subtitle_format == recovery.options.subtitle_format
                 && same_subtitle_timeline(&source.options, &recovery.options)
             {
-                for track in inventory.saved_source_subtitles(&recovery) {
-                    if !subtitles.iter().any(|existing| {
-                        existing.id == track.id && existing.automatic == track.automatic
-                    }) {
-                        subtitles.push(track);
+                for (track, file) in inventory.saved_source_subtitles(&recovery) {
+                    let (_, files) = subtitles
+                        .entry((track.id.clone(), track.automatic))
+                        .or_insert_with(|| (track.clone(), Vec::new()));
+                    if files.first().is_none_or(|file| file.task_id == recovery.id) {
+                        files.push(RecoveredAttachmentFile {
+                            task_id: recovery.id.clone(),
+                            file: file.clone(),
+                        });
                     }
                 }
             }
         }
         if needs_subtitles {
-            recovered_subtitle_choices(&source, &subtitles, &mut status);
+            let (tracks, files): (Vec<_>, Vec<_>) = subtitles.into_values().unzip();
+            let matched = recovered_subtitle_choices(&source, &tracks, &mut status);
+            status.files.extend(
+                files
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(index, _)| matched.contains(index))
+                    .flat_map(|(_, files)| files),
+            );
         }
         Ok(status)
     }

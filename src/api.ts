@@ -208,6 +208,7 @@ export type AttachmentRecoveryStatus = {
   complete: MissingAttachment[]
   recoveredSubtitleTracks: MissingSubtitleTrack[]
   remainingSubtitleTracks: MissingSubtitleTrack[]
+  files: { taskId: string; file: OutputFile }[]
 }
 
 export type Task = {
@@ -887,6 +888,7 @@ export const api = {
   previewHistoryRelink: (ids: string[], single: boolean) => invoke<HistoryRelinkPlan | null>('preview_history_relink', { ids, single }),
   confirmHistoryRelink: (token: string, ids: string[]) => invoke<HistoryRelinkReceipt>('confirm_history_relink', { token, ids }),
   revealTaskFile: (id: string, name: string) => invoke<void>('reveal_task_file', { id, name }),
+  openTaskCover: (id: string, name: string) => invoke<void>('open_task_cover', { id, name }),
   reviewTaskOutput: (id: string, name: string) => invoke<OutputReview>('review_task_output', { id, name }),
   previewEmbeddedSubtitle: (id: string, name: string, track: number) =>
     invoke<OutputSubtitleReview & { selection: PreviewedSubtitleTrack }>('preview_embedded_subtitle', { id, name, track }),
