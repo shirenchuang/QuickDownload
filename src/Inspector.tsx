@@ -950,15 +950,18 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
   function videoSoundNote(states?: PlannedVideoAudio[]) {
     const confirmed = videoAudioSummary(states)
     const warning = confirmed ? states?.includes('silent') : videoSummary.warning
-    return <p className="output-note" role="status" data-warning={warning}>
-      <Icon name={warning ? 'alert' : 'audio'} tiny />
-      <span>{confirmed ?? videoSummary.sound}</span>
+    return <div className="video-sound-result">
+      <p role="status" data-warning={warning}>
+        <Icon name={warning ? 'alert' : 'audio'} tiny />
+        <strong>声音</strong>
+        <span>{confirmed ?? videoSummary.sound}</span>
+      </p>
       {manualVideo && <button type="button" ref={automaticTrackControl} className="media-link-button" onClick={restoreAutomaticTracks}>改用自动选轨</button>}
       {higherSoundQuality !== undefined && <button type="button" ref={higherQualityControl} className="media-link-button" disabled={enqueueing}
         onClick={() => useQuality(higherSoundQuality, options.qualityBasis)}>改用有声画质（{qualityLabel(higherSoundQuality, shortEdge ? undefined : items[0])}）</button>}
       {videoSummary.audioOnly &&
         <button type="button" className="media-link-button" onClick={() => assign('mode', 'audio')}>改为下载音频</button>}
-    </p>
+    </div>
   }
   const subtitlePicker = choosingSubtitles && (hasSubtitles || options.subtitleLanguage || options.subtitlePreference || Boolean(options.subtitleTracks?.length))
     ? <SubtitlePicker items={selected} options={options} disabled={enqueueing}
@@ -1068,9 +1071,10 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
               }}>
               {qualityChoices.map(choice => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
             </SelectField>}
-            <SelectField label="文件格式" value={options.container} onChange={value => assign('container', value as DownloadOptions['container'])}>
-              <option value="mp4">MP4</option><option value="mkv">MKV</option><option value="webm">WebM</option>
-              <option value="mov">ProRes MOV</option><option value="original">随来源</option>
+            <SelectField label="文件格式" value={options.container} disabled={enqueueing}
+              onChange={value => assign('container', value as DownloadOptions['container'])}>
+              <option value="mp4">MP4 · 常用</option><option value="mkv">MKV · 多轨</option><option value="webm">WebM</option>
+              <option value="mov">ProRes MOV · 剪辑</option><option value="original">随来源</option>
             </SelectField>
           </div>}
           {options.mode === 'audio' && <div className="fields primary-download-fields">{audioFormatField}</div>}
@@ -1115,7 +1119,6 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
         <details className="download-more" open={moreSettingsOpen} onToggle={event => setMoreSettingsOpen(event.currentTarget.open)}>
           <summary><Icon name="settings" />更多设置<Icon name="chevron" tiny /></summary>
           <div className="inspector-fields">
-            {single && !coverOnly && previewButton}
             {single && <>
               {!coverOnly && <MediaDetails item={items[0]} activeSelector={advanced?.formatSelector ?? null}
                 activeMultistreams={advanced?.audioMultistreams === true} activeMode={target.kind}
@@ -1456,7 +1459,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
             if (draft) planEdit.onApply(draft)
           }}><Icon name="list" />应用并预览</button>
         </div> : <div className="inspector-download-actions">
-          {(!single || coverOnly) && previewButton}
+          {previewButton}
           {recovery && <button className="secondary-button" type="button" disabled={enqueueing}
             onClick={recovery.onCancel}>取消编辑</button>}
           <button className="primary-button" type="button" disabled={!canEnqueue} onClick={() => {

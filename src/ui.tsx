@@ -137,11 +137,16 @@ function SourceImageAttempts({ urls, alt = '', recover = false, lazy = false, fa
 }
 
 export function MediaThumbnail({ item, preview = false }: { item: MediaItem; preview?: boolean }) {
-  return <SourceImage address={item.thumbnail} alternatives={preview ? item.thumbnailAlternatives : undefined}
+  const [retry, setRetry] = useState(0)
+  return <SourceImage key={retry} address={item.thumbnail} alternatives={preview ? item.thumbnailAlternatives : undefined}
     alt={preview ? '作品封面' : ''} recover={preview}
-    fallback={reason => <div className="media-fallback"><Icon name="video" />
-      {preview && <span>{reason === 'missing' ? '来源未提供封面' : reason === 'loading' ? '正在加载封面…' : '封面暂时无法加载'}</span>}
-    </div>} />
+    fallback={reason => preview && reason === 'failed' ?
+      <div className="media-fallback cover-load-failed">
+        <span>封面暂时无法加载</span>
+        <button className="media-link-button" type="button" onClick={() => setRetry(previous => previous + 1)}>重载封面</button>
+      </div> : <div className="media-fallback"><Icon name="video" />
+        {preview && <span>{reason === 'missing' ? '来源未提供封面' : '正在加载封面…'}</span>}
+      </div>} />
 }
 
 export function Platform({ source }: { source: string }) {
