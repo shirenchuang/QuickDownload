@@ -1316,6 +1316,7 @@ export function App() {
     transcriptionAvailable: desktop && Boolean(snapshot),
     onTranscriptionConfigured: transcriptionInstalled,
     onPlayError: (error: string) => notify(error, true),
+    repeatDownload: { editorContext: downloadEditorContext, onPlanAdded: planAdded },
   }
   const batchResultsButton = <button className="secondary-button" type="button" disabled={!snapshot} aria-haspopup="dialog"
     onClick={() => setBatchResultsOpen(true)}><Icon name="list" />批次结果</button>

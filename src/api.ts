@@ -785,7 +785,7 @@ export const api = {
   storeDownloadDraft: (payload: string | null) => invoke<void>('store_download_draft', { payload }),
   enqueue: (items: MediaItem[], options: DownloadOptions, preferences?: EnqueuePreferences & { allowDuplicate?: true }) =>
     invoke<EnqueueResult>('enqueue', { items, options, ...preferences }),
-  previewEnqueue: (items: MediaItem[], options: DownloadOptions, preferences: EnqueuePreferences) =>
+  previewEnqueue: (items: MediaItem[], options: DownloadOptions, preferences: EnqueuePreferences & { allowDuplicate?: true }) =>
     invoke<EnqueuePreview>('preview_enqueue', { items, options, ...preferences }),
   checkLibraryMatches: (items: MediaItem[], kind: LibraryMediaKind) =>
     invoke<LibraryMatch[]>('check_library_matches', { kind, items: items.map(item => ({

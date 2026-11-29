@@ -8,6 +8,7 @@ import { describeContent } from './download-content'
 import { HistoryExport } from './HistoryExport'
 import { displaySchedule, EditSchedule } from './SchedulePicker'
 import { TaskOutputs } from './TaskOutputs'
+import type { RepeatDownloadContext } from './TaskOutputs'
 import { PlaybackCompatibilityDialog } from './ConvertHistoryVideo'
 import { RelinkOutputs } from './RelinkOutputs'
 import { TaskPages } from './TaskPages'
@@ -74,6 +75,7 @@ type CompletionProps = {
   transcriptionAvailable: boolean
   onTranscriptionConfigured: (settings: TranscriptionSettingsValue) => void
   onPlayError: (error: string) => void
+  repeatDownload?: RepeatDownloadContext
 }
 
 export function batchPauseReason(batch: DownloadBatch) {
@@ -413,7 +415,7 @@ export function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, o
 }
 
 function useCompletionActions(props: Props, options: CompletionProps, media: Task[]) {
-  const { transcription, transcriptionAvailable, onTranscriptionConfigured, onPlayError } = options
+  const { transcription, transcriptionAvailable, onTranscriptionConfigured, onPlayError, repeatDownload } = options
   const [inspecting, setInspecting] = useState<{ task: Task; chooseFile?: boolean; transcriptionOnly?: boolean } | null>(null)
   const [opening, setOpening] = useState<string | null>(null)
   const [compatibility, setCompatibility] = useState<{ taskId: string; source: PlaybackCompatibility }>()
@@ -476,7 +478,7 @@ function useCompletionActions(props: Props, options: CompletionProps, media: Tas
   const dialogs = <>
     {compatibility && <PlaybackCompatibilityDialog {...compatibility} onClose={() => setCompatibility(undefined)} />}
     {inspecting && inspectedTask && <TaskOutputs key={inspectedTask.id} task={inspectedTask} chooseFile={inspecting.chooseFile} transcriptionOnly={inspecting.transcriptionOnly}
-      transcription={transcription} onTranscriptionConfigured={onTranscriptionConfigured} onClose={() => setInspecting(null)} />}
+      transcription={transcription} onTranscriptionConfigured={onTranscriptionConfigured} onClose={() => setInspecting(null)} repeatDownload={repeatDownload} />}
     {transcribing && <Suspense fallback={<p className="sr-only" role="status">正在打开转写工具…</p>}>
       <BatchTranscriptionDialog tasks={media} settings={transcription}
         historyTask={transcribing.task} title={transcribing.task ? '转写下载成品' : undefined}
@@ -487,10 +489,10 @@ function useCompletionActions(props: Props, options: CompletionProps, media: Tas
   return { renderTask, dialogs, showAutomatic: background.showAutomatic, openBatchTranscription: () => setTranscribing({}) }
 }
 
-export function LibraryTaskDialog({ task, transcription, onTranscriptionConfigured, onClose, children }:
-  Pick<CompletionProps, 'transcription' | 'onTranscriptionConfigured'> & { task?: Task; onClose: () => void; children?: ReactNode }) {
+export function LibraryTaskDialog({ task, transcription, onTranscriptionConfigured, onClose, children, repeatDownload }:
+  Pick<CompletionProps, 'transcription' | 'onTranscriptionConfigured' | 'repeatDownload'> & { task?: Task; onClose: () => void; children?: ReactNode }) {
   if (task?.status === 'done') return <TaskOutputs key={task.id} task={task} transcription={transcription}
-    onTranscriptionConfigured={onTranscriptionConfigured} onClose={onClose} />
+    onTranscriptionConfigured={onTranscriptionConfigured} onClose={onClose} repeatDownload={repeatDownload} />
   return <Modal title="下载任务" className="library-task-dialog" onClose={onClose}>
     {task ? children : <p className="field-hint" role="status">此任务已从队列或历史记录移除。请重新核对下载记录。</p>}
   </Modal>
@@ -498,7 +500,7 @@ export function LibraryTaskDialog({ task, transcription, onTranscriptionConfigur
 
 export function Queue({ filter, onFilter, query, onQuery, searchRef, onReschedule, downloadBatches, onResumeBatch, batchScope, onBatchScope, intakeActive, queuePaused,
   subscriptionId, libraryTaskId, onCloseLibraryTask, onApplySelection, onApplyGuidedRetries, selectionLocked, onMoveTasks, onPendingUpdated, presets,
-  transcription, transcriptionAvailable, onTranscriptionConfigured, onPlayError, ...props }:
+  transcription, transcriptionAvailable, onTranscriptionConfigured, onPlayError, repeatDownload, ...props }:
   Props & SearchProps & CompletionProps & { filter: Filter; onFilter: (filter: Filter) => void; onReschedule: (id: string, at: number) => Promise<void>
     downloadBatches?: Record<string, DownloadBatch>; onResumeBatch: (id: string) => Promise<void>
     batchScope?: string; onBatchScope: (id?: string) => void;
@@ -547,7 +549,7 @@ export function Queue({ filter, onFilter, query, onQuery, searchRef, onReschedul
       (!scopedBatch || task.batchId === batchScope) && belongsToSubscription(task, subscriptionId) && matches(task)))
   }, [props.tasks, scopedBatch, batchScope, subscriptionId, query])
   const completion = useCompletionActions(props, {
-    transcription, transcriptionAvailable, onTranscriptionConfigured, onPlayError,
+    transcription, transcriptionAvailable, onTranscriptionConfigured, onPlayError, repeatDownload,
   }, [])
   const recent = filter === 'all' ? completed[0] : undefined
   const visiblePausedBatches = pausedBatches.filter(({ id }) =>
@@ -733,7 +735,7 @@ export function Queue({ filter, onFilter, query, onQuery, searchRef, onReschedul
         subscriptionId ? '此订阅暂无排队任务。' : <TaskEmpty view="queue" intakeActive={intakeActive} /> : '这个筛选下没有任务。'}
       renderTask={task => renderQueuedTask(task)} />}
     {libraryTaskId && <LibraryTaskDialog task={matchedTask} transcription={transcription}
-      onTranscriptionConfigured={onTranscriptionConfigured} onClose={onCloseLibraryTask}>
+      onTranscriptionConfigured={onTranscriptionConfigured} onClose={onCloseLibraryTask} repeatDownload={repeatDownload}>
         {matchedTask && matchedTask.status !== 'done' && <div className="task-list" data-populated="true">
           {renderQueuedTask(matchedTask, true)}
         </div>}
@@ -772,7 +774,7 @@ const transcriptionFilters = {
 type TranscriptionFilter = keyof typeof transcriptionFilters
 
 export function History({ query, onQuery, searchRef, onExported, onPlayError, transcription, transcriptionAvailable,
-  onTranscriptionConfigured, subscriptionScoped, batchScoped, ...props }: Props & SearchProps & CompletionProps & {
+  onTranscriptionConfigured, subscriptionScoped, batchScoped, repeatDownload, ...props }: Props & SearchProps & CompletionProps & {
   onExported: (count: number) => void
   subscriptionScoped?: boolean
   batchScoped?: boolean
@@ -807,7 +809,7 @@ export function History({ query, onQuery, searchRef, onExported, onPlayError, tr
   const media = useMemo(() => complete.filter(isTranscribableTask), [complete])
 
   const completion = useCompletionActions(props, {
-    transcription, transcriptionAvailable, onTranscriptionConfigured, onPlayError,
+    transcription, transcriptionAvailable, onTranscriptionConfigured, onPlayError, repeatDownload,
   }, media)
 
   return (

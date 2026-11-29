@@ -160,6 +160,7 @@ export type DownloadEditorContext = Pick<Props, 'defaultDestination' | 'folderBy
 
 type PlanEdit = {
   draft: EnqueueDraft
+  fromHistory?: boolean
   unchecked?: ReadonlySet<string>
   focus?: 'audio' | 'transcription'
   onApply: (draft: EnqueueDraft) => void
@@ -193,15 +194,15 @@ export function Inspector(props: Props & { onCollapse?: () => void }) {
   )
 }
 
-export function DownloadPlanEditor({ context, draft, unchecked, focus, onApply, onClose }: DownloadPlanEditorProps) {
+export function DownloadPlanEditor({ context, draft, unchecked, focus, onApply, onClose, fromHistory }: DownloadPlanEditorProps) {
   const [busy, setBusy] = useState(false)
-  return <Modal title="编辑下载计划" className="download-plan-editor" onClose={onClose} closeDisabled={busy}>
+  return <Modal title={fromHistory ? '另存下载版本' : '编辑下载计划'} className="download-plan-editor" onClose={onClose} closeDisabled={busy}>
     <PreparedOptions {...context} items={draft.items} analyzing={false} enqueueing={false}
-      planEdit={{ draft, unchecked, focus, onApply, onClose, onBusyChange: setBusy }} />
+      planEdit={{ draft, unchecked, focus, onApply, onClose, onBusyChange: setBusy, fromHistory }} />
   </Modal>
 }
 
-type DownloadPlanEditorProps = Pick<PlanEdit, 'draft' | 'unchecked' | 'focus' | 'onApply' | 'onClose'> & { context: DownloadEditorContext }
+type DownloadPlanEditorProps = Pick<PlanEdit, 'draft' | 'unchecked' | 'focus' | 'onApply' | 'onClose' | 'fromHistory'> & { context: DownloadEditorContext }
 
 function removalFields(options?: DownloadOptions): ClipDraft[] {
   return options?.removeRanges?.length ? options.removeRanges.map((range, id) => ({
@@ -214,7 +215,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
   restoredDraft, onDraftChange, onDraftSubmitted, onVideoPassword, onOpenLibraryTask }: PreparedProps) {
   const durationHintId = useId()
   const downloadChoiceId = useId()
-  const [moreSettingsOpen, setMoreSettingsOpen] = useState(Boolean(planEdit || recovery))
+  const [moreSettingsOpen, setMoreSettingsOpen] = useState(Boolean(recovery || (planEdit && !planEdit.fromHistory)))
   const startingOptions = planEdit?.draft.options ?? recovery?.options ?? restoredDraft?.options ?? initialPreset?.options
   const startingPreferences = planEdit?.draft.preferences
   const savedSchedule = startingPreferences?.scheduledAt
