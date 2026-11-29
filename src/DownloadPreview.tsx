@@ -6,6 +6,7 @@ import type { DownloadOptions, EnqueuePreferences, EnqueuePreview, MediaItem, Pl
 import { clipRanges } from './clips'
 import { retryDelayLabel } from './connection'
 import { formatClipTime } from './MediaDetails'
+import { scheduledBroadcastTime } from './live-recording'
 import { normalizeRemoval, removalDuration } from './segment-removal'
 import { describeContent } from './download-content'
 import { displaySchedule, EditSchedule } from './SchedulePicker'
@@ -224,6 +225,7 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
   const duplicateOnly = !mergeRequested && ready === 0 && duplicates > 0
   const scheduledAt = draft.preferences.scheduledAt
   const liveCheckInterval = draft.options.advanced?.waitForVideo
+  const scheduledLiveAt = draft.items.length === 1 ? scheduledBroadcastTime(draft.items[0]) : undefined
   const expired = scheduledAt !== undefined && scheduledAt * 1000 <= Date.now()
   const failureLimit = draft.preferences.batchFailureLimit
   const successLimit = draft.preferences.batchSuccessLimit
@@ -628,6 +630,8 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
       {draft.options.advanced?.thumbnailChoice && draft.items.some(item => mediaIdentity(item) === draft.options.advanced?.thumbnailChoice?.mediaKey)
         && <span>保存已指定的来源封面</span>}
       <span>{scheduledAt === undefined ? '普通排队' : '计划开始 ' + displaySchedule(scheduledAt)}</span>
+      {liveCheckInterval != null && scheduledLiveAt !== undefined && <span>来源预计开播{' '}
+        <time dateTime={new Date(scheduledLiveAt * 1000).toISOString()}>{displaySchedule(scheduledLiveAt)}</time></span>}
       {draft.options.liveLimitSeconds && <span>录到 {formatDuration(draft.options.liveLimitSeconds)} 自动保存</span>}
       {failureLimit && (toEnqueue > 1 || (mergeRequested && ready > 0)) ?
         <span>本批累计失败 {failureLimit} 次后暂停</span> : null}

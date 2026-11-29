@@ -379,7 +379,7 @@ h1 { font: 730 32px/1.22 var(--title-font); letter-spacing: -.036em; }
 .metadata-rule-details { border-top: 1px solid var(--line); padding-top: 6px; }
 .metadata-rule-details summary { cursor: pointer; color: var(--accent); font-size: 12px; }
 .metadata-rule-details > :not(summary) { margin-top: 8px; }
-.task-schedule { display: flex; align-items: center; gap: 8px; }
+.task-schedule { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .task-badge { display: inline-flex; gap: 4px; align-items: center; font-size: 11px; border-radius: 5px; padding: 3px 6px; color: var(--muted); background: #eef0f6; white-space: nowrap; }
 .task-badge .icon { width: 13px; height: 13px; }
 .task-badge[data-color="green"] { color: #19634b; background: #e6f2e8; }
@@ -560,11 +560,14 @@ h1 { font: 730 32px/1.22 var(--title-font); letter-spacing: -.036em; }
 .advanced .fields input { margin-top: 3px; width: 100%; border: 1px solid var(--line); border-radius: 6px; padding: 5px; font-size: 12px; }
 .live-options .checkline { margin-top: 8px; }
 .live-options[data-primary="true"] { margin: 0; padding: 11px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
-.live-options[data-primary="true"] summary { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 650; color: var(--ink); }
-.live-options[data-primary="true"] summary svg { color: var(--accent); }
-.live-options[data-primary="true"] summary svg:last-child { margin-inline-start: auto; }
-.live-options[data-primary="true"][open] summary svg:last-child { transform: rotate(180deg); }
-.live-options .live-check-interval { max-width: 210px; }
+.live-options[data-primary="true"] > summary { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 650; color: var(--ink); }
+.live-options[data-primary="true"] > summary svg { color: var(--accent); }
+.live-options[data-primary="true"] > summary svg:last-child { margin-inline-start: auto; }
+.live-options[data-primary="true"][open] > summary svg:last-child { transform: rotate(180deg); }
+.live-options .live-check-interval { grid-template-columns: minmax(0, 1fr); max-width: 210px; }
+.live-options .live-check-interval input { max-width: 100px; }
+.live-broadcast-time time { color: var(--ink); font-weight: 650; }
+.live-schedule-suggestion { margin-top: 3px; }
 .live-duration { min-width: 0; margin: 9px 0 0; padding: 8px 9px 4px; border: 1px solid var(--line); border-radius: 8px; }
 .live-duration legend { padding: 0 4px; font-size: 12px; color: var(--ink); font-weight: 600; }
 .live-duration-choices { display: flex; flex-wrap: wrap; gap: 5px; }

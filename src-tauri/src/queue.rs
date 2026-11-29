@@ -34,7 +34,7 @@ use std::{
 use tokio::sync::{watch, Notify};
 use uuid::Uuid;
 
-const MAX_SCHEDULED_AT: u64 = 253_402_300_799;
+pub(crate) const MAX_SCHEDULED_AT: u64 = 253_402_300_799;
 
 mod attachment_recovery;
 mod automatic_transcription;
@@ -3239,6 +3239,7 @@ fn refreshed_retry_media(original: &MediaItem, metadata: MediaItem) -> Result<Me
         douyin_guest_playback: metadata.douyin_guest_playback,
         subtitles: metadata.subtitles,
         live_status: metadata.live_status,
+        scheduled_live_at: metadata.scheduled_live_at,
         ..original.clone()
     })
 }
@@ -4093,6 +4094,7 @@ mod tests {
             chapters: Vec::new(),
             link_times: Vec::new(),
             live_status: None,
+            scheduled_live_at: None,
             playlist_index: None,
         }
     }

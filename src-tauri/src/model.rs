@@ -211,6 +211,8 @@ pub struct MediaItem {
     #[serde(default)]
     pub live_status: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheduled_live_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub playlist_index: Option<u32>,
 }
 

@@ -139,6 +139,7 @@ impl TaskRecipe {
             chapters: Vec::new(),
             link_times: Vec::new(),
             live_status,
+            scheduled_live_at: None,
             playlist_index,
         };
         (item, options)

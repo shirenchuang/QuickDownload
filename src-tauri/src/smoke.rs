@@ -3852,6 +3852,14 @@ fn scheduled_download_starts_at_its_time_after_reopening() {
             .await
             .unwrap();
         assert_eq!(analysis.items.len(), 1, "{:?}", analysis.warnings);
+        let peer = tools
+            .analyze(
+                vec![format!("{base}/playlist-second.mp4")],
+                &Default::default(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(peer.items.len(), 1, "{:?}", peer.warnings);
         let settings = Settings {
             destination: directory.path().join("default").to_string_lossy().into(),
             concurrency: 1,
@@ -3879,18 +3887,44 @@ fn scheduled_download_starts_at_its_time_after_reopening() {
         let queue = Queue::open(&database, settings, tools).unwrap();
         assert_eq!(queue.snapshot().tasks[0].scheduled_at, Some(first_time));
         queue.kick();
-        let at = crate::subscriptions::now_seconds() + 5;
         let id = queue.snapshot().tasks[0].id.clone();
+        queue.enqueue(peer.items, options(Mode::Video)).unwrap();
+        let peer_id = queue
+            .snapshot()
+            .tasks
+            .into_iter()
+            .find(|task| task.id != id)
+            .unwrap()
+            .id;
+        tokio::time::timeout(Duration::from_secs(20), async {
+            loop {
+                let tasks = queue.snapshot().tasks;
+                let pending = tasks.iter().find(|task| task.id == id).unwrap();
+                assert_eq!(pending.status, Status::Waiting);
+                let peer = tasks.iter().find(|task| task.id == peer_id).unwrap();
+                assert_ne!(peer.status, Status::Failed, "{:?}", peer.error);
+                if peer.status == Status::Done {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("the scheduled task occupied the only download slot");
+        assert!(queue.output_path(&peer_id).unwrap().is_file());
+
+        let at = crate::subscriptions::now_seconds() + 5;
         assert!(queue.reschedule(&id, 1).is_err());
         queue.reschedule(&id, at).unwrap();
         tokio::time::sleep(Duration::from_millis(300)).await;
-        let pending = &queue.snapshot().tasks[0];
+        let snapshot = queue.snapshot();
+        let pending = snapshot.tasks.iter().find(|task| task.id == id).unwrap();
         assert_eq!(pending.status, Status::Waiting);
         assert_eq!(pending.scheduled_at, Some(at));
         assert!(fs::read_dir(&destination).unwrap().next().is_none());
         // Let the queue's own timer wake the worker without polling it through kick.
         let completed = wait_for_finished(&queue).await;
-        let task = &completed[0];
+        let task = completed.iter().find(|task| task.id == id).unwrap();
         assert_eq!(task.status, Status::Done, "{:?}", task.error);
         assert!(crate::subscriptions::now_seconds() >= at);
         let output = queue.output_path(&task.id).unwrap();
