@@ -66,17 +66,63 @@ impl SubtitlePreference {
     }
 
     pub(super) fn select<'a>(&self, subtitles: &'a [Subtitle]) -> Vec<&'a Subtitle> {
-        let available = subtitles
-            .iter()
-            .filter(|track| track.id != "live_chat" && !(self.manual_only && track.automatic));
-        let coded: Vec<_> = available
-            .clone()
-            .filter_map(|track| Some((track, track_language(&track.id)?)))
+        let languages = self.normalized().languages;
+        let selected: Vec<_> = self
+            .language_matches(subtitles, &languages)
+            .into_iter()
+            .flatten()
             .collect();
-        let languages: Vec<_> = self
-            .languages
+        if self.mode == Mode::RequireAll && selected.len() != self.languages.len() {
+            return Vec::new();
+        }
+        if selected.is_empty()
+            && self.mode != Mode::RequireAll
+            && self.fallback == Fallback::Automatic
+        {
+            self.available(subtitles)
+                .min_by_key(|track| track.automatic)
+                .into_iter()
+                .collect()
+        } else {
+            selected
+        }
+    }
+
+    pub(super) fn missing_languages(
+        &self,
+        subtitles: &[Subtitle],
+        selected: &[&Subtitle],
+    ) -> Vec<String> {
+        let languages = self.normalized().languages;
+        if self.mode != Mode::Each {
+            return if selected.is_empty() {
+                languages
+            } else {
+                Vec::new()
+            };
+        }
+        self.language_matches(subtitles, &languages)
+            .into_iter()
+            .zip(languages)
+            .filter_map(|(track, language)| track.is_none().then_some(language))
+            .collect()
+    }
+
+    fn available<'a>(&self, subtitles: &'a [Subtitle]) -> impl Iterator<Item = &'a Subtitle> + 'a {
+        let manual_only = self.manual_only;
+        subtitles
             .iter()
-            .filter_map(|code| canonical_code(code))
+            .filter(move |track| track.id != "live_chat" && !(manual_only && track.automatic))
+    }
+
+    fn language_matches<'a>(
+        &self,
+        subtitles: &'a [Subtitle],
+        languages: &[String],
+    ) -> Vec<Option<&'a Subtitle>> {
+        let coded: Vec<_> = self
+            .available(subtitles)
+            .filter_map(|track| Some((track, track_language(&track.id)?)))
             .collect();
         let best = |language: &str, used: &HashSet<&'a str>| {
             coded
@@ -92,39 +138,20 @@ impl SubtitlePreference {
                 .map(|(track, _)| *track)
         };
         let mut used = HashSet::new();
-        let selected: Vec<_> = if self.mode == Mode::First {
-            languages
-                .iter()
-                .find_map(|language| best(language, &used))
-                .into_iter()
-                .collect()
-        } else {
-            let mut order: Vec<_> = (0..languages.len()).collect();
-            // Resolve specific codes first so a broad language does not consume their only match.
-            order.sort_by_key(|&index| std::cmp::Reverse(languages[index].len()));
-            let mut tracks = vec![None; languages.len()];
-            for index in order {
-                if let Some(track) = best(&languages[index], &used) {
-                    used.insert(track.id.as_str());
-                    tracks[index] = Some(track);
-                }
+        if self.mode == Mode::First {
+            return vec![languages.iter().find_map(|language| best(language, &used))];
+        }
+        let mut order: Vec<_> = (0..languages.len()).collect();
+        // Resolve specific codes first so a broad language does not consume their only match.
+        order.sort_by_key(|&index| std::cmp::Reverse(languages[index].len()));
+        let mut tracks = vec![None; languages.len()];
+        for index in order {
+            if let Some(track) = best(&languages[index], &used) {
+                used.insert(track.id.as_str());
+                tracks[index] = Some(track);
             }
-            tracks.into_iter().flatten().collect()
-        };
-        if self.mode == Mode::RequireAll && selected.len() != self.languages.len() {
-            return Vec::new();
         }
-        if selected.is_empty()
-            && self.mode != Mode::RequireAll
-            && self.fallback == Fallback::Automatic
-        {
-            available
-                .min_by_key(|track| track.automatic)
-                .into_iter()
-                .collect()
-        } else {
-            selected
-        }
+        tracks
     }
 }
 
@@ -206,9 +233,11 @@ mod tests {
         assert_eq!(ids(&options, &tracks), ["ai-zh", "zho_TW", "eng"]);
         options.manual_only = true;
         assert_eq!(ids(&options, &tracks), ["zho_TW", "eng"]);
+        assert_eq!(options.missing_languages(&tracks, &options.select(&tracks)), ["zh"]);
         assert_eq!(ids(&options, &[subtitle("fr", false)]), ["fr"]);
         options.mode = Mode::RequireAll;
         assert!(ids(&options, &tracks).is_empty());
+        assert_eq!(options.missing_languages(&tracks, &[]), ["zh", "zh-tw", "en"]);
         assert!(ids(&options, &[subtitle("fr", false)]).is_empty());
         options.manual_only = false;
         assert_eq!(ids(&options, &tracks), ["ai-zh", "zho_TW", "eng"]);

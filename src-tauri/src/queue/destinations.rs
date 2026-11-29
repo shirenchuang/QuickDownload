@@ -287,6 +287,7 @@ mod tests {
                     publication_time: None,
                     media_issues: vec![crate::media_fixup::Issue::Timestamps],
                     missing_attachments: Vec::new(),
+                    missing_subtitle_tracks: Vec::new(),
                     video_audio: Default::default(),
                 })),
                 true,

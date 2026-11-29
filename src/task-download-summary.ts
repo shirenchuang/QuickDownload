@@ -1,4 +1,4 @@
-import type { MissingAttachment, Task } from './api'
+import type { MissingAttachment, MissingSubtitleTrack, Task } from './api'
 import { audioFormats, audioRateLabel, includesPackAudio } from './audio-formats'
 import { clipRanges } from './clips'
 import { describeContent } from './download-content'
@@ -6,6 +6,7 @@ import { hlsSectionLabel } from './HlsSections'
 import { formatClipTime } from './MediaDetails'
 import { mergeModes } from './merge-modes'
 import { extensionOf, subtitleOutputLabel } from './subtitle-formats'
+import { subtitleLanguageCode } from './subtitle-preference'
 import { qualityLabel } from './ui'
 
 const attachmentLabels: Record<MissingAttachment, string> = {
@@ -15,8 +16,25 @@ const attachmentLabels: Record<MissingAttachment, string> = {
   description: '简介',
 }
 
-export function missingAttachmentNotice(missing: MissingAttachment[]) {
-  return '保存时缺少' + missing.map(kind => attachmentLabels[kind]).join('、')
+const languageNames = typeof Intl.DisplayNames === 'function'
+  ? new Intl.DisplayNames(['zh-CN'], { type: 'language', fallback: 'none' })
+  : undefined
+
+function missingTrackName(track: MissingSubtitleTrack) {
+  const code = subtitleLanguageCode(track.id)
+  let name: string | undefined
+  if (code) {
+    try { name = languageNames?.of(code) } catch { /* Platform-specific track IDs can be opaque. */ }
+  }
+  return (name || track.id) + (track.automatic ? '（自动）' : '')
+}
+
+export function missingAttachmentNotice(missing: MissingAttachment[], tracks: MissingSubtitleTrack[] = []) {
+  return '保存时缺少' + missing.map(kind => {
+    const languages = tracks.filter(track => kind === 'subtitle' || (kind === 'embeddedSubtitles' && !track.fileOnly))
+      .map(missingTrackName)
+    return attachmentLabels[kind] + (languages.length ? '（' + [...new Set(languages)].join('、') + '）' : '')
+  }).join('、')
 }
 
 function outputExtensions(files?: string[]) {

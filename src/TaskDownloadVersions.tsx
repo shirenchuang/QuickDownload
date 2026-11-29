@@ -97,7 +97,7 @@ function TaskDownloadVersionList({ versions, label = '其他下载', disabled, o
             <strong>{spec}</strong>
             <small>{taskStatuses[version.status].label}{time && ' · ' + time}</small>
             {saved && !!version.missingAttachments?.length &&
-              <small className="task-media-warning">{missingAttachmentNotice(version.missingAttachments)}</small>}
+              <small className="task-media-warning">{missingAttachmentNotice(version.missingAttachments, version.missingSubtitleTracks)}</small>}
             {path && <small className="task-download-version-path" title={path} dir="auto">{path}</small>}
           </div>
           <div className="output-file-actions">

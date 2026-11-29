@@ -55,6 +55,33 @@ impl SubtitleSelection<'_> {
                 .collect(),
         }
     }
+
+    pub(crate) fn unavailable_tracks(
+        &self,
+        available: &[Subtitle],
+        selected: &[&Subtitle],
+    ) -> Vec<MissingSubtitleTrack> {
+        let missing = |id: &str, automatic| MissingSubtitleTrack {
+            id: id.to_owned(),
+            automatic,
+            file_only: false,
+        };
+        match self {
+            Self::Tracks(choices) => choices
+                .iter()
+                .filter(|choice| !selected.iter().any(|track| {
+                    track.id == choice.id && track.automatic == choice.automatic
+                }))
+                .map(|choice| missing(&choice.id, Some(choice.automatic)))
+                .collect(),
+            Self::Language(language) if selected.is_empty() => vec![missing(language, None)],
+            Self::Priority(preference) => preference.missing_languages(available, selected)
+                .iter()
+                .map(|language| missing(language, None))
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -927,6 +954,16 @@ impl MissingAttachment {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MissingSubtitleTrack {
+    pub(crate) id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) automatic: Option<bool>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) file_only: bool,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Task {
@@ -988,6 +1025,8 @@ pub struct Task {
     pub media_issues: Vec<crate::media_fixup::Issue>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) missing_attachments: Vec<MissingAttachment>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) missing_subtitle_tracks: Vec<MissingSubtitleTrack>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) attachment_recovery_sources: Vec<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

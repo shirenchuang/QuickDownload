@@ -306,6 +306,7 @@ impl Queue {
                 task.publication_time = None;
                 task.media_issues.clear();
                 task.missing_attachments.clear();
+                task.missing_subtitle_tracks.clear();
                 task.video_audio.clear();
                 task.size_result = None;
                 abandoned_archive.push((change.old.id.as_str(), false));
@@ -1043,6 +1044,7 @@ mod tests {
                     publication_time: None,
                     media_issues: Vec::new(),
                     missing_attachments: Vec::new(),
+                    missing_subtitle_tracks: Vec::new(),
                     video_audio: Default::default(),
                 })),
                 false,

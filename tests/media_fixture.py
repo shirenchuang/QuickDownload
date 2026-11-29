@@ -147,6 +147,12 @@ def smoke_media_files(root: Path, port: int, ffmpeg_program="ffmpeg") -> None:
         '<track kind="subtitles" label="French" src="/fixture-fr.vtt" srclang="fr"></video>',
         encoding="utf-8",
     )
+    (root / "partial-subtitles.html").write_text(
+        (root / "page.html").read_text(encoding="utf-8").replace(
+            '<track kind="subtitles" label="French" src="/fixture-fr.vtt" srclang="fr">', ''
+        ),
+        encoding="utf-8",
+    )
     selection_title = "QuickDownload selection fixture [Q&A] '访谈' + 正片"
     selection_metadata = {
         "@context": "https://schema.org",

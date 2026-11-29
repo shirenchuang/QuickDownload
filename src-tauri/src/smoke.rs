@@ -7087,6 +7087,122 @@ fn reports_missing_requested_attachments_while_keeping_the_video() {
 }
 
 #[test]
+#[ignore = "requires yt-dlp, FFmpeg, and a running tests/media_fixture.py"]
+fn reports_partial_subtitles_by_language_in_persisted_downloads() {
+    use crate::model::{
+        subtitle_preference::{Mode as LanguageMode, SubtitlePreference},
+        MissingAttachment, MissingSubtitleTrack, Subtitle,
+    };
+
+    tauri::async_runtime::block_on(async {
+        let work = tempfile::tempdir().unwrap();
+        let resources = std::env::var_os("QD_TEST_RESOURCES").unwrap();
+        let base = std::env::var("QD_TEST_BASE_URL").unwrap();
+        let tools = Tools::discover(Path::new(&resources), work.path().join("cache"));
+        let database = work.path().join("queue.sqlite3");
+        let settings = Settings {
+            destination: work.path().join("downloads").to_string_lossy().into_owned(),
+            concurrency: 2,
+            connection: Default::default(),
+            transcription: Default::default(),
+            folder_by: Default::default(),
+        };
+        let queue = Queue::open(&database, settings.clone(), tools.clone()).unwrap();
+        let cases = [
+            ("page.html", "srt", false, false, None),
+            ("partial-subtitles.html", "srt", false, false, Some(("fr", Some(false), false))),
+            ("partial-subtitles.html", "srt", true, false, Some(("fr", Some(false), true))),
+            ("partial-subtitles.html", "original", true, false, Some(("fr", Some(false), true))),
+            ("partial-subtitles.html", "srt", false, true, Some(("de", None, false))),
+        ];
+        let full = tools
+            .analyze(vec![format!("{base}/page.html")], &settings.connection)
+            .await
+            .unwrap()
+            .items
+            .remove(0);
+        let partial = tools
+            .analyze(vec![format!("{base}/partial-subtitles.html")], &settings.connection)
+            .await
+            .unwrap()
+            .items
+            .remove(0);
+        assert_eq!(full.subtitles.len(), 2);
+        assert_eq!(partial.subtitles.len(), 1);
+        for (page, format, stale, preference, _) in cases {
+            let mut item = if page == "page.html" { full.clone() } else { partial.clone() };
+            if stale {
+                item.subtitles.push(Subtitle {
+                    id: "fr".into(),
+                    label: "French".into(),
+                    automatic: false,
+                    formats: vec!["vtt".into()],
+                });
+            }
+            let mut pack = options(Mode::Pack);
+            pack.pack_video = true;
+            pack.pack_subtitles = true;
+            pack.pack_cover = false;
+            pack.pack_description = false;
+            pack.subtitle_format = format.into();
+            pack.advanced.embed_subtitles = format != "original";
+            if preference {
+                pack.subtitle_preference = Some(SubtitlePreference {
+                    languages: vec!["en".into(), "de".into()],
+                    fallback: Default::default(),
+                    mode: LanguageMode::Each,
+                    manual_only: true,
+                });
+            } else {
+                pack.subtitle_tracks = ["en", "fr"].map(|id| SubtitleChoice {
+                    id: id.into(),
+                    automatic: false,
+                }).into();
+            }
+            queue.enqueue_again(vec![item], pack).unwrap();
+        }
+        let results = wait_for_finished(&queue).await;
+        assert_eq!(results.len(), cases.len());
+        drop(queue);
+        let reopened = Queue::open(&database, settings, tools).unwrap();
+        let snapshot = reopened.snapshot();
+        for (task, (page, format, stale, preference, missing)) in snapshot.tasks.iter().zip(cases) {
+            assert_eq!(task.status, Status::Done, "{page}/{format}/{stale}/{preference}: {:?}", task.error);
+            let expected_tracks = missing.map(|(id, automatic, file_only)| MissingSubtitleTrack {
+                id: id.into(), automatic, file_only,
+            }).into_iter().collect::<Vec<_>>();
+            assert_eq!(task.missing_subtitle_tracks, expected_tracks);
+            let mut expected = Vec::new();
+            if missing.is_some() {
+                expected.push(MissingAttachment::Subtitle);
+                if format != "original" {
+                    expected.push(MissingAttachment::EmbeddedSubtitles);
+                }
+            }
+            assert_eq!(task.missing_attachments, expected);
+            let output = reopened.output_path(&task.id).unwrap();
+            let suffix = if format == "original" { ".en.vtt" } else { ".en.srt" };
+            assert!(output.read_dir().unwrap().any(|file| {
+                file.unwrap().file_name().to_string_lossy().ends_with(suffix)
+            }));
+        }
+        use crate::history_export::{write_export, ExportFormat};
+        let json_path = work.path().join("history.json");
+        write_export(&json_path, ExportFormat::Json, &snapshot.tasks).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&fs::read(json_path).unwrap()).unwrap();
+        assert_eq!(json[1]["missingSubtitleTracks"], serde_json::json!([{
+            "id": "fr", "automatic": false
+        }]));
+        assert_eq!(json[2]["missingSubtitleTracks"][0]["fileOnly"], true);
+        let csv_path = work.path().join("history.csv");
+        write_export(&csv_path, ExportFormat::Csv, &snapshot.tasks).unwrap();
+        let csv = fs::read_to_string(csv_path).unwrap();
+        assert!(csv.contains("字幕文件（fr）、内嵌字幕（fr）"));
+        assert!(csv.contains("字幕文件（fr）、内嵌字幕\""));
+    });
+}
+
+#[test]
 #[ignore = "requires yt-dlp, FFmpeg, and the local transfer fixture"]
 fn recovers_download_attachments_without_refetching_the_video() {
     tauri::async_runtime::block_on(async {

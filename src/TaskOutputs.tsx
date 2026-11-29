@@ -436,7 +436,9 @@ export function TaskOutputs({ task, chooseFile, captionView, transcription, onTr
         ? '合并来源曾跳过缺失分片，成品可能缺少部分内容。'
         : '下载时跳过了无法取得的分片，成品可能缺少部分内容。'}</p>}
       {!!task.mediaIssues?.length && <p className="output-notice">媒体兼容性提示 · {task.mediaIssues.map(issue => compatibilityIssues[issue]).join('；')}</p>}
-      {!!task.missingAttachments?.length && <p className="output-notice">{missingAttachmentNotice(task.missingAttachments)}。</p>}
+      {!!task.missingAttachments?.length && <p className="output-notice">
+        {missingAttachmentNotice(task.missingAttachments, task.missingSubtitleTracks)}。
+      </p>}
       {canRecoverAttachments && <button type="button" className="media-link-button attachment-recovery-link"
         aria-haspopup="dialog" disabled={working || relinking || locked}
         onClick={() => setRecoveringAttachments(true)}>补下载附件</button>}

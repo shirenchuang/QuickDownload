@@ -203,6 +203,7 @@ export type SubscriptionOrigin = { id: string; name: string }
 type NetworkFailureReason = 'connection' | 'timeout' | 'serviceUnavailable'
 
 export type MissingAttachment = 'subtitle' | 'embeddedSubtitles' | 'cover' | 'description'
+export type MissingSubtitleTrack = { id: string; automatic?: boolean; fileOnly?: boolean }
 
 export type Task = {
   id: string
@@ -232,6 +233,7 @@ export type Task = {
   publicationTime?: { modifiedAt: number | null; issue?: 'unavailable' | 'couldNotSet' }
   mediaIssues?: ('aspectRatio' | 'dashAudio' | 'hlsContainer' | 'duplicateMoov' | 'timestamps' | 'duration')[]
   missingAttachments?: MissingAttachment[]
+  missingSubtitleTracks?: MissingSubtitleTrack[]
   attachmentRecoverySources?: string[]
   skippedFragments?: boolean
   videoAudio?: Record<string, { tracks: number }>
@@ -440,7 +442,7 @@ export type PlaybackCompatibility = {
 }
 export type TaskPlayback = { kind: 'opened' } | { kind: 'chooseFile' } | PlaybackCompatibility
 export type DeliveryPreview = {
-  groups: { taskId: string; title: string; skippedFragments?: boolean; missingAttachments?: MissingAttachment[]; files: OutputFile[] }[]
+  groups: { taskId: string; title: string; skippedFragments?: boolean; missingAttachments?: MissingAttachment[]; missingSubtitleTracks?: MissingSubtitleTrack[]; files: OutputFile[] }[]
   warnings: { message: string; relink?: { id: string; title: string } }[]
 }
 export type DeliverySelection = Pick<OutputFile, 'name' | 'bytes' | 'modifiedAt'> & { taskId: string }
