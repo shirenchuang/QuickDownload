@@ -27,6 +27,8 @@ pub(crate) enum Work {
         output: transcription::OutputOptions,
         video: Option<VideoMode>,
         translate_to_chinese: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        bilingual: bool,
         audio_stream: Option<usize>,
         language: transcription::Language,
     },
@@ -542,6 +544,7 @@ mod tests {
             },
             video: Some(VideoMode::Soft),
             translate_to_chinese: false,
+            bilingual: false,
             audio_stream: None,
             language: transcription::Language::Auto,
         };

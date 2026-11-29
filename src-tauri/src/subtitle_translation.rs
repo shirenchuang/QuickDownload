@@ -223,6 +223,7 @@ pub(crate) struct Translator {
     client: Client,
     key: String,
     endpoint: String,
+    bilingual: bool,
 }
 
 #[derive(Debug)]
@@ -252,7 +253,17 @@ impl Translator {
             client,
             key,
             endpoint: ENDPOINT.into(),
+            bilingual: false,
         })
+    }
+
+    pub(crate) fn with_bilingual(mut self, bilingual: bool) -> Self {
+        self.bilingual = bilingual;
+        self
+    }
+
+    pub(crate) fn is_bilingual(&self) -> bool {
+        self.bilingual
     }
 
     #[cfg(test)]
@@ -265,6 +276,7 @@ impl Translator {
                 .unwrap(),
             key: "fixture-key".into(),
             endpoint,
+            bilingual: false,
         }
     }
 
@@ -318,7 +330,11 @@ impl Translator {
             };
             use std::fmt::Write;
             for (cue, text) in chunk.iter().zip(lines) {
-                let _ = writeln!(output, "{}\n{}\n{}\n", cue.line.id, cue.timing, text);
+                let _ = writeln!(output, "{}\n{}\n{}", cue.line.id, cue.timing, text);
+                if self.bilingual && text.trim() != cue.line.text.trim() {
+                    let _ = writeln!(output, "{}", cue.line.text);
+                }
+                output.push('\n');
             }
             translated += count;
             update((translated * 100 / cues.len()) as u8);

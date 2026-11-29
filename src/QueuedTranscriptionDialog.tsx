@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { api, message } from './api'
 import type { AutomaticTranscriptionOptions, QueuedTranscriptionResult, Task } from './api'
 import { DownloadTranscriptionOptions } from './DownloadTranscriptionOptions'
-import { automaticTranscriptionOutputs } from './transcription'
+import { automaticTranscriptionOutputs, transcriptionOutputLanguage, transcriptionOutputLanguages } from './transcription'
 import type { TranscriptionSettingsValue } from './transcription'
 import { TranscriptionSettings } from './TranscriptionSettings'
 import { automaticTranscriptionReady, useDeepSeekReadiness, useTranscriptionReadiness } from './useTranscriptionReadiness'
@@ -22,8 +22,10 @@ export default function QueuedTranscriptionDialog({ tasks, transcription, onConf
   onClose: () => void
 }) {
   const first = tasks[0].options.afterDownloadTranscription
-  const shared = first && tasks.every(task => task.options.afterDownloadTranscription?.output === first.output &&
-    task.options.afterDownloadTranscription?.translateToChinese === first.translateToChinese) ? first : undefined
+  const shared = first && tasks.every(task => {
+    const value = task.options.afterDownloadTranscription
+    return value?.output === first.output && transcriptionOutputLanguage(value) === transcriptionOutputLanguage(first)
+  }) ? first : undefined
   const [options, setOptions] = useState<AutomaticTranscriptionOptions | undefined>(shared)
   const [defaultEnabled, setDefaultEnabled] = useState(!shared)
   const [settings, setSettings] = useState(transcription)
@@ -86,7 +88,7 @@ export default function QueuedTranscriptionDialog({ tasks, transcription, onConf
             return <li key={task.id}>
               <strong>{task.item.title}</strong>
               <small>{task.automaticTranscription?.kind === 'cancelled' ? '转写已停止' : prior
-                ? automaticTranscriptionOutputs[prior.output] + (prior.translateToChinese ? ' · 简体中文' : ' · 原声语言')
+                ? automaticTranscriptionOutputs[prior.output] + ' · ' + transcriptionOutputLanguages[transcriptionOutputLanguage(prior)]
                 : '转写未开启'}</small>
             </li>
           })}

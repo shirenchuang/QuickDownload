@@ -6208,6 +6208,7 @@ mod tests {
                     output: text_output,
                     video: None,
                     translate_to_chinese: false,
+                    bilingual: false,
                     audio_stream: None,
                     language: Language::En,
                 },

@@ -1,6 +1,7 @@
 """Run native media smoke tests with a local media server."""
 
 import argparse
+import json
 import os
 import subprocess
 from functools import partial
@@ -23,6 +24,8 @@ SMOKE_TESTS = (
     'smoke::keeps_silent_video_only_when_explicitly_allowed',
     'smoke::soft_subtitle_mp4_and_legacy_copy_keep_captions_and_originals',
     'transcription::tests::converts_recognized_subtitle_to_webvtt',
+    'batch_transcription::tests::bilingual_outputs_keep_original_and_timing',
+    'history_merge::tests::file_render_survives_verbose_ffmpeg_diagnostics',
     'queue::pending_move::tests::failed_transfer_resumes_at_the_copied_byte_after_moving',
     'queue::destinations::tests::missing_destination_waits_while_other_downloads_run_and_resumes_after_restart',
     'queue::network_retry_tests::network_retry_resumes_real_partial_download_after_reopening_the_queue',
@@ -33,6 +36,32 @@ SMOKE_TESTS = (
 )
 if os.name != 'nt':
     SMOKE_TESTS += ('smoke::selected_source_cover_is_previewed_and_downloaded_through_the_queue',)
+
+
+class MediaSmokeHandler(MediaRequestHandler):
+    def do_POST(self):
+        if self.path != '/caption-fixture':
+            self.send_error(404)
+            return
+        try:
+            size = int(self.headers['Content-Length'])
+            if not 0 < size <= 65536:
+                raise ValueError('Invalid fixture request size')
+            request = json.loads(self.rfile.read(size))
+            source = json.loads(request['messages'][1]['content'])['items']
+            translations = {'Hello.': '你好。', '已经是中文。': '已经是中文。'}
+            lines = [{'id': cue['id'], 'text': translations[cue['text']]} for cue in source]
+        except (TypeError, ValueError, KeyError, IndexError):
+            self.send_error(400)
+            return
+        payload = json.dumps({'choices': [{
+            'finish_reason': 'stop', 'message': {'content': json.dumps({'items': lines})},
+        }]}).encode('utf-8')
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
 
 
 def main():
@@ -48,7 +77,7 @@ def main():
             parser.error(f'Missing staged media tool: {executable}')
 
     with TemporaryDirectory(prefix='quickdownload-smoke-media-') as directory:
-        handler = partial(MediaRequestHandler, directory=directory)
+        handler = partial(MediaSmokeHandler, directory=directory)
         transfer_handler = partial(TransferHandler, directory=directory)
         address = ('127.0.0.1', 0)
         with ThreadingHTTPServer(address, handler) as server, ThreadingHTTPServer(address, transfer_handler) as transfer:
@@ -61,6 +90,7 @@ def main():
             try:
                 env = dict(os.environ, QD_TEST_RESOURCES=str(resources),
                            QD_TEST_BASE_URL=f'http://127.0.0.1:{server.server_port}',
+                           QD_TEST_FIXTURE_MEDIA=str(Path(directory) / 'fixture.mp4'),
                            QD_TRANSFER_TEST_BASE_URL=f'http://127.0.0.1:{transfer.server_port}')
                 return subprocess.run(
                     ['cargo', 'test', '--manifest-path', 'src-tauri/Cargo.toml', '--locked', '--',

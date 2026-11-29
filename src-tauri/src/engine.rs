@@ -206,6 +206,7 @@ pub struct Tools {
     deno: Option<PathBuf>,
     aria2c: Option<PathBuf>,
     bundled_aria2c: Option<PathBuf>,
+    bundled_caption_font: Option<PathBuf>,
     cache: PathBuf,
     cache_access: Arc<RwLock<()>>,
     pub(crate) video_passwords: Arc<crate::video_password::Passwords>,
@@ -335,6 +336,15 @@ impl Tools {
                         .join(format!("aria2c{}", std::env::consts::EXE_SUFFIX))
                 })
                 .find(|path| path.is_file()),
+            bundled_caption_font: directories
+                .iter()
+                .take(bundled_directories)
+                .map(|directory| {
+                    directory
+                        .join("caption-fonts")
+                        .join("NotoSansCJKsc-Regular.otf")
+                })
+                .find(|path| path.is_file()),
             cache,
             cache_access: Arc::new(RwLock::new(())),
             video_passwords,
@@ -368,6 +378,10 @@ impl Tools {
 
     pub(crate) fn ffprobe_path(&self) -> Option<&Path> {
         self.ffprobe.as_deref()
+    }
+
+    pub(crate) fn bundled_caption_font(&self) -> Option<&Path> {
+        self.bundled_caption_font.as_deref()
     }
 
     pub(crate) fn ffmpeg_tools(&self) -> Result<(&Path, &Path), String> {
@@ -4776,6 +4790,7 @@ esac
             deno: None,
             aria2c: None,
             bundled_aria2c: None,
+            bundled_caption_font: None,
             cache: directory.path().join("cache"),
             cache_access: Arc::default(),
             video_passwords: Arc::new(crate::video_password::Passwords::new(directory.path())),
@@ -5087,6 +5102,7 @@ esac
             deno: None,
             aria2c: None,
             bundled_aria2c: None,
+            bundled_caption_font: None,
             cache: directory.path().join("cache"),
             cache_access: Arc::default(),
             video_passwords: Arc::new(crate::video_password::Passwords::new(directory.path())),

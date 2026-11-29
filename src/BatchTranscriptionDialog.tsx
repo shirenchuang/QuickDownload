@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { api, message } from './api'
 import type { BatchMediaDiscovery, BatchMediaSource, OutputTrack, Task, TranscriptionFormat } from './api'
 import { useBackgroundTranscription } from './BackgroundTranscription'
-import { softMp4Hint, type TranscriptionLanguage, type TranscriptionSettingsValue } from './transcription'
+import { softMp4Hint, transcriptionTranslationOptions, type TranscriptionLanguage, type TranscriptionOutputLanguage, type TranscriptionSettingsValue } from './transcription'
 import { TranscriptionSettings } from './TranscriptionSettings'
 import { TranscriptionOutputOptions } from './TranscriptionOutputOptions'
 import { useTranscriptionReadiness } from './useTranscriptionReadiness'
@@ -57,7 +57,7 @@ export default function BatchTranscriptionDialog({ tasks, settings, onConfigured
   const [audioStream, setAudioStream] = useState<number>()
   const [includeTranscript, setIncludeTranscript] = useState(false)
   const [deepSeekReady, setDeepSeekReady] = useState<boolean>()
-  const [outputLanguage, setOutputLanguage] = useState<'zh' | 'original'>()
+  const [outputLanguage, setOutputLanguage] = useState<TranscriptionOutputLanguage>()
   const [editingKey, setEditingKey] = useState(false)
   const [savingKey, setSavingKey] = useState(false)
   const [keyInput, setKeyInput] = useState('')
@@ -72,7 +72,7 @@ export default function BatchTranscriptionDialog({ tasks, settings, onConfigured
   const { state: setupState, recheck } = useTranscriptionReadiness(settings, hasFiles)
   const canTranscribe = setupState === 'ready'
   const selectedOutputLanguage = outputLanguage ?? (deepSeekReady ? 'zh' : 'original')
-  const needsKey = selectedOutputLanguage === 'zh' && !deepSeekReady
+  const needsKey = selectedOutputLanguage !== 'original' && !deepSeekReady
   const outputFormat = outputKind === 'text' ? 'txt' : outputKind === 'subtitles' ? format : 'srt'
   const video = outputKind === 'soft' ? softContainer : outputKind === 'hard' ? 'hard' : undefined
   const selectedLanguage = language ?? settings?.language ?? 'auto'
@@ -151,7 +151,7 @@ export default function BatchTranscriptionDialog({ tasks, settings, onConfigured
         { localId: source.localId, name: source.name } : { taskId: source.taskId, name: source.name })
       background.start(sources, {
         format: outputFormat, language: selectedLanguage, includeTranscript: outputFormat !== 'txt' && includeTranscript,
-        video, translateToChinese: selectedOutputLanguage === 'zh', audioStream,
+        video, ...transcriptionTranslationOptions(selectedOutputLanguage), audioStream,
       })
       onClose()
     } catch (failure) {
@@ -166,7 +166,7 @@ export default function BatchTranscriptionDialog({ tasks, settings, onConfigured
     try {
       const ready = await api.saveDeepSeekTranslationKey(nextKey)
       setDeepSeekReady(ready)
-      setOutputLanguage(ready ? 'zh' : 'original')
+      setOutputLanguage(!ready ? 'original' : selectedOutputLanguage === 'bilingual' ? 'bilingual' : 'zh')
       setKeyInput('')
       setEditingKey(false)
     } catch (failure) {
@@ -244,22 +244,23 @@ export default function BatchTranscriptionDialog({ tasks, settings, onConfigured
           <div className="batch-transcription-language">
             <label>成品语言
               <select value={selectedOutputLanguage} disabled={busy || deepSeekReady === undefined}
-                onChange={event => setOutputLanguage(event.currentTarget.value === 'zh' ? 'zh' : 'original')}>
+                onChange={event => setOutputLanguage(event.currentTarget.value as TranscriptionOutputLanguage)}>
                 <option value="zh">简体中文（DeepSeek 翻译）</option>
+                <option value="bilingual">双语 · 中文和原文（DeepSeek）</option>
                 <option value="original">保留原声语言</option>
               </select>
             </label>
-            {deepSeekReady !== undefined && <button type="button" className="media-link-button" disabled={busy}
-              aria-expanded={editingKey || needsKey} onClick={() => {
-                if (needsKey) setOutputLanguage('original')
-                setEditingKey(!editingKey && !needsKey)
+            {deepSeekReady !== undefined && !needsKey && <button type="button" className="media-link-button" disabled={busy}
+              aria-expanded={editingKey} onClick={() => {
+                setEditingKey(!editingKey)
                 setKeyInput('')
-              }}>{editingKey || needsKey ? '收起配置' : deepSeekReady ? '管理 DeepSeek' : '配置 DeepSeek'}</button>}
+              }}>{editingKey ? '收起配置' : deepSeekReady ? '管理 DeepSeek' : '配置 DeepSeek'}</button>}
           </div>
           {deepSeekReady === undefined && <p className="field-hint" role="status">正在检查翻译配置…</p>}
           {deepSeekReady === false && !editingKey && !needsKey && <p className="field-hint">配置一次 DeepSeek，之后默认生成简体中文。</p>}
-          {selectedOutputLanguage === 'zh' && deepSeekReady && !editingKey &&
-            <p className="field-hint">本机识别语音，DeepSeek 翻译文字并保留字幕时间轴。</p>}
+          {selectedOutputLanguage !== 'original' && deepSeekReady && !editingKey &&
+            <p className="field-hint">{selectedOutputLanguage === 'bilingual' ? '每段先显示中文，再显示原文，沿用原时间轴。' :
+              '本机识别语音，DeepSeek 翻译文字并保留字幕时间轴。'}</p>}
           {(editingKey || needsKey) && <form className="batch-transcription-key" onSubmit={event => {
             event.preventDefault()
             if (keyInput.trim()) void saveKey(keyInput)
@@ -277,7 +278,7 @@ export default function BatchTranscriptionDialog({ tasks, settings, onConfigured
               {deepSeekReady && <button type="button" className="media-link-button" disabled={busy}
                 onClick={() => void saveKey(null)}>移除密钥</button>}
               <button type="submit" className="secondary-button" disabled={busy || !keyInput.trim()}>
-                {savingKey ? '正在保存…' : deepSeekReady ? '更新密钥' : '保存并启用中文'}
+                {savingKey ? '正在保存…' : deepSeekReady ? '更新密钥' : selectedOutputLanguage === 'bilingual' ? '保存并启用双语' : '保存并启用中文'}
               </button>
             </div>
           </form>}

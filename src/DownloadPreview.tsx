@@ -22,7 +22,7 @@ import { videoCodecLabels } from './video-codecs'
 import { loudnessLabels, activeAudioLoudness } from './audio-formats'
 import { fpsLabel, videoPictureLabel } from './video-picture'
 import { storageCoverage, storageGroups, storageLabel, storageNeedsAttention } from './download-storage'
-import { automaticTranscriptionOutputs } from './transcription'
+import { automaticTranscriptionOutputs, transcriptionOutputLanguage, transcriptionOutputLanguages } from './transcription'
 import type { TranscriptionSettingsValue } from './transcription'
 import { automaticTranscriptionReady, useDeepSeekReadiness, useTranscriptionReadiness } from './useTranscriptionReadiness'
 import { TaskPages } from './TaskPages'
@@ -519,7 +519,7 @@ export default function DownloadPreview({ draft, defaultDestination, onClose, on
     <div className="download-plan-meta">
       <span>{describeContent(draft.options, draft.items.length === 1 ? draft.items[0] : undefined)}{clipCount > 0 && ` · 每项 ${clipCount} 个片段`}{hls && ' · ' + hls}</span>
       {draft.options.afterDownloadTranscription && <span>下载后转写 · {automaticTranscriptionOutputs[draft.options.afterDownloadTranscription.output]}
-        {draft.options.afterDownloadTranscription.translateToChinese ? ' · 简体中文' : ' · 原声语言'}</span>}
+        {' · ' + transcriptionOutputLanguages[transcriptionOutputLanguage(draft.options.afterDownloadTranscription)]}</span>}
       {removals.length > 0 && <details>
         <summary>移除 {removals.length} 段 · 保留并拼接其余内容</summary>
         <ul aria-label="将移除的时间范围">{removals.map(range => <li key={range.start}>
