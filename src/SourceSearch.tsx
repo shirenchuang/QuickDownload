@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, message } from './api'
 import type { MediaItem, SearchProvider, SearchResult, SearchSourceReport } from './api'
+import { accountLists } from './account-lists'
 import { displaySchedule } from './SchedulePicker'
 import { Icon, Modal } from './ui'
 import './source-search.css'
@@ -17,10 +18,12 @@ type Source = SearchProvider | 'all'
 
 type Props = {
   onResults: (items: MediaItem[], warnings: string[]) => void
+  onAccountList: (url: string) => void
   onClose: () => void
 }
 
-export function SourceSearch({ onResults, onClose }: Props) {
+export function SourceSearch({ onResults, onAccountList, onClose }: Props) {
+  const [showLists, setShowLists] = useState(false)
   const [source, setSource] = useState<Source>('youtube')
   const [query, setQuery] = useState('')
   const [singleLimit, setSingleLimit] = useState(20)
@@ -95,7 +98,21 @@ export function SourceSearch({ onResults, onClose }: Props) {
   }
 
   return <Modal title="站内搜索" onClose={close}>
-    <form className="source-search-form" aria-busy={searching} onSubmit={event => void search(event)}>
+    <div className="source-search-modes" role="group" aria-label="查找方式">
+      <button className="secondary-button" type="button" aria-pressed={!showLists} disabled={searching}
+        onClick={() => setShowLists(false)}>关键词搜索</button>
+      <button className="secondary-button" type="button" aria-pressed={showLists} disabled={searching}
+        onClick={() => setShowLists(true)}>账号列表</button>
+    </div>
+    {showLists ? <section className="source-account-lists" aria-label="账号列表">
+      <p className="field-hint">使用对应网站的登录设置读取列表。打开后勾选要下载的作品。</p>
+      {accountLists.map(({ site, lists }) => <fieldset key={site}>
+        <legend>{site}</legend>
+        {lists.map(({ label, url }) => <button key={url} className="secondary-button" type="button" onClick={() => onAccountList(url)}>
+          {label}<Icon name="arrow" tiny />
+        </button>)}
+      </fieldset>)}
+    </section> : <form className="source-search-form" aria-busy={searching} onSubmit={event => void search(event)}>
       <div className="source-search-controls">
         <label>平台
           <select value={source} onChange={event => { setSource(event.currentTarget.value as Source); resetFeedback() }} disabled={searching}>
@@ -136,7 +153,7 @@ export function SourceSearch({ onResults, onClose }: Props) {
           {combinedCount ? `查看 ${combinedCount} 条结果` : searching ? '搜索中…' : '搜索'}
         </button>
       </div>
-    </form>
+    </form>}
   </Modal>
 }
 

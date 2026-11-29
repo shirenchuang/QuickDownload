@@ -4634,6 +4634,18 @@ mod probe_error_tests {
     }
 
     #[test]
+    fn offers_login_recovery_when_bilibili_watch_later_requires_an_account() {
+        let target = "https://www.bilibili.com/watchlater/#/list";
+        let stderr = "ERROR: [BilibiliWatchlater] watchlater: You need to login to access your watchlater list";
+        let error = parse(target, Probe::Playlist("1:101".into()), false, b"null", stderr)
+            .err()
+            .expect("logged-out account list");
+        let failure = LinkFailure::new(1, error, None);
+        assert!(failure.login_settings);
+        assert!(!failure.network_settings);
+    }
+
+    #[test]
     fn reports_creator_page_restrictions_from_actual_extractor_messages() {
         let bilibili = "https://space.bilibili.com/3985676/upload/video";
         let stderr = "ERROR: [BilibiliSpaceVideo] 3985676: Request is blocked by server (412), please wait and try later.";

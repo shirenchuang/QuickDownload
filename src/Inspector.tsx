@@ -240,7 +240,8 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
         advanced: items.length === 1 && items[0].liveStatus === 'is_upcoming'
           ? { ...advancedDefaults, waitForVideo: defaultLiveCheckInterval } : defaultOptions.advanced })
   const [activePreset, setActivePreset] = useState(() => recovery ? '' : initialPreset?.id ?? '')
-  const [unchecked, setUnchecked] = useState<ReadonlySet<string>>(() => new Set(planEdit?.unchecked ?? restoredDraft?.unchecked))
+  const [unchecked, setUnchecked] = useState<ReadonlySet<string>>(() =>
+    new Set(planEdit?.unchecked ?? restoredDraft?.unchecked ?? recoveredUnchecked))
   const [batchMediaFilters, setBatchMediaFilters] = useState(emptyMediaFilters)
   const [mediaSort, setMediaSort] = useState<MediaSort>(restoredDraft?.mediaSort ?? 'original')
   const [batchOrder, setBatchOrder] = useState<BatchOrder>(restoredDraft?.batchOrder ?? 'original')
