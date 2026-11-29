@@ -92,6 +92,10 @@ fn network_retry_caps_automatic_attempts_and_counts_only_final_failure() {
     assert_eq!(task.status, Status::Failed);
     assert!(task.network_retry.is_none());
     assert_eq!(
+        task.diagnostics.as_ref().unwrap().retryable_network,
+        Some(Reason::Timeout)
+    );
+    assert_eq!(
         snapshot.download_batches[task.batch_id.as_ref().unwrap()].failures,
         1
     );
@@ -104,6 +108,30 @@ fn network_retry_caps_automatic_attempts_and_counts_only_final_failure() {
     let snapshot = failure();
     assert_eq!(snapshot.tasks[0].status, Status::Failed);
     assert!(snapshot.tasks[0].network_retry.is_none());
+    let other = {
+        let mut runtime = queue.state.lock().unwrap();
+        let mut updated = runtime.snapshot.clone();
+        let task = &mut updated.tasks[1];
+        apply_task_failure(task, TraceBuilder::default(), "No space left on device");
+        let other = task.id.clone();
+        runtime.commit(updated).unwrap();
+        other
+    };
+    let selected = vec![id.clone(), other, "no-longer-in-queue".into()];
+    let report = queue
+        .apply_selection(&selected, SelectionAction::RetryNetwork)
+        .unwrap();
+    assert_eq!((report.applied, report.skipped), (1, 2));
+    let updated = queue.snapshot();
+    assert_eq!(updated.tasks[0].status, Status::Waiting);
+    assert!(updated.tasks[0].diagnostics.is_none());
+    assert_eq!(updated.tasks[0].progress, Some(35.0));
+    assert_eq!(updated.tasks[1].status, Status::Failed);
+    let batch_id = updated.tasks[0].batch_id.as_ref().unwrap();
+    assert_eq!(
+        updated.download_batches[batch_id].failures,
+        snapshot.download_batches[batch_id].failures
+    );
 }
 
 #[test]
