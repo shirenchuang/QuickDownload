@@ -176,6 +176,14 @@ pub(crate) fn verified_attachment_recovery(
     source: &Task,
     recoveries: &[&Task],
 ) -> AttachmentRecoveryStatus {
+    attachment_recovery_with_files(source, recoveries, |_, _| true)
+}
+
+pub(crate) fn attachment_recovery_with_files(
+    source: &Task,
+    recoveries: &[&Task],
+    includes: impl Fn(&str, &str) -> bool,
+) -> AttachmentRecoveryStatus {
     if source.missing_attachments.is_empty() {
         return AttachmentRecoveryStatus::default();
     }
@@ -203,6 +211,7 @@ pub(crate) fn verified_attachment_recovery(
             }
             let files = inventory
                 .saved_attachment_files(&recovery, attachment)
+                .filter(|file| includes(&recovery.id, &file.name))
                 .map(|file| RecoveredAttachmentFile {
                     task_id: recovery.id.clone(),
                     file: file.clone(),
@@ -222,6 +231,9 @@ pub(crate) fn verified_attachment_recovery(
             && same_subtitle_timeline(&source.options, &recovery.options)
         {
             for (track, file) in inventory.saved_source_subtitles(&recovery) {
+                if !includes(&recovery.id, &file.name) {
+                    continue;
+                }
                 let (_, files) = subtitles
                     .entry((track.id.clone(), track.automatic))
                     .or_insert_with(|| (track.clone(), Vec::new()));

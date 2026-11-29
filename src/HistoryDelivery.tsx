@@ -63,6 +63,7 @@ export default function HistoryDelivery({ tasks, batch, onClose }: {
       taskId: group.taskId, name, bytes, modifiedAt, ...(recoveryTaskId && { recoveryTaskId }),
     }))) ?? []
   const selectedTaskIds = new Set(selectedFiles.map(file => file.taskId))
+  const selectedRecoveryCount = selectedFiles.filter(file => file.recoveryTaskId).length
   const selectedWithWarnings = preview?.groups.filter(group => group.skippedFragments && selectedTaskIds.has(group.taskId)) ?? []
   const size = selectedFiles.reduce((total, file) => total + file.bytes, 0)
   const search = fileQuery.trim()
@@ -268,6 +269,7 @@ export default function HistoryDelivery({ tasks, batch, onClose }: {
         </div>}
         <div className="batch-media-selection delivery-selection" aria-label="导出范围">
           <span role="status">已选 <strong>{selectedFiles.length} 个文件</strong> · {formatSize(size)}
+            {selectedRecoveryCount > 0 && <small>含 {selectedRecoveryCount} 个补下载附件</small>}
             {search && <small>找到 {visibleKeys.size} 个文件{outsideSearch > 0 && ` · ${outsideSearch} 个已选文件未显示`}</small>}
           </span>
           {search && <button type="button" className="secondary-button" disabled={busy || !visibleKeys.size}
@@ -324,7 +326,14 @@ export default function HistoryDelivery({ tasks, batch, onClose }: {
       </div>}
       {receipt && <div className="delivery-result" role="status">
         <Icon name="check" />
-        <div><strong>{receipt.name}</strong><p>已导出 {receipt.files} 个成品文件 · {formatSize(receipt.bytes)}</p></div>
+        <div><strong>{receipt.name}</strong><p>已导出 {receipt.files} 个成品文件 · {formatSize(receipt.bytes)}</p>
+          {Boolean(receipt.recoveredTasks || receipt.tasksWithUnresolvedAttachments) && <p>
+            {[
+              receipt.recoveredTasks && `${receipt.recoveredTasks} 项包含补齐附件`,
+              receipt.tasksWithUnresolvedAttachments && `${receipt.tasksWithUnresolvedAttachments} 项仍有原缺项`,
+            ].filter(Boolean).join(' · ')}
+          </p>}
+        </div>
       </div>}
       {receipt && <button className="media-link-button delivery-verify-link" type="button" onClick={() => void verify(receipt.jobId)}>
         <Icon name="check" tiny />校验这个 ZIP</button>}
