@@ -1,6 +1,6 @@
 use std::{
     fs::{self, OpenOptions},
-    io::{self, Read, Write},
+    io::{self, BufRead, BufReader, Read, Take},
     path::Path,
 };
 
@@ -37,11 +37,49 @@ pub(crate) fn read_file_bytes(path: &Path, max_bytes: u64, label: &str) -> Resul
     Ok(bytes)
 }
 
+pub(crate) fn bounded_json_reader(
+    path: &Path,
+    max_bytes: u64,
+    label: &str,
+    read_error: &str,
+) -> Result<BufReader<Take<fs::File>>, String> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    }
+    let file = options.open(path).map_err(|_| read_error)?;
+    let metadata = file.metadata().map_err(|_| read_error)?;
+    if !metadata.is_file() {
+        return Err(read_error.into());
+    }
+    check_size(metadata.len(), label, max_bytes)?;
+    let mut reader = BufReader::new(file.take(max_bytes + 1));
+    if reader
+        .fill_buf()
+        .map_err(|_| read_error)?
+        .starts_with(b"\xef\xbb\xbf")
+    {
+        reader.consume(3);
+    }
+    Ok(reader)
+}
+
 pub(crate) fn write_json(path: &Path, content: &[u8], label: &str) -> Result<(), String> {
     if !path.is_absolute() || !is_json(path) {
         return Err("请选择使用 .json 扩展名的导出文件".into());
     }
     write_export(path, content, label)
+}
+
+pub(crate) fn copy_json(source: &Path, destination: &Path, label: &str) -> Result<(), String> {
+    if !destination.is_absolute() || !is_json(destination) {
+        return Err("请选择使用 .json 扩展名的导出文件".into());
+    }
+    let input = fs::File::open(source).map_err(|error| format!("无法读取{label}。{error}"))?;
+    write_export(destination, input, label)
 }
 
 pub(crate) fn write_zip(path: &Path, content: &[u8], label: &str) -> Result<(), String> {
@@ -72,7 +110,7 @@ fn write_with_extension(
     write_export(path, content, label)
 }
 
-fn write_export(path: &Path, content: &[u8], label: &str) -> Result<(), String> {
+fn write_export(path: &Path, mut content: impl Read, label: &str) -> Result<(), String> {
     let parent = path.parent().ok_or("无法确定导出文件夹")?;
     let replace = match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.is_file() => true,
@@ -82,8 +120,8 @@ fn write_export(path: &Path, content: &[u8], label: &str) -> Result<(), String> 
     };
     let mut file = tempfile::NamedTempFile::new_in(parent)
         .map_err(|error| format!("无法创建{label}。{error}"))?;
-    file.write_all(content)
-        .and_then(|()| file.as_file().sync_all())
+    io::copy(&mut content, file.as_file_mut())
+        .and_then(|_| file.as_file().sync_all())
         .map_err(|error| format!("无法写入{label}。{error}"))?;
     if replace {
         file.persist(path)

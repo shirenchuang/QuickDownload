@@ -6239,9 +6239,12 @@ mod tests {
         assert!(matches!(review, output_inventory::ReviewKind::Source));
         assert!(output_inventory::source_preview(&metadata).is_ok());
         assert_eq!(
-            crate::saved_comments_file(&task, "课件.info.json").unwrap(),
+            crate::saved_comments_file(&task, "课件.info.json").unwrap().0,
             metadata
         );
+        let (comment_media, comment_kind) = crate::saved_comments_file(&task, "课件.mp4").unwrap();
+        assert_eq!(comment_media, primary);
+        assert!(matches!(comment_kind, output_inventory::ReviewKind::Media));
         assert!(crate::saved_comments_file(&task, "../课件.info.json").is_err());
         assert!(crate::saved_comments_file(&task, "课件.zh-Hans.srt").is_err());
         let (description, review) =

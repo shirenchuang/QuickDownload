@@ -1,6 +1,9 @@
 use super::{ffmpeg_command, local_input_with_formats, probe_output, run, Media, Stream};
-use crate::{output_inventory::SOURCE_INFORMATION_LIMIT, portable_file};
-use std::{path::Path, time::Duration};
+use crate::{portable_file, source_comments::MAX_SOURCE_BYTES};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 use tokio::{fs, sync::watch};
 
 pub(super) fn attachment(media: &Media) -> Option<&Stream> {
@@ -26,7 +29,22 @@ pub(super) fn attachment(media: &Media) -> Option<&Stream> {
     matches.next().is_none().then_some(first)
 }
 
-pub(crate) async fn read(path: &Path, ffmpeg: &Path, ffprobe: &Path) -> Result<Vec<u8>, String> {
+pub(crate) struct Extracted {
+    _work: tempfile::TempDir,
+    path: PathBuf,
+}
+
+impl Extracted {
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+pub(crate) async fn extract(
+    path: &Path,
+    ffmpeg: &Path,
+    ffprobe: &Path,
+) -> Result<Extracted, String> {
     let changed = "成品文件已移动或发生变化，请重新打开成品规格。";
     let before = fs::symlink_metadata(path).await.map_err(|_| changed)?;
     if !before.is_file() {
@@ -41,7 +59,7 @@ pub(crate) async fn read(path: &Path, ffmpeg: &Path, ffprobe: &Path) -> Result<V
         .and_then(serde_json::Value::as_u64)
         .filter(|&bytes| bytes > 0)
         .ok_or("无法核对内嵌来源资料的大小。")?;
-    portable_file::check_size(expected, "内嵌来源资料", SOURCE_INFORMATION_LIMIT)?;
+    portable_file::check_size(expected, "内嵌来源资料", MAX_SOURCE_BYTES)?;
 
     let work = tempfile::tempdir().map_err(|_| "无法准备内嵌来源资料的临时目录。")?;
     let extracted = work.path().join("info.json");
@@ -66,14 +84,14 @@ pub(crate) async fn read(path: &Path, ffmpeg: &Path, ffprobe: &Path) -> Result<V
     {
         return Err(changed.into());
     }
-    tauri::async_runtime::spawn_blocking(move || {
-        let content =
-            portable_file::read_json(&extracted, "内嵌来源资料", SOURCE_INFORMATION_LIMIT)?;
-        if content.len() as u64 != expected {
-            return Err("内嵌来源资料不完整，请重新打开成品规格。".into());
-        }
-        Ok(content)
+    if !fs::symlink_metadata(&extracted)
+        .await
+        .is_ok_and(|file| file.is_file() && file.len() == expected)
+    {
+        return Err("内嵌来源资料不完整，请重新打开成品规格。".into());
+    }
+    Ok(Extracted {
+        _work: work,
+        path: extracted,
     })
-    .await
-    .map_err(|_| "读取内嵌来源资料中断。")?
 }

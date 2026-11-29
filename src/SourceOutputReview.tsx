@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { api, message, type OutputSourceReview } from './api'
 import { CopyFeedback, useCopyText } from './CopyFeedback'
+import { SavedComments } from './SavedComments'
 import { Icon } from './ui'
 
 export function SourceOutputReview({ review, embedded = false }: { review: OutputSourceReview; embedded?: boolean }) {
@@ -90,6 +91,7 @@ export function EmbeddedSourceOutputReview({ taskId, name, locked, onBusyChange 
       <button className="secondary-button" type="button" disabled={locked || saving} onClick={() => void save()}>
         <Icon name="tray" tiny />{saving ? '正在另存…' : '另存原始 JSON…'}
       </button>
+      <SavedComments taskId={taskId} name={name} locked={locked || saving} onBusyChange={onBusyChange} />
     </>}
     {saved && <p className="field-hint" role="status">已另存来源信息 JSON。</p>}
     {error && <p className="dialog-error" role="alert">{error}</p>}

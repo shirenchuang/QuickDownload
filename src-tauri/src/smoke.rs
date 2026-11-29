@@ -7356,7 +7356,8 @@ fn recovers_source_information_from_an_actual_download_without_the_sidecar() {
         recipe.subtitle_language = Some("en".into());
         recipe.advanced.embed_subtitles = true;
         recipe.advanced.embed_info_json = true;
-        let queue = Queue::open(&work.path().join("queue.sqlite3"), settings, tools.clone()).unwrap();
+        let queue =
+            Queue::open(&work.path().join("queue.sqlite3"), settings, tools.clone()).unwrap();
         queue.enqueue(item.items, recipe).unwrap();
         let finished = wait_for_finished(&queue).await;
         let task = &finished[0];
@@ -7368,7 +7369,12 @@ fn recovers_source_information_from_an_actual_download_without_the_sidecar() {
         let sidecar = fs::read_dir(path.parent().unwrap())
             .unwrap()
             .map(|entry| entry.unwrap().path())
-            .find(|path| path.file_name().unwrap().to_string_lossy().ends_with(".info.json"))
+            .find(|path| {
+                path.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .ends_with(".info.json")
+            })
             .unwrap();
         let expected = fs::read(&sidecar).unwrap();
         fs::remove_file(&sidecar).unwrap();
@@ -7382,17 +7388,20 @@ fn recovers_source_information_from_an_actual_download_without_the_sidecar() {
             .unwrap()
             .iter()
             .any(|track| track["kind"] == "subtitle"));
-        let recovered = history_merge::embedded_source::read(&path, ffmpeg, ffprobe).await.unwrap();
-        assert_eq!(recovered, expected);
+        let recovered = history_merge::embedded_source::extract(&path, ffmpeg, ffprobe)
+            .await
+            .unwrap();
+        assert_eq!(fs::read(recovered.path()).unwrap(), expected);
         assert_eq!(fs::read(&path).unwrap(), original);
-        let preview =
-            serde_json::to_value(output_inventory::embedded_source_preview(&recovered).unwrap())
-                .unwrap();
+        let preview = serde_json::to_value(
+            output_inventory::embedded_source_preview(recovered.path()).unwrap(),
+        )
+        .unwrap();
         assert_eq!(preview["kind"], "source");
         let source_json: serde_json::Value = serde_json::from_slice(&expected).unwrap();
         assert_eq!(preview["title"], source_json["title"]);
         let exported = work.path().join("恢复的资料.info.json");
-        crate::portable_file::write_json(&exported, &recovered, "来源信息 JSON").unwrap();
+        crate::portable_file::copy_json(recovered.path(), &exported, "来源信息 JSON").unwrap();
         let imported =
             serde_json::to_value(crate::batch_import::source_info::recover(&[exported]).unwrap())
                 .unwrap();
@@ -7407,12 +7416,89 @@ fn recovers_source_information_from_an_actual_download_without_the_sidecar() {
             .status()
             .unwrap()
             .success());
-        let audio_info = history_merge::inspect_output(&audio, ffprobe).await.unwrap();
-        assert_eq!(serde_json::to_value(audio_info).unwrap()["embeddedSource"], true);
+        let audio_info = history_merge::inspect_output(&audio, ffprobe)
+            .await
+            .unwrap();
         assert_eq!(
-            history_merge::embedded_source::read(&audio, ffmpeg, ffprobe).await.unwrap(),
-            expected
+            serde_json::to_value(audio_info).unwrap()["embeddedSource"],
+            true
         );
+        let audio_source = history_merge::embedded_source::extract(&audio, ffmpeg, ffprobe)
+            .await
+            .unwrap();
+        assert_eq!(fs::read(audio_source.path()).unwrap(), expected);
+
+        let mut comments =
+            vec![serde_json::json!({"id": "root-comment", "parent": "root", "text": "主评论"})];
+        comments.extend((0..34).map(|index| {
+            serde_json::json!({
+                "id": format!("reply-{index}"), "parent": "root-comment", "author": "Studio A",
+                "text": format!("剪辑讨论 {index}"), "like_count": index,
+            })
+        }));
+        let input = work.path().join("large-info.json");
+        let mut bytes = b"\xef\xbb\xbf".to_vec();
+        serde_json::to_writer(
+            &mut bytes,
+            &serde_json::json!({
+                "title": "大容量评论资料", "webpage_url": format!("{base}/page.html"),
+                "padding": "x".repeat(17 * 1024 * 1024), "comments": comments,
+            }),
+        )
+        .unwrap();
+        fs::write(&input, &bytes).unwrap();
+        let archive = work.path().join("内嵌大容量评论.mka");
+        assert!(Command::new(ffmpeg)
+            .args(["-v", "error", "-i"])
+            .arg(&audio)
+            .args(["-map", "0:a:0", "-c", "copy", "-attach"])
+            .arg(&input)
+            .args([
+                "-metadata:s:t:0",
+                "mimetype=application/json",
+                "-metadata:s:t:0",
+                "filename=info.json"
+            ])
+            .arg(&archive)
+            .status()
+            .unwrap()
+            .success());
+        let archived_bytes = fs::read(&archive).unwrap();
+        fs::remove_file(input).unwrap();
+        let attachment = history_merge::embedded_source::extract(&archive, ffmpeg, ffprobe)
+            .await
+            .unwrap();
+        let preview = serde_json::to_value(
+            output_inventory::embedded_source_preview(attachment.path()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(preview["title"], "大容量评论资料");
+        let filter =
+            serde_json::from_value(serde_json::json!({"query": "studio", "kind": "reply"}))
+                .unwrap();
+        let page = serde_json::to_value(
+            crate::source_comments::page(attachment.path(), &filter, 2).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(page["total"], 35);
+        assert_eq!(page["matched"], 34);
+        assert_eq!(page["rows"].as_array().unwrap().len(), 4);
+        assert_eq!(page["rows"][0]["text"], "剪辑讨论 30");
+        let csv = work.path().join("本次筛选.csv");
+        assert_eq!(
+            crate::source_comments::export(attachment.path(), &csv, &filter).unwrap(),
+            34
+        );
+        let csv = fs::read_to_string(csv).unwrap();
+        assert!(csv.contains("\"reply-0\",\"root-comment\",\"Studio A\""));
+        assert!(!csv.contains("主评论"));
+        let exported = work.path().join("原始大容量信息.json");
+        crate::portable_file::copy_json(attachment.path(), &exported, "来源信息 JSON").unwrap();
+        assert_eq!(fs::read(exported).unwrap(), bytes);
+        assert_eq!(fs::read(archive).unwrap(), archived_bytes);
+        let temporary = attachment.path().to_owned();
+        drop(attachment);
+        assert!(!temporary.exists());
     });
 }
 
