@@ -156,6 +156,7 @@ export type DownloadEditorContext = Pick<Props, 'defaultDestination' | 'folderBy
 type PlanEdit = {
   draft: EnqueueDraft
   unchecked?: ReadonlySet<string>
+  focusAudio?: boolean
   onApply: (draft: EnqueueDraft) => void
   onClose: () => void
   onBusyChange: (busy: boolean) => void
@@ -187,15 +188,15 @@ export function Inspector(props: Props & { onCollapse?: () => void }) {
   )
 }
 
-export function DownloadPlanEditor({ context, draft, unchecked, onApply, onClose }: DownloadPlanEditorProps) {
+export function DownloadPlanEditor({ context, draft, unchecked, focusAudio, onApply, onClose }: DownloadPlanEditorProps) {
   const [busy, setBusy] = useState(false)
   return <Modal title="编辑下载计划" className="download-plan-editor" onClose={onClose} closeDisabled={busy}>
     <PreparedOptions {...context} items={draft.items} analyzing={false} enqueueing={false}
-      planEdit={{ draft, unchecked, onApply, onClose, onBusyChange: setBusy }} />
+      planEdit={{ draft, unchecked, focusAudio, onApply, onClose, onBusyChange: setBusy }} />
   </Modal>
 }
 
-type DownloadPlanEditorProps = Pick<PlanEdit, 'draft' | 'unchecked' | 'onApply' | 'onClose'> & { context: DownloadEditorContext }
+type DownloadPlanEditorProps = Pick<PlanEdit, 'draft' | 'unchecked' | 'focusAudio' | 'onApply' | 'onClose'> & { context: DownloadEditorContext }
 
 function removalFields(options?: DownloadOptions): ClipDraft[] {
   return options?.removeRanges?.length ? options.removeRanges.map((range, id) => ({
@@ -365,6 +366,25 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
   )
   const cap = options.quality
   const qualityControl = useRef<HTMLSelectElement>(null)
+  const higherQualityControl = useRef<HTMLButtonElement>(null)
+  const automaticTrackControl = useRef<HTMLButtonElement>(null)
+  const mergeAudioControl = useRef<HTMLInputElement>(null)
+  const [focusAudio, setFocusAudio] = useState(planEdit?.focusAudio ?? false)
+  useEffect(() => {
+    if (!focusAudio) return
+    const merge = mergeAudioControl.current
+    if (merge) {
+      setMoreSettingsOpen(true)
+      const trackDetails = merge.closest('details')
+      if (trackDetails) trackDetails.open = true
+    }
+    const frame = requestAnimationFrame(() => {
+      const control = merge ?? automaticTrackControl.current ?? higherQualityControl.current ?? qualityControl.current
+      control?.focus()
+      setFocusAudio(false)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [focusAudio])
   const exceedsHeightCap = choosingVideo && !shortEdge && !options.advanced?.formatSelector?.trim() && cap !== null && knownHeights.length > 0 &&
     knownHeights.every(height => height > cap)
   const validTransfer = isValidDownloadTransfer(options.transfer)
@@ -984,8 +1004,8 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
           {choosingVideo && <p className="output-note" role="status" data-warning={videoSummary.warning}>
             <Icon name={videoSummary.warning ? 'alert' : 'audio'} tiny />
             <span>{videoSummary.sound}</span>
-            {manualVideo && <button type="button" className="media-link-button" onClick={restoreAutomaticTracks}>改用自动选轨</button>}
-            {higherSoundQuality !== undefined && <button type="button" className="media-link-button" disabled={enqueueing}
+            {manualVideo && <button type="button" ref={automaticTrackControl} className="media-link-button" onClick={restoreAutomaticTracks}>改用自动选轨</button>}
+            {higherSoundQuality !== undefined && <button type="button" ref={higherQualityControl} className="media-link-button" disabled={enqueueing}
               onClick={() => useQuality(higherSoundQuality, options.qualityBasis)}>改用 {qualityLabel(higherSoundQuality, shortEdge ? undefined : items[0])}</button>}
             {videoSummary.audioOnly &&
               <button type="button" className="media-link-button" onClick={() => assign('mode', 'audio')}>改为下载音频</button>}
@@ -1006,7 +1026,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
                 activeMultistreams={advanced?.audioMultistreams === true} activeMode={target.kind}
                 embedMetadata={advanced?.embedMetadata === true}
                 onEmbedMetadata={embedMetadata => assign('advanced', { ...advancedDefaults, ...options.advanced, embedMetadata })}
-                combineAudio={combineTrackAudio}
+                combineAudio={combineTrackAudio} mergeAudioControl={mergeAudioControl}
                 onCombineAudio={changeTrackAudio} onAutomaticTracks={restoreAutomaticTracks} onTrack={chooseMediaTrack}
                 onChapter={(start, end) => applyClip({ start, end }, true)} selectedClips={clips} onManual={openManualTracks} />}
               {(recovery || planEdit) && <>
@@ -1348,6 +1368,11 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
       </div>
       {preview && <Suspense fallback={<p className="field-hint" role="status">正在打开下载计划…</p>}>
         <DownloadPreview draft={preview} onReorder={changePreviewOrder} defaultDestination={defaultDestination}
+          onAdjustAudio={excluded => {
+            if (excluded?.size) setUnchecked(previous => new Set([...previous, ...excluded]))
+            setPreview(null)
+            setFocusAudio(true)
+          }}
           onPreferencesChange={preferences => {
             setDestinationOverride(preferences.destinationOverride)
             setPreview(previous => previous && { ...previous, preferences })

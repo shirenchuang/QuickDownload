@@ -114,4 +114,18 @@
 .download-plan-review { margin: 7px 0; }
 .download-plan-review p { margin: 0; }
 .download-plan-review .media-link-button { margin-top: 4px; }
+.download-plan-audio-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 10px;
+  margin-top: 7px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  background: var(--amber-bg);
+  color: var(--amber);
+  font-size: 12px;
+}
+.download-plan-audio-action .media-link-button { margin: 0; }
 
