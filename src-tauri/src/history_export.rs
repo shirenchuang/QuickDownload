@@ -290,6 +290,7 @@ mod tests {
                 title: id.into(),
                 source: "媒体来源".into(),
                 author: None,
+                source_description: None,
                 creator: None,
                 media_id: None,
                 archive_keys: Vec::new(),

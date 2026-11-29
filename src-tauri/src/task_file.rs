@@ -100,6 +100,7 @@ impl TaskRecipe {
             title,
             source,
             author,
+            source_description: None,
             creator: None,
             media_id: None,
             archive_keys: Vec::new(),

@@ -1199,6 +1199,7 @@ impl Tools {
         full.thumbnail = thumbnails.next();
         full.thumbnail_alternatives = thumbnails.collect();
         full.duration = full.duration.or(item.duration);
+        full.source_description = full.source_description.or(item.source_description);
         if !full.is_audio_only() {
             full.orientation = full.orientation.or(prior_orientation);
         }
@@ -3592,6 +3593,9 @@ fn media_with_url(
         author: field(document, "uploader")
             .or_else(|| field(document, "channel"))
             .map(str::to_owned),
+        source_description: field(document, "description")
+            .filter(|description| !description.trim().is_empty())
+            .map(Box::from),
         creator: field(document, "creator").map(str::to_owned),
         media_id: field(document, "id").map(|id| id.chars().take(240).collect()),
         archive_keys: if playlist_index.is_some() && document["formats"].is_null() {

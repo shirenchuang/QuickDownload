@@ -686,6 +686,8 @@ export type SubscriptionRules = import('./MediaMetadataFields').MediaMetadataRul
   stopAfterKnown?: number | null
   includeTitles: string
   excludeTitles: string
+  descriptionContains?: string
+  descriptionExcludes?: string
   minDuration: number | null
   maxDuration: number | null
   orientation?: VideoOrientation

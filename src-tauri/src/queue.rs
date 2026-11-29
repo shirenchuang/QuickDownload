@@ -3875,6 +3875,7 @@ mod tests {
             title: format!("Episode {number}"),
             source: "Example Source".into(),
             author: Some("A/B".into()),
+            source_description: None,
             creator: None,
             media_id: None,
             archive_keys: Vec::new(),

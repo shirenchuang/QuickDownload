@@ -26,12 +26,29 @@ const livePolicies = {
   exclude: ['跳过直播及回放', '只保存日常发布的内容。'],
 } as const
 
+const descriptionFields = [
+  { key: 'descriptionContains', label: '简介包含', example: '完整课程' },
+  { key: 'descriptionExcludes', label: '简介不含', example: '预告' },
+] as const
+
+function descriptionRuleError(rules: Rules) {
+  return descriptionFields.some(({ key }) => {
+    const keyword = rules[key] ?? ''
+    return /\p{Cc}/u.test(keyword) || [...keyword.trim()].length > 80
+  }) ? '简介关键词须为 80 字符以内的单行文字。' : ''
+}
+
+export function subscriptionRuleError(rules: Rules) {
+  return metadataRuleError(rules) || descriptionRuleError(rules)
+}
+
 function RulesFields({ rules, onChange, disabled }: { rules: Rules; onChange: (rules: Rules) => void; disabled?: boolean }) {
   function set<K extends keyof Rules>(field: K, value: Rules[K]) {
     onChange({ ...rules, [field]: value })
   }
   const livePolicy = rules.livePolicy ?? 'onAir'
   const metadataError = metadataRuleError(rules)
+  const descriptionError = descriptionRuleError(rules)
 
   return <fieldset className="subscription-rule-fields" disabled={disabled}>
     <div className="subscription-fields">
@@ -70,6 +87,17 @@ function RulesFields({ rules, onChange, disabled }: { rules: Rules; onChange: (r
       </label>
     </div>
     <p className="field-hint">多个关键词用逗号隔开，包含和排除各自匹配任一词。</p>
+    <details className="metadata-rule-details">
+      <summary>简介关键词{descriptionFields.some(({ key }) => rules[key]?.trim()) ? ' · 已启用' : ''}</summary>
+      <div className="subscription-fields">
+        {descriptionFields.map(({ key, label, example }) => <label key={key}>{label}
+          <input type="text" maxLength={160} value={rules[key] ?? ''} placeholder={example}
+            onChange={event => set(key, event.currentTarget.value || undefined)} />
+        </label>)}
+      </div>
+      <p className="field-hint">按字面匹配，忽略大小写。填写「简介包含」时，缺少简介的作品会跳过。</p>
+      {descriptionError && <p className="dialog-error" role="alert">{descriptionError}</p>}
+    </details>
     <div className="subscription-fields">
       <label>最短时长（秒）
         <input type="number" min={1} max={31536000} value={rules.minDuration ?? ''} onChange={event => set('minDuration', event.target.value ? event.target.valueAsNumber : null)} />
@@ -113,7 +141,7 @@ export function EditSubscriptionRules({ subscriptionId, initial, onClose, onSave
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const [preview, setPreview] = useState<SubscriptionPreviewRequest>()
-  const canSubmit = !saving && !metadataRuleError(rules)
+  const canSubmit = !saving && !subscriptionRuleError(rules)
   async function submit(event: FormEvent) {
     event.preventDefault()
     if (!canSubmit) return

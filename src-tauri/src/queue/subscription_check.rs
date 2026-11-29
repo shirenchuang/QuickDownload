@@ -415,6 +415,7 @@ pub(super) fn apply_scan(
             observe(DecisionRow::new(&media, Action::Reuse));
             continue;
         }
+        media.source_description = None;
         let mut task = new_task(media, download_options, destination, &mut reserved)?;
         task.require_existing_destination = require_existing_destination;
         task.subscription_origins.push(origin.clone());
@@ -480,6 +481,8 @@ mod tests {
                     stop_after_known: Some(1),
                     include_titles: "访谈".into(),
                     exclude_titles: "预告".into(),
+                    description_contains: Some(" [a&b] '课程' + ".into()),
+                    description_excludes: Some("预告".into()),
                     min_duration: Some(10),
                     published_after: Some("2024-01-01".into()),
                     published_before: Some("2024-12-31".into()),
@@ -499,6 +502,26 @@ mod tests {
                 .rows
                 .iter()
                 .all(|item| item.action == Action::Baseline));
+            assert_eq!(serde_json::to_value(queue.snapshot()).unwrap(), before);
+            let mut description_only = input(true);
+            description_only.rules.exclude_titles.clear();
+            description_only.rules.min_duration = None;
+            description_only.rules.published_after = None;
+            description_only.rules.published_before = None;
+            let description_preview = queue
+                .preview_subscription(PreviewRequest::Draft {
+                    input: Box::new(description_only),
+                })
+                .await
+                .unwrap();
+            for (title, reason) in [
+                ("访谈 未注明日期", "简介含有排除词「预告」"),
+                ("访谈 短片", "来源未提供筛选所需的简介"),
+            ] {
+                let row = description_preview.rows.iter().find(|row| row.title == title).unwrap();
+                assert_eq!(row.action, Action::SkipRules);
+                assert_eq!(row.reason.as_deref(), Some(reason));
+            }
             assert_eq!(serde_json::to_value(queue.snapshot()).unwrap(), before);
             let id = queue.add_subscription(input(true)).unwrap();
             let saved = serde_json::to_value(queue.snapshot()).unwrap();
@@ -553,6 +576,7 @@ mod tests {
             assert!(full.rows.iter().all(|item| item.action == Action::Known));
             let mut edited = input(true).rules;
             edited.exclude_titles = "正片".into();
+            edited.description_contains = None;
             let proposed = |recheck_existing| PreviewRequest::Saved {
                 id: id.clone(),
                 force_full: false,

@@ -163,6 +163,10 @@ def smoke_media_files(root: Path, port: int, ffmpeg_program="ffmpeg") -> None:
             episodes.append(f"<pubDate>{date}</pubDate>")
         if index == 125:
             episodes.append("<itunes:explicit>true</itunes:explicit>")
+        if index == 124:
+            episodes.append("<description>这段是预告</description>")
+        if index in (122, 125):
+            episodes.append("<description>幕后资料 [A&amp;B] '课程' + 完整说明</description>")
         episodes.extend((f"<itunes:duration>{duration}</itunes:duration>",
                          f'<enclosure url="http://127.0.0.1:{port}/fixture.mp4?episode={index}" type="video/mp4"/>',
                          "</item>"))
