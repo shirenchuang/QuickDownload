@@ -65,7 +65,8 @@ mod subscription_files;
 mod subscription_runs;
 mod task_files;
 pub(crate) use attachment_recovery::{
-    recovery_tasks_by_source, verified_attachment_recovery, AttachmentRecoveryStatus,
+    attachment_recovery_with_files, recovery_tasks_by_source, verified_attachment_recovery,
+    AttachmentRecoveryStatus,
 };
 use batch_merge::BatchMergePreview;
 use destinations::DestinationState;
@@ -5417,12 +5418,14 @@ mod tests {
         fs::create_dir_all(queue.settings().destination).unwrap();
         let mut item = media(1);
         item.title = "课程".into();
-        item.subtitles.push(Subtitle {
-            id: "fr".into(),
-            label: "法语".into(),
-            automatic: false,
-            formats: vec!["srt".into()],
-        });
+        item.subtitles.extend(
+            [("fr", "法语"), ("de", "德语")].map(|(id, label)| Subtitle {
+                id: id.into(),
+                label: label.into(),
+                automatic: false,
+                formats: vec!["srt".into()],
+            }),
+        );
         let batch = queue
             .enqueue(vec![item.clone(), media(2)], options(Mode::Video))
             .unwrap()
@@ -5461,11 +5464,13 @@ mod tests {
             let mut next = runtime.snapshot.clone();
             next.tasks[0].missing_attachments =
                 vec![MissingAttachment::Subtitle, MissingAttachment::Description];
-            next.tasks[0].missing_subtitle_tracks = vec![MissingSubtitleTrack {
-                id: "fr".into(),
-                automatic: Some(false),
-                file_only: false,
-            }];
+            next.tasks[0].missing_subtitle_tracks = ["fr", "de"]
+                .map(|id| MissingSubtitleTrack {
+                    id: id.into(),
+                    automatic: Some(false),
+                    file_only: false,
+                })
+                .into();
             runtime.commit(next).unwrap();
         }
         let recovery = queue
@@ -5478,7 +5483,12 @@ mod tests {
                     pack_subtitles: true,
                     pack_cover: false,
                     pack_description: true,
-                    subtitle_language: Some("fr".into()),
+                    subtitle_tracks: ["fr", "de"]
+                        .map(|id| crate::model::SubtitleChoice {
+                            id: id.into(),
+                            automatic: false,
+                        })
+                        .into(),
                     ..Default::default()
                 },
             )
@@ -5489,18 +5499,19 @@ mod tests {
             &recovery,
             &[
                 ("课程.fr.srt", b"recovered file"),
+                ("课程.de.srt", b"other subtitle language"),
                 ("课程.description", b"description"),
             ],
         );
         let preview = json!(delivery::preview(&queue, vec![ids[0].clone()], Some(&batch)).unwrap());
         let files = preview["groups"][0]["files"].as_array().unwrap();
         assert_eq!(preview["groups"].as_array().unwrap().len(), 1);
-        assert_eq!(files.len(), 4);
+        assert_eq!(files.len(), 5);
         let attachments = files
             .iter()
             .filter(|file| file["recoveryTaskId"] == recovery)
             .collect::<Vec<_>>();
-        assert_eq!(attachments.len(), 2);
+        assert_eq!(attachments.len(), 3);
         assert!(attachments.iter().any(|file| file["name"] == "课程.fr.srt"));
         let both =
             json!(delivery::preview(&queue, vec![recovery.clone(), ids[0].clone()], None).unwrap());
@@ -5517,7 +5528,7 @@ mod tests {
         let assembled = || {
             files
                 .iter()
-                .filter(|file| file["name"] != "课程.description")
+                .filter(|file| file["name"] != "课程.description" && file["name"] != "课程.de.srt")
                 .map(|file| select(file, file["recoveryTaskId"].as_str()))
                 .collect::<Vec<_>>()
         };
@@ -5540,9 +5551,13 @@ mod tests {
             |_| {},
         )
         .unwrap();
-        assert_eq!(json!(receipt)["files"], 3);
+        let receipt = json!(receipt);
+        assert_eq!(receipt["files"], 3);
+        assert_eq!(receipt["recoveredTasks"], 1);
+        assert_eq!(receipt["tasksWithUnresolvedAttachments"], 1);
         let mut archive = zip::ZipArchive::new(fs::File::open(&zip_path).unwrap()).unwrap();
-        let names = archive.file_names()
+        let names = archive
+            .file_names()
             .map(|name| name.unwrap().into_owned())
             .collect::<Vec<_>>();
         assert_eq!(
@@ -5577,17 +5592,124 @@ mod tests {
             .unwrap();
         assert!(manifest.contains("\"附件来源\""));
         assert_eq!(manifest.matches("\"补下载\"").count(), 1);
+        let cell = |manifest: &str, heading: &str| {
+            let mut lines = manifest.lines();
+            let index = lines
+                .next()
+                .unwrap()
+                .split(',')
+                .position(|column| {
+                    column.trim_start_matches('\u{feff}').trim_matches('"') == heading
+                })
+                .unwrap();
+            lines
+                .next()
+                .unwrap()
+                .split(',')
+                .nth(index)
+                .unwrap()
+                .trim_matches('"')
+                .to_owned()
+        };
+        assert_eq!(cell(&manifest, "保存时缺少"), "字幕文件（de、fr）、简介");
+        assert_eq!(
+            cell(&manifest, delivery::RECOVERED_ATTACHMENT_COLUMN),
+            "字幕文件（fr）"
+        );
+        assert_eq!(
+            cell(&manifest, delivery::UNRESOLVED_ATTACHMENT_COLUMN),
+            "字幕文件（de）、简介"
+        );
         let mut batch_manifest = String::new();
         archive
             .by_name("批次清单.csv")
             .unwrap()
             .read_to_string(&mut batch_manifest)
             .unwrap();
-        assert!(batch_manifest.contains("\"3\""));
+        assert_eq!(cell(&batch_manifest, "包内文件数"), "3");
+        assert_eq!(
+            cell(&batch_manifest, delivery::RECOVERED_ATTACHMENT_COLUMN),
+            "字幕文件（fr）"
+        );
+        assert_eq!(
+            cell(&batch_manifest, delivery::UNRESOLVED_ATTACHMENT_COLUMN),
+            "字幕文件（de）、简介"
+        );
         assert!(!batch_manifest.contains("Episode 2"));
         assert_eq!(
             json!(delivery::verify(&zip_path, cancel.clone(), |_| {}).unwrap())["issueCount"],
             0
+        );
+
+        let complete_file_set = || {
+            files
+                .iter()
+                .map(|file| select(file, file["recoveryTaskId"].as_str()))
+                .collect()
+        };
+        let export_with_notes = |name: &str, selections| {
+            let path = work.path().join(name);
+            let receipt = delivery::export(
+                &queue,
+                selections,
+                &path,
+                false,
+                scope(),
+                cancel.clone(),
+                |_| {},
+            )
+            .unwrap();
+            let mut zip = zip::ZipArchive::new(fs::File::open(&path).unwrap()).unwrap();
+            let mut csv = String::new();
+            zip.by_name("成品清单.csv")
+                .unwrap()
+                .read_to_string(&mut csv)
+                .unwrap();
+            (json!(receipt), csv)
+        };
+        let (complete, csv) = export_with_notes("齐全.zip", complete_file_set());
+        assert_eq!(complete["recoveredTasks"], 1);
+        assert!(complete.get("tasksWithUnresolvedAttachments").is_none());
+        assert_eq!(
+            cell(&csv, delivery::RECOVERED_ATTACHMENT_COLUMN),
+            "字幕文件（de、fr）、简介"
+        );
+        assert!(cell(&csv, delivery::UNRESOLVED_ATTACHMENT_COLUMN).is_empty());
+
+        let (main_only, csv) = export_with_notes(
+            "仅视频.zip",
+            vec![select(
+                files
+                    .iter()
+                    .find(|file| file["name"] == "课程.mp4")
+                    .unwrap(),
+                None,
+            )],
+        );
+        assert_eq!(main_only["tasksWithUnresolvedAttachments"], 1);
+        assert!(main_only.get("recoveredTasks").is_none());
+        assert!(cell(&csv, delivery::RECOVERED_ATTACHMENT_COLUMN).is_empty());
+        assert_eq!(
+            cell(&csv, delivery::UNRESOLVED_ATTACHMENT_COLUMN),
+            "字幕文件（de、fr）、简介"
+        );
+
+        {
+            let mut runtime = queue.state.lock().unwrap();
+            let mut next = runtime.snapshot.clone();
+            next.tasks[0]
+                .missing_attachments
+                .push(MissingAttachment::EmbeddedSubtitles);
+            runtime.commit(next).unwrap();
+        }
+        let (_, csv) = export_with_notes("独立字幕.zip", complete_file_set());
+        assert_eq!(
+            cell(&csv, delivery::RECOVERED_ATTACHMENT_COLUMN),
+            "字幕文件（de、fr）、简介"
+        );
+        assert_eq!(
+            cell(&csv, delivery::UNRESOLVED_ATTACHMENT_COLUMN),
+            "内嵌字幕（de、fr）"
         );
 
         let recovered_subtitle = attachments
@@ -5760,7 +5882,25 @@ mod tests {
         assert!(manifest.contains("\"SHA-256\""));
         assert_eq!(manifest.matches("已跳过缺失分片").count(), 2);
         assert!(manifest.contains("\"保存时缺少\""));
-        assert_eq!(manifest.matches("\"封面文件\"").count(), 2);
+        let mut rows = manifest.lines();
+        let columns = rows.next().unwrap().split(',').collect::<Vec<_>>();
+        let missing = columns
+            .iter()
+            .position(|column| *column == "\"保存时缺少\"")
+            .unwrap();
+        let unresolved = columns
+            .iter()
+            .position(|column| *column == "\"原缺项仍未交付\"")
+            .unwrap();
+        let missing_rows = rows
+            .map(|row| row.split(',').collect::<Vec<_>>())
+            .filter(|cells| cells[missing] == "\"封面文件\"")
+            .collect::<Vec<_>>();
+        assert_eq!(missing_rows.len(), 2);
+        assert!(missing_rows
+            .iter()
+            .all(|cells| cells[unresolved] == "\"封面文件\""));
+        assert_eq!(receipt["tasksWithUnresolvedAttachments"], 1);
         assert!(!manifest.contains("token=private"));
         assert!(!manifest.contains(work.path().to_str().unwrap()));
         let mut checksums = String::new();

@@ -5,10 +5,13 @@ use crate::{
         attachment_warning, csv_row, fragment_warning, FRAGMENT_WARNING_COLUMN,
         MISSING_ATTACHMENT_COLUMN,
     },
-    model::{MissingAttachment, MissingSubtitleTrack, Status, Task, MAX_SAFE_JSON_INTEGER},
+    model::{MissingAttachment, MissingSubtitleTrack, Snapshot, Status, Task, MAX_SAFE_JSON_INTEGER},
     output_folders::storage::{inspect_destination, Storage},
     output_inventory::{self, OutputFile},
-    queue::{recovery_tasks_by_source, verified_attachment_recovery, Queue},
+    queue::{
+        attachment_recovery_with_files, recovery_tasks_by_source, verified_attachment_recovery,
+        AttachmentRecoveryStatus, Queue,
+    },
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -29,6 +32,49 @@ const BATCH_MANIFEST: &str = "批次清单.csv";
 pub(crate) const CHECKSUMS: &str = "SHA256SUMS.txt";
 const CHECKSUM_COLUMN: &str = "SHA-256";
 const PATH_COLUMN: &str = "压缩包内路径";
+pub(crate) const RECOVERED_ATTACHMENT_COLUMN: &str = "随包补齐";
+pub(crate) const UNRESOLVED_ATTACHMENT_COLUMN: &str = "原缺项仍未交付";
+
+pub(crate) struct AttachmentDeliveryNotes {
+    pub(crate) recovered: String,
+    pub(crate) unresolved: String,
+}
+
+impl AttachmentDeliveryNotes {
+    fn from_recovery(task: &Task, recovery: &AttachmentRecoveryStatus) -> Self {
+        let recovered = task
+            .missing_attachments
+            .iter()
+            .copied()
+            .filter(|kind| {
+                recovery.complete.contains(kind)
+                    || (*kind == MissingAttachment::Subtitle
+                        && !recovery.recovered_subtitle_tracks.is_empty())
+            })
+            .collect::<Vec<_>>();
+        let unresolved = task
+            .missing_attachments
+            .iter()
+            .copied()
+            .filter(|kind| !recovery.complete.contains(kind))
+            .map(|kind| {
+                let tracks = if kind == MissingAttachment::Subtitle
+                    && !recovery.remaining_subtitle_tracks.is_empty()
+                {
+                    &recovery.remaining_subtitle_tracks
+                } else {
+                    &task.missing_subtitle_tracks
+                };
+                attachment_warning(&[kind], tracks)
+            })
+            .collect::<Vec<_>>()
+            .join("、");
+        Self {
+            recovered: attachment_warning(&recovered, &recovery.recovered_subtitle_tracks),
+            unresolved,
+        }
+    }
+}
 
 mod verification;
 pub(crate) use verification::{verify, Verification};
@@ -108,10 +154,15 @@ pub(crate) struct Progress {
 }
 
 #[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct Receipt {
     name: String,
     files: usize,
     bytes: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recovered_tasks: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tasks_with_unresolved_attachments: Option<usize>,
 }
 
 pub(crate) struct BatchScope<'a> {
@@ -257,11 +308,17 @@ pub(crate) fn validate(files: &[Selection], batch_id: Option<&str>) -> Result<u6
     Ok(bytes)
 }
 
-fn validate_recovery_files(queue: &Queue, files: &[Selection]) -> Result<(), String> {
-    if files.iter().all(|file| file.recovery_task_id.is_none()) {
-        return Ok(());
+fn prepare_attachment_notes(
+    snapshot: &Snapshot,
+    files: &[Selection],
+) -> Result<HashMap<String, AttachmentDeliveryNotes>, String> {
+    let mut selected_by_source = HashMap::<&str, HashSet<(&str, &str)>>::new();
+    for file in files {
+        let selected = selected_by_source.entry(&file.task_id).or_default();
+        if let Some(owner) = &file.recovery_task_id {
+            selected.insert((owner, &file.name));
+        }
     }
-    let snapshot = queue.snapshot();
     let tasks: HashMap<_, _> = snapshot
         .tasks
         .iter()
@@ -269,32 +326,41 @@ fn validate_recovery_files(queue: &Queue, files: &[Selection]) -> Result<(), Str
         .map(|task| (task.id.as_str(), task))
         .collect();
     let recoveries = recovery_tasks_by_source(&snapshot.tasks);
-    let mut verified = HashMap::new();
-    for file in files {
-        let Some(owner) = &file.recovery_task_id else {
+    let mut notes = HashMap::new();
+    for (id, selected) in selected_by_source {
+        let source = tasks
+            .get(id)
+            .ok_or("所选成品已无法访问，请重新核对成品。")?;
+        if selected.is_empty() && source.missing_attachments.is_empty() {
             continue;
-        };
-        let available = verified.entry(file.task_id.as_str()).or_insert_with(|| {
-            match (
-                tasks.get(file.task_id.as_str()),
-                recoveries.get(file.task_id.as_str()),
-            ) {
-                (Some(source), Some(related)) => verified_attachment_recovery(source, related)
-                    .files
-                    .into_iter()
-                    .map(|entry| (entry.task_id, entry.file.name))
-                    .collect::<HashSet<_>>(),
-                _ => HashSet::new(),
-            }
-        });
-        if !available.contains(&(owner.clone(), file.name.clone())) {
-            return Err(format!(
-                "「{}」的补下载文件已变化，请重新核对成品。",
-                file.name
-            ));
         }
+        let state = if selected.is_empty() {
+            AttachmentRecoveryStatus::default()
+        } else {
+            let related = recoveries.get(id).map(Vec::as_slice).unwrap_or_default();
+            let available = verified_attachment_recovery(source, related);
+            let keys = available
+                .files
+                .iter()
+                .map(|entry| (entry.task_id.as_str(), entry.file.name.as_str()))
+                .collect::<HashSet<_>>();
+            if let Some((_, name)) = selected.difference(&keys).next() {
+                return Err(format!("「{name}」的补下载文件已变化，请重新核对成品。"));
+            }
+            if selected.len() == keys.len() {
+                available
+            } else {
+                attachment_recovery_with_files(source, related, |owner, name| {
+                    selected.contains(&(owner, name))
+                })
+            }
+        };
+        notes.insert(
+            id.to_owned(),
+            AttachmentDeliveryNotes::from_recovery(source, &state),
+        );
     }
-    Ok(())
+    Ok(notes)
 }
 
 pub(crate) fn export(
@@ -310,7 +376,8 @@ pub(crate) fn export(
     if *cancel.borrow() {
         return Err("已取消成品导出。".into());
     }
-    validate_recovery_files(queue, &files)?;
+    let snapshot = queue.snapshot();
+    let attachment_notes = prepare_attachment_notes(&snapshot, &files)?;
     let parent = destination
         .parent()
         .filter(|path| path.is_absolute())
@@ -323,10 +390,11 @@ pub(crate) fn export(
                 *packed.entry(file.task_id.as_str()).or_insert(0) += 1;
             }
             batch_result::delivery_manifest(
-                &queue.snapshot(),
+                &snapshot,
                 scope.id,
                 scope.task_ids,
                 &packed,
+                &attachment_notes,
                 include_links,
             )
         })
@@ -353,6 +421,8 @@ pub(crate) fn export(
     columns.extend([
         FRAGMENT_WARNING_COLUMN,
         MISSING_ATTACHMENT_COLUMN,
+        RECOVERED_ATTACHMENT_COLUMN,
+        UNRESOLVED_ATTACHMENT_COLUMN,
         "附件来源",
         CHECKSUM_COLUMN,
     ]);
@@ -451,6 +521,17 @@ pub(crate) fn export(
         record.push(fragment_warning(task.skipped_fragments));
         let missing = attachment_warning(&task.missing_attachments, &task.missing_subtitle_tracks);
         record.push(&missing);
+        let attachments = attachment_notes.get(&task.id);
+        record.push(
+            attachments
+                .map(|notes| notes.recovered.as_str())
+                .unwrap_or_default(),
+        );
+        record.push(
+            attachments
+                .map(|notes| notes.unresolved.as_str())
+                .unwrap_or_default(),
+        );
         record.push(if file.recovery_task_id.is_some() {
             "补下载"
         } else {
@@ -499,6 +580,14 @@ pub(crate) fn export(
     draft
         .persist_noclobber(destination)
         .map_err(|error| write_error(error.error))?;
+    let recovered_tasks = attachment_notes
+        .values()
+        .filter(|notes| !notes.recovered.is_empty())
+        .count();
+    let unresolved = attachment_notes
+        .values()
+        .filter(|notes| !notes.unresolved.is_empty())
+        .count();
     Ok(Receipt {
         name: destination
             .file_name()
@@ -507,6 +596,8 @@ pub(crate) fn export(
             .into_owned(),
         files: total_files,
         bytes,
+        recovered_tasks: (recovered_tasks > 0).then_some(recovered_tasks),
+        tasks_with_unresolved_attachments: (unresolved > 0).then_some(unresolved),
     })
 }
 

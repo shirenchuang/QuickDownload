@@ -1,5 +1,8 @@
 use crate::{
     diagnostics::DiagnosticTrace,
+    history_delivery::{
+        AttachmentDeliveryNotes, RECOVERED_ATTACHMENT_COLUMN, UNRESOLVED_ATTACHMENT_COLUMN,
+    },
     history_export::{
         attachment_warning, csv_row, fragment_warning, FRAGMENT_WARNING_COLUMN,
         MISSING_ATTACHMENT_COLUMN,
@@ -52,6 +55,7 @@ pub(crate) fn delivery_manifest(
     id: &str,
     task_ids: Option<&[String]>,
     packed: &HashMap<&str, usize>,
+    attachment_notes: &HashMap<String, AttachmentDeliveryNotes>,
     include_links: bool,
 ) -> Result<Vec<u8>, String> {
     let batch = snapshot
@@ -72,7 +76,12 @@ pub(crate) fn delivery_manifest(
     if include_links {
         columns.push("可分享来源链接");
     }
-    columns.extend([FRAGMENT_WARNING_COLUMN, MISSING_ATTACHMENT_COLUMN]);
+    columns.extend([
+        FRAGMENT_WARNING_COLUMN,
+        MISSING_ATTACHMENT_COLUMN,
+        RECOVERED_ATTACHMENT_COLUMN,
+        UNRESOLVED_ATTACHMENT_COLUMN,
+    ]);
     let write_error = |error| format!("无法生成批次清单。{error}");
     csv_row(&mut output, &columns).map_err(write_error)?;
     let now = now_seconds();
@@ -100,6 +109,17 @@ pub(crate) fn delivery_manifest(
         row.push(fragment_warning(task.skipped_fragments));
         let missing = saved_attachment_warning(task);
         row.push(&missing);
+        let attachments = attachment_notes.get(&task.id);
+        row.push(
+            attachments
+                .map(|notes| notes.recovered.as_str())
+                .unwrap_or_default(),
+        );
+        row.push(
+            attachments
+                .map(|notes| notes.unresolved.as_str())
+                .unwrap_or_default(),
+        );
         csv_row(&mut output, &row).map_err(write_error)?;
     }
     Ok(output)
