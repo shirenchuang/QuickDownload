@@ -109,12 +109,7 @@ fn demuxer(path: &Path) -> Option<&'static str> {
     }
 }
 
-fn stage(
-    track: &Track,
-    directory: &Path,
-    number: usize,
-    duration: Option<f64>,
-) -> Result<StagedTrack, String> {
+fn stage(track: &Track, path: PathBuf, duration: Option<f64>) -> Result<StagedTrack, String> {
     let label = file_name(&track.path)?;
     let demuxer = demuxer(&track.path).expect("validated subtitle extension");
     if !track.language.is_empty()
@@ -151,13 +146,32 @@ fn stage(
             || format!("「{label}」调整后没有可用的字幕。请缩短提前或延后的时间，或检查原字幕。"),
         )?
     };
-    let path = directory.join(format!("track-{number}"));
     fs::write(&path, text).map_err(|_| "无法写入字幕暂存文件。")?;
     Ok(StagedTrack {
         path,
         demuxer,
         label,
     })
+}
+
+pub(crate) async fn prepare_for_render(
+    track: Track,
+    directory: &Path,
+    ffprobe: &Path,
+    cancel: &mut watch::Receiver<bool>,
+) -> Result<&'static str, String> {
+    let name = match demuxer(&track.path) {
+        Some("srt") => "caption.srt",
+        Some("webvtt") => "caption.vtt",
+        Some("ass") => "caption.ass",
+        _ => return Err("硬字幕支持 SRT、VTT、ASS 或 SSA 文件。".into()),
+    };
+    let path = directory.join(name);
+    let staged = tokio::task::spawn_blocking(move || stage(&track, path, None))
+        .await
+        .map_err(|_| "无法准备选中的字幕文件。")??;
+    verify_caption(&staged, ffprobe, cancel).await?;
+    Ok(name)
 }
 
 pub(crate) struct Options {
@@ -220,7 +234,7 @@ pub(crate) async fn attach(
         let staged = tracks
             .iter()
             .enumerate()
-            .map(|(i, track)| stage(track, &directory, i, duration))
+            .map(|(i, track)| stage(track, directory.join(format!("track-{i}")), duration))
             .collect::<Result<Vec<_>, _>>()?;
         Ok::<_, String>((tracks, staged))
     })

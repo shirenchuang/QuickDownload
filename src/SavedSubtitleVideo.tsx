@@ -1,50 +1,33 @@
 import { useState } from 'react'
 import { api, message } from './api'
-import type { HistoryMergeOutput, SubtitleAttachContainer } from './api'
-import { historyJobId } from './history-operation'
+import type { BatchTranscriptionOutput } from './api'
+import { isActiveTranscriptionJob, useBackgroundTranscription } from './BackgroundTranscription'
 import { Icon } from './ui'
 import './embedded-track-export.css'
 
-export function SavedSubtitleVideo({ taskId, original, subtitle, locked, onBusyChange, onPlay }: {
+type VideoMode = NonNullable<BatchTranscriptionOutput['video']>
+
+export function SavedSubtitleVideo({ taskId, original, subtitle, locked, onPlay }: {
   taskId: string
   original: string
   subtitle: string
   locked: boolean
-  onBusyChange: (busy: boolean) => void
   onPlay: (name: string) => Promise<void>
 }) {
-  const [container, setContainer] = useState<SubtitleAttachContainer>('mp4')
-  const [job, setJob] = useState<string>()
-  const [cancelling, setCancelling] = useState(false)
-  const [saved, setSaved] = useState<HistoryMergeOutput>()
+  const background = useBackgroundTranscription()
+  const [mode, setMode] = useState<VideoMode>('softMp4')
+  const [jobId, setJobId] = useState<string>()
   const [error, setError] = useState('')
+  const job = background.jobs.find(item => item.id === jobId)
+  const saved = job?.sources[0]?.files[0]
+  const working = job && isActiveTranscriptionJob(job)
 
-  async function save() {
-    if (job || locked) return
-    const jobId = historyJobId()
+  function save() {
     setError('')
-    setJob(jobId)
-    onBusyChange(true)
     try {
-      const result = await api.saveTranscriptionSubtitleVideo(taskId, original, subtitle, container, jobId)
-      if (result) setSaved(result)
+      setJobId(background.saveSubtitleVideo({ taskId, name: original }, subtitle, mode))
     } catch (failure) {
       setError(message(failure))
-    } finally {
-      setJob(undefined)
-      setCancelling(false)
-      onBusyChange(false)
-    }
-  }
-
-  async function cancel() {
-    if (!job || cancelling) return
-    setCancelling(true)
-    try {
-      await api.cancelHistoryOperation(job)
-    } catch (failure) {
-      setError(message(failure))
-      setCancelling(false)
     }
   }
 
@@ -52,7 +35,7 @@ export function SavedSubtitleVideo({ taskId, original, subtitle, locked, onBusyC
     if (!saved) return
     setError('')
     try {
-      const name = original.slice(0, original.lastIndexOf('/') + 1) + saved.name
+      const name = original.slice(0, original.lastIndexOf('/') + 1) + saved
       await (action === 'play' ? onPlay(name) : api.revealTaskFile(taskId, name))
     } catch (failure) {
       setError(message(failure))
@@ -60,28 +43,33 @@ export function SavedSubtitleVideo({ taskId, original, subtitle, locked, onBusyC
   }
 
   return <details className="embedded-track-export">
-    <summary onClick={event => { if (job) event.preventDefault() }}><Icon name="video" tiny />另存软字幕视频</summary>
+    <summary><Icon name="video" tiny />另存字幕视频</summary>
     <div className="embedded-track-body">
-      <p className="field-hint">用这份字幕和原视频另存一份，播放时可开关字幕。副本会保存在原视频旁，并出现在「转写版本」。</p>
+      <p className="field-hint">使用这份字幕生成视频，副本保存在原视频旁，并加入「转写版本」。</p>
       <div className="embedded-track-controls">
-        <label>保存格式
-          <select value={container} disabled={locked} onChange={event => setContainer(event.currentTarget.value as SubtitleAttachContainer)}>
-            <option value="mp4">MP4 · 兼容播放</option>
-            <option value="mkv">MKV · 保留原轨道和字幕样式</option>
+        <label>字幕显示方式
+          <select value={mode} disabled={locked || working} onChange={event => setMode(event.currentTarget.value as VideoMode)}>
+            <option value="softMp4">软字幕 MP4 · 播放时可开关</option>
+            <option value="soft">软字幕 MKV · 保留字幕样式</option>
+            <option value="hard">硬字幕 MP4 · 字幕固定显示</option>
           </select>
         </label>
       </div>
-      {container === 'mp4' && <p className="field-hint">MP4 可能需要转换音视频，并会简化 ASS 或 SSA 字幕样式。</p>}
+      {mode === 'softMp4' && <p className="field-hint">MP4 可能需要转换音视频，并会简化 ASS 或 SSA 字幕样式。</p>}
+      {mode === 'hard' && <p className="field-hint">将字幕写入画面，需要重新编码视频。HDR 视频请选择软字幕。</p>}
       <div className="embedded-track-actions">
-        <button className="secondary-button" type="button" disabled={locked} onClick={() => void save()}>
-          <Icon name="tray" tiny />{job ? '正在保存软字幕视频…' : '保存软字幕视频'}
+        <button className="secondary-button" type="button" disabled={locked || background.active} onClick={save}>
+          <Icon name="tray" tiny />在后台生成
         </button>
-        {job && <button className="secondary-button" type="button" disabled={cancelling} onClick={() => void cancel()}>
-          {cancelling ? '正在取消…' : '取消保存'}
+        {job && <button className="media-link-button" type="button" disabled={locked} onClick={() => background.showManual(job.id)}>
+          查看生成任务
         </button>}
       </div>
+      {working && <p className="field-hint" role="status">字幕视频正在后台生成，可以返回并继续使用客户端。</p>}
+      {background.active && !working && <p className="field-hint">已有转写、翻译或字幕生成任务正在处理。</p>}
+      {job?.error && <p className="dialog-error" role="alert">{job.error}</p>}
       {saved && <div className="embedded-track-result">
-        <p role="status">已保存 {saved.name}</p>
+        <p role="status">已保存 {saved}</p>
         <div className="embedded-track-actions">
           <button className="media-link-button" type="button" disabled={locked} onClick={() => void access('play')}>播放副本</button>
           <button className="media-link-button" type="button" disabled={locked} onClick={() => void access('locate')}>定位副本</button>

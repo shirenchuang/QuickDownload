@@ -458,11 +458,14 @@ function useCompletionActions(props: Props, options: CompletionProps, media: Tas
     let transcriptionStatus = automaticTranscriptionLabel(task)
     if (activeManual) {
       const current = activeTask && 'taskId' in activeTask && activeTask.taskId === task.id
-      transcriptionStatus = activeManual.kind === 'translation' ?
+      transcriptionStatus = activeManual.kind === 'savedSubtitleVideo' ?
+        hardCaptionProgressLabel(activeManual.progress) ?? '正在生成字幕视频' :
+        activeManual.kind === 'translation' ?
         (current ? '正在翻译字幕' : '本批翻译中') :
         (current ? hardCaptionProgressLabel(activeManual.progress) ?? '正在转写' : '本批转写中')
     } else if (pendingManual) {
-      transcriptionStatus = pendingManual.kind === 'translation' ? '字幕翻译待继续' : '转写待继续'
+      transcriptionStatus = pendingManual.kind === 'savedSubtitleVideo' ? '字幕视频待继续' :
+        pendingManual.kind === 'translation' ? '字幕翻译待继续' : '转写待继续'
     }
     return <TaskCard key={task.id} task={task} busy={props.busy.has(task.id)}
       onAction={props.onAction} onError={props.onError} onReveal={props.onReveal} onOutputs={() => setInspecting({ task })}
@@ -792,7 +795,7 @@ export function History({ query, onQuery, searchRef, onExported, onPlayError, tr
   const finished = useMemo(() => props.tasks.filter(task => task.status === 'done'), [props.tasks])
   const searched = useMemo(() => completedFirst(finished.filter(taskSearchMatcher(query))), [finished, query])
   const matches = useMemo(() => {
-    const manualIds = new Set(jobs.filter(job => job.kind === 'transcription' && isActiveTranscriptionJob(job))
+    const manualIds = new Set(jobs.filter(job => job.kind !== 'translation' && isActiveTranscriptionJob(job))
       .flatMap(job => job.sources.flatMap(source => 'taskId' in source && !source.files.length ? [source.taskId] : [])))
     const working = (task: Task) => manualIds.has(task.id) || task.automaticTranscription?.kind === 'running' ||
       (!task.automaticTranscription && Boolean(task.options.afterDownloadTranscription))

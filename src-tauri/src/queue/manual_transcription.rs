@@ -15,7 +15,7 @@ const SAVE_ERROR: &str = "无法保存后台转写任务。";
 const READ_ERROR: &str = "无法读取后台转写任务。";
 const UNAVAILABLE_FILE: &str = "转写成品已移动或无法读取。";
 
-#[derive(Clone, Copy, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
@@ -38,6 +38,10 @@ pub(crate) enum Work {
         bilingual: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         embedded_track: Option<usize>,
+    },
+    SavedSubtitleVideo {
+        subtitle: String,
+        video: VideoMode,
     },
 }
 
@@ -181,6 +185,7 @@ impl Job {
         let kind = match self.work {
             Work::Transcription { .. } => "transcription",
             Work::Translation { .. } => "translation",
+            Work::SavedSubtitleVideo { .. } => "savedSubtitleVideo",
         };
         let phase = if self.saved_count() == self.entries.len() {
             Phase::Finished
@@ -191,7 +196,7 @@ impl Job {
             id: self.id,
             kind,
             phase,
-            versions_in_history: self.destination.is_none() && kind == "transcription",
+            versions_in_history: self.destination.is_none() && kind != "translation",
             error: self.error,
             sources: self
                 .entries
@@ -409,14 +414,19 @@ impl Queue {
                     .rsplit_once('/')
                     .map_or_else(|| leaf.to_owned(), |(folder, _)| format!("{folder}/{leaf}"));
                 let registered = match job.work {
-                    Work::Transcription { .. } => task
+                    Work::Transcription { .. } | Work::SavedSubtitleVideo { .. } => task
                         .transcription_sources
                         .get(&relative)
                         .is_some_and(|source| source.name == *name),
-                    Work::Translation { bilingual, embedded_track, .. } => {
+                    Work::Translation {
+                        bilingual,
+                        embedded_track,
+                        ..
+                    } => {
                         task.subtitle_translations.get(&relative) == Some(name)
                             && task.bilingual_subtitle_translations.contains(&relative) == bilingual
-                            && task.subtitle_translation_tracks.get(&relative).copied() == embedded_track
+                            && task.subtitle_translation_tracks.get(&relative).copied()
+                                == embedded_track
                     }
                 };
                 if registered {

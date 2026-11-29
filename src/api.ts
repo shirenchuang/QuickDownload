@@ -574,7 +574,7 @@ export type BatchTranscriptionReceipt = {
 }
 export type ManualTranscriptionJob = {
   id: string
-  kind: 'transcription' | 'translation'
+  kind: 'transcription' | 'translation' | 'savedSubtitleVideo'
   phase: 'running' | 'interrupted' | 'stopped' | 'finished' | 'failed'
   versionsInHistory: boolean
   sources: (BatchMediaSource & { files: string[]; error: string | null })[]
@@ -943,8 +943,11 @@ export const api = {
     invoke<SubtitleAttachmentFile[]>('pick_history_subtitle_files', { id, name }),
   attachHistorySubtitles: (id: string, name: string, options: SubtitleAttachmentOptions, jobId: string) =>
     invoke<HistoryMergeOutput | null>('attach_history_subtitles', { request: { id, name, ...options, jobId } }),
-  saveTranscriptionSubtitleVideo: (id: string, original: string, subtitle: string, container: SubtitleAttachContainer, jobId: string) =>
-    invoke<HistoryMergeOutput | null>('save_transcription_subtitle_video', { request: { id, original, subtitle, container, jobId } }),
+  saveTranscriptionSubtitleVideo: (source: HistorySubtitle, subtitle: string, video: NonNullable<BatchTranscriptionOutput['video']>,
+    jobId: string, update: (progress: BatchTranscriptionProgress) => void) =>
+    invoke<BatchTranscriptionReceipt>('save_transcription_subtitle_video', {
+      request: { id: source.taskId, original: source.name, subtitle, video, jobId }, onProgress: new Channel(update),
+    }),
   exportHistory: (format: HistoryExportFormat, taskIds?: string[]) =>
     invoke<number | null>('export_history', { format, taskIds }),
   exportTaskFile: (taskIds: string[]) => invoke<number | null>('export_task_file', { taskIds }),
