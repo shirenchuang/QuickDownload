@@ -55,6 +55,8 @@
   color: var(--ink);
   font: inherit;
 }
+.playlist-range-count { padding: 5px 0; color: var(--ink); font-size: 12px; font-variant-numeric: tabular-nums; }
+.playlist-range-actions { margin-top: 8px; }
 .playlist-expression-fields label { flex: 1 1 180px; min-width: 0; }
 .playlist-expression-fields input { width: 100%; }
 .playlist-expression-choice { margin-top: 7px; }

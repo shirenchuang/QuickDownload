@@ -224,7 +224,8 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
   const [details, setDetails] = useState<ReadonlyMap<string, MediaItem>>(() => new Map())
   const items = useMemo(() => analyzed.map(item => {
     const detailed = details.get(mediaIdentity(item))
-    return detailed ? { ...detailed, linkTimes: mergeLinkTimes(item.linkTimes, detailed.linkTimes) } : item
+    return detailed ? { ...detailed, sourceIndex: item.sourceIndex ?? detailed.sourceIndex,
+      playlistTitle: item.playlistTitle ?? detailed.playlistTitle, linkTimes: mergeLinkTimes(item.linkTimes, detailed.linkTimes) } : item
   }), [analyzed, details])
   const [preview, setPreview] = useState<EnqueueDraft | null>(null)
   const [transcriptionOpen, setTranscriptionOpen] = useState<'fallback' | 'automatic'>()
