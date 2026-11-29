@@ -11,17 +11,25 @@ function defaultSelected(changes: GuidedRetryRequest['changes']) {
   return !changes.includes('wholeHls') && !changes.includes('removeQualityCap')
 }
 
-function SkippedTasks({ tasks, afterApply, open }: { tasks: GuidedRetrySkipped[]; afterApply?: boolean; open?: boolean }) {
+type TaskLinks = { ids: ReadonlySet<string>; open: (id: string) => void }
+
+function SkippedTasks({ tasks, afterApply, open, taskLinks }: {
+  tasks: GuidedRetrySkipped[]; afterApply?: boolean; open?: boolean; taskLinks?: TaskLinks
+}) {
   if (!tasks.length) return null
   return <details className="guided-retry-skipped" open={open}>
     <summary>{tasks.length} 项{afterApply ? '未重新排队' : '需单独处理'}</summary>
     <TaskPages tasks={tasks} label="未应用修复的任务" listClassName="guided-retry-skipped-list" empty="暂无任务"
-      renderTask={task => <div key={task.id}><strong>{task.title}</strong><p>{task.reason}</p></div>} />
+      renderTask={task => <div key={task.id}>
+        <strong>{task.title}</strong><p>{task.reason}</p>
+        {taskLinks?.ids.has(task.id) && <button type="button" className="media-link-button"
+          aria-label={'查看任务 ' + task.title} onClick={() => taskLinks.open(task.id)}>查看任务</button>}
+      </div>} />
   </details>
 }
 
-export default function BatchRetryDialog({ ids, onApply, onClose }: { ids: string[];
-  onApply: (requests: GuidedRetryRequest[]) => Promise<GuidedRetryResult>; onClose: () => void }) {
+export default function BatchRetryDialog({ ids, onApply, onClose, taskLinks }: { ids: string[];
+  onApply: (requests: GuidedRetryRequest[]) => Promise<GuidedRetryResult>; onClose: () => void; taskLinks?: TaskLinks }) {
   const [preview, setPreview] = useState<GuidedRetryPreview>()
   const [revision, setRevision] = useState(0)
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set())
@@ -63,7 +71,7 @@ export default function BatchRetryDialog({ ids, onApply, onClose }: { ids: strin
         <div className="guided-retry-result" role="status"><Icon name={result.applied ? 'check' : 'alert'} />
           <strong>已重新排队 {result.applied} 项</strong>
         </div>
-        <SkippedTasks tasks={result.skipped} afterApply open />
+        <SkippedTasks tasks={result.skipped} afterApply open taskLinks={taskLinks} />
       </> : preview ? <>
         {ready.length > 0 ? <>
           <p className="field-hint">勾选的任务将按下列修改重新下载。</p>
@@ -91,7 +99,7 @@ export default function BatchRetryDialog({ ids, onApply, onClose }: { ids: strin
                 {row.changes.includes('wholeHls') && <small className="guided-retry-range">整条下载可能会增加时长和体积。</small>}</span>
             </label>} />
         </> : <p className="field-hint">这些任务需要单独处理。</p>}
-        <SkippedTasks tasks={skipped} open={ready.length === 0} />
+        <SkippedTasks tasks={skipped} open={ready.length === 0} taskLinks={taskLinks} />
       </> : !error && <p className="field-hint" role="status">正在核对 {ids.length} 项失败任务…</p>}
       {error && <p className="dialog-error" role="alert">{error}</p>}
     </div>
