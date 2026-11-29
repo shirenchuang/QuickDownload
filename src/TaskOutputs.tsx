@@ -22,6 +22,7 @@ import { HistoryClips, SubtitleClipDialog } from './HistoryClips'
 import { HistoryTagEditor } from './HistoryTagEditor'
 import { RelinkOutputs } from './RelinkOutputs'
 import { TaskDownloadVersions } from './TaskDownloadVersions'
+import { taskDownloadSpec, taskStatuses } from './task-download-summary'
 import { captionVersionTitles } from './transcription'
 import type { CaptionVersionsView, TranscriptionSettingsValue } from './transcription'
 import { fpsLabel } from './video-picture'
@@ -67,6 +68,33 @@ const reviews = {
 } as const
 
 const localFileTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
+
+function MergeSources({ inputs, tasks, disabled, onOpen }: {
+  inputs: string[]
+  tasks: Task[]
+  disabled: boolean
+  onOpen: (id: string) => void
+}) {
+  return <details className="task-download-versions">
+    <summary>查看合并来源 <span>{inputs.length} 项</span></summary>
+    <ol className="task-download-version-list" aria-label="合并来源顺序">
+      {inputs.map((id, index) => {
+        const source = tasks.find(task => task.id === id)
+        const position = `第 ${index + 1} 项`
+        return <li className="task-download-version" key={id}>
+          <div className="output-file-info">
+            <strong>{source?.item.title ?? '找不到来源任务记录'}</strong>
+            <small>{position}{source && <> · {source.status === 'done' ? taskDownloadSpec(source) : taskStatuses[source.status].label}
+              {source.skippedFragments && <> · <span className="task-media-warning">有缺段提示</span></>}
+            </>}</small>
+          </div>
+          {source && <button type="button" className="secondary-button" disabled={disabled}
+            aria-label={`查看${position}来源 ${source.item.title}`} onClick={() => onOpen(id)}>查看来源</button>}
+        </li>
+      })}
+    </ol>
+  </details>
+}
 
 function ModifiedTime({ seconds }: { seconds?: number }) {
   if (seconds === undefined) return null
@@ -391,6 +419,8 @@ export function TaskOutputs({ task, chooseFile, captionView, transcription, onTr
   const locked = exporting
   const canRelink = !loading && Boolean(inventory?.missingPrimary || (!inventory && error) || inventory?.files.length === 0)
   const canRepeat = downloadHistory && !chooseFile && !captionView && !task.batchMerge && safeWebUrl(task.item.url)
+  const showDownloadHistory = downloadHistory && !chooseFile && !captionView
+  const inputs = task.batchMerge?.inputs
 
   return <><Modal title={reviewing?.review ? reviews[reviewing.review].title : versionTitle ?? (chooseFile ? '选择播放文件' : '成品文件')}
     className="task-output-dialog" onClose={onClose} closeDisabled={locked || relinking}>
@@ -426,8 +456,11 @@ export function TaskOutputs({ task, chooseFile, captionView, transcription, onTr
         </section>)}
       </div>
       {error && <p className="dialog-error" role="alert">{error}</p>}
-      {!chooseFile && !captionView && downloadHistory && <TaskDownloadVersions task={task} tasks={downloadHistory.tasks}
-        disabled={working || relinking || locked} onOpen={id => { onClose(); downloadHistory.onOpenTask(id) }} />}
+      {showDownloadHistory && (inputs?.length
+        ? <MergeSources inputs={inputs} tasks={downloadHistory.tasks} disabled={working || relinking || locked}
+          onOpen={id => { onClose(); downloadHistory.onOpenTask(id) }} />
+        : <TaskDownloadVersions task={task} tasks={downloadHistory.tasks} disabled={working || relinking || locked}
+          onOpen={id => { onClose(); downloadHistory.onOpenTask(id) }} />)}
       {showRelink && <RelinkOutputs ids={[task.id]} single onBusy={setRelinking} onComplete={refresh} />}
       <div className="dialog-actions output-actions">
         <span role="status">{loading ? '正在读取成品…' : files ? `${files.length} 个文件` : ''}</span>
