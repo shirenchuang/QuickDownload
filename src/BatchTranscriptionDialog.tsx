@@ -250,7 +250,8 @@ export default function BatchTranscriptionDialog({ tasks, settings, onConfigured
             </div>
             {softContainer === 'softMp4' && <p className="field-hint">{softMp4Hint}</p>}
           </>}
-          {video && <p className="field-hint">{video === 'hard' ? '硬字幕需要重新编码。' : ''}原视频会保留。{!reviewedFile && '纯音频会单独保存字幕文件。'}</p>}
+          {video && <p className="field-hint">{video === 'hard' ? '硬字幕需要重新编码。' : ''}原视频会保留。
+            {audioStream !== undefined && '生成的视频默认播放所选音轨。'}{!reviewedFile && '纯音频会单独保存字幕文件。'}</p>}
           {singleFile && audioTracks && audioTracks.length > 1 && <div className="batch-transcription-language">
             <label>转写音轨
               <select value={audioStream ?? defaultAudio?.index} disabled={busy} onChange={event => {

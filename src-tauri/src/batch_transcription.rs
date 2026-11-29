@@ -236,20 +236,22 @@ async fn export_one(
         .or_else(|| path.parent())
         .ok_or("找不到原文件夹。")?;
     let media = history_merge::inspect_output_cancellable(&path, options.ffprobe, cancel).await?;
-    let index = if let Some(index) = options.audio_stream {
-        media
+    let (index, preferred_audio) = if let Some(index) = options.audio_stream {
+        let position = media
             .tracks
             .iter()
-            .find(|track| track.index == index && track.kind == "audio")
-            .ok_or("选中的音轨已变更，请重新选择文件和音轨。")?
-            .index
+            .filter(|track| track.kind == "audio")
+            .position(|track| track.index == index)
+            .ok_or("选中的音轨已变更，请重新选择文件和音轨。")?;
+        (index, Some(position))
     } else {
-        batch_media::default_audio(&media.tracks)
+        let index = batch_media::default_audio(&media.tracks)
             .map(|track| track.index)
             .ok_or(match source {
                 Source::History { .. } => "成品没有可转写的音轨。",
                 Source::Local { .. } => "文件没有可转写的音轨。",
-            })?
+            })?;
+        (index, None)
     };
     let stem = path
         .file_stem()
@@ -383,6 +385,7 @@ async fn export_one(
                 },
                 container,
                 recode_soft_mp4,
+                preferred_audio,
                 (options.ffmpeg, options.ffprobe),
                 cancel,
             )
@@ -395,13 +398,21 @@ async fn export_one(
                 &path,
                 &output,
                 "caption.srt",
-                media.duration,
+                &media,
+                preferred_audio,
                 queue.tools.bundled_caption_font(),
                 options.ffmpeg,
                 cancel,
                 &|percent| report(Stage::RenderCaptions, percent),
             )
             .await?;
+            if preferred_audio.is_some() {
+                let rendered =
+                    history_merge::inspect_output_cancellable(&output, options.ffprobe, cancel)
+                        .await?;
+                let audio_count = media.tracks.iter().filter(|track| track.kind == "audio").count();
+                history_merge::check_default_playback_audio(&rendered, audio_count)?;
+            }
             report(Stage::Save, None);
             (output, format!("{base} - 硬字幕.mp4"))
         }
@@ -516,7 +527,8 @@ async fn render_hard_subtitles(
     source: &Path,
     output: &Path,
     caption: &str,
-    duration: Option<f64>,
+    media: &history_merge::OutputMedia,
+    preferred_audio: Option<usize>,
     font: Option<&Path>,
     ffmpeg: &Path,
     cancel: &mut watch::Receiver<bool>,
@@ -540,12 +552,10 @@ async fn render_hard_subtitles(
     let mut command = history_merge::ffmpeg_render_command(ffmpeg);
     command.current_dir(directory);
     history_merge::local_input(&mut command, source);
+    command.args(["-map", "0:V:0"]);
+    history_merge::map_audio_for_playback(&mut command, &media.tracks, preferred_audio)?;
     command
         .args([
-            "-map",
-            "0:V:0",
-            "-map",
-            "0:a?",
             "-map_chapters",
             "0",
             "-vf",
@@ -572,7 +582,7 @@ async fn render_hard_subtitles(
         command,
         cancel,
         "无法生成硬字幕视频。可以试试软字幕视频。",
-        duration,
+        media.duration,
         progress,
     )
     .await
@@ -584,6 +594,7 @@ pub(crate) async fn attach_soft_subtitles(
     captions: subtitle_attach::Track,
     container: subtitle_attach::Container,
     recode: bool,
+    preferred_audio: Option<usize>,
     (ffmpeg, ffprobe): (&Path, &Path),
     cancel: &mut watch::Receiver<bool>,
 ) -> Result<(), String> {
@@ -610,6 +621,7 @@ pub(crate) async fn attach_soft_subtitles(
             container,
             keep_subtitles: true,
             default_track: Some(0),
+            preferred_audio,
         },
         ffmpeg,
         ffprobe,
@@ -746,7 +758,8 @@ pub(crate) async fn video_from_saved_subtitle(
             source,
             &draft,
             caption,
-            media.duration,
+            &media,
+            None,
             queue.tools.bundled_caption_font(),
             tools.0,
             cancel,
@@ -762,7 +775,7 @@ pub(crate) async fn video_from_saved_subtitle(
         };
         let recode = container == subtitle_attach::Container::Mp4
             && editing_video::caption_mp4_needs_conversion(source, tools.1, cancel).await?;
-        attach_soft_subtitles(source, &draft, track, container, recode, tools, cancel).await?;
+        attach_soft_subtitles(source, &draft, track, container, recode, None, tools, cancel).await?;
     }
     if input != verify()? {
         return Err(CHANGED.into());
@@ -870,6 +883,8 @@ mod tests {
                     "default",
                     "-disposition:a:1",
                     "0",
+                    "-metadata:s:a:0",
+                    "language=jpn",
                     "-metadata:s:a:1",
                     "language=eng",
                 ])
@@ -909,6 +924,15 @@ mod tests {
             assert_eq!(audio_stream, 2);
             let draft = recovery::Draft::for_source(tools.data_dir(), &video, audio_stream, &settings)
                 .unwrap();
+            let check_audio = |media: &history_merge::OutputMedia| {
+                let audio: Vec<_> = media
+                    .tracks
+                    .iter()
+                    .filter(|track| track.kind == "audio")
+                    .map(|track| (track.language.as_deref(), track.default))
+                    .collect();
+                assert_eq!(audio, [(Some("eng"), true), (Some("jpn"), false)]);
+            };
             for (format, video_mode, suffix) in [
                 (transcription::Format::Srt, None, ".srt"),
                 (transcription::Format::Vtt, None, ".vtt"),
@@ -992,6 +1016,7 @@ mod tests {
                     let media = history_merge::inspect_output(&output, ffprobe)
                         .await
                         .unwrap();
+                    check_audio(&media);
                     let caption = media.tracks.iter().find(|track| track.kind == "subtitle");
                     if matches!(mode, VideoMode::Hard) {
                         assert!(caption.is_none());
@@ -1056,6 +1081,50 @@ mod tests {
                         assert_eq!(contents, expected_srt);
                     }
                 }
+            }
+            let mixed = root.join("混合编码音轨.mkv");
+            let made = Command::new(ffmpeg)
+                .args(["-v", "error", "-i"])
+                .arg(&video)
+                .args(["-map", "0", "-c", "copy", "-c:a:0", "flac"])
+                .arg(&mixed)
+                .output()
+                .unwrap();
+            assert!(
+                made.status.success(),
+                "{}",
+                String::from_utf8_lossy(&made.stderr)
+            );
+            let mut cancel = cancel.clone();
+            assert!(
+                editing_video::caption_mp4_needs_conversion(&mixed, ffprobe, &mut cancel)
+                    .await
+                    .unwrap()
+            );
+            for (container, recode) in [
+                (subtitle_attach::Container::Mkv, false),
+                (subtitle_attach::Container::Mp4, true),
+            ] {
+                let output = root.join(format!("混合编码成品.{}", container.extension()));
+                attach_soft_subtitles(
+                    &mixed,
+                    &output,
+                    subtitle_attach::Track {
+                        path: original.clone(),
+                        language: "eng".into(),
+                        title: "语音转写".into(),
+                        offset_millis: 0,
+                    },
+                    container,
+                    recode,
+                    Some(1),
+                    (ffmpeg, ffprobe),
+                    &mut cancel,
+                )
+                .await
+                .unwrap();
+                let media = history_merge::inspect_output(&output, ffprobe).await.unwrap();
+                check_audio(&media);
             }
             assert_eq!(fs::read(video).unwrap(), original_video);
         });

@@ -621,6 +621,52 @@ pub(super) fn local_input(command: &mut Command, source: &Path) {
     local_input_with_formats(command, source, DIRECT_DEMUXERS);
 }
 
+pub(super) fn map_audio_for_playback(
+    command: &mut Command,
+    tracks: &[OutputTrack],
+    preferred_audio: Option<usize>,
+) -> Result<(), String> {
+    let Some(preferred_audio) = preferred_audio else {
+        command.args(["-map", "0:a?"]);
+        return Ok(());
+    };
+    let audio: Vec<_> = tracks.iter().filter(|track| track.kind == "audio").collect();
+    let preferred = audio.get(preferred_audio).ok_or("找不到用于转写的音轨。")?;
+    command.args([
+        "-map",
+        &format!("0:{}", preferred.index),
+        "-disposition:a:0",
+        "+default",
+    ]);
+    for (index, track) in audio
+        .iter()
+        .filter(|track| track.index != preferred.index)
+        .enumerate()
+    {
+        command.args([
+            "-map",
+            &format!("0:{}", track.index),
+            &format!("-disposition:a:{}", index + 1),
+            "-default",
+        ]);
+    }
+    Ok(())
+}
+
+pub(super) fn check_default_playback_audio(
+    output: &OutputMedia,
+    source_audio_count: usize,
+) -> Result<(), String> {
+    let mut audio = output.tracks.iter().filter(|track| track.kind == "audio");
+    if audio.clone().count() != source_audio_count
+        || !audio.next().is_some_and(|track| track.default)
+        || audio.any(|track| track.default)
+    {
+        return Err("带字幕的视频未能将所选音轨设为默认，保存已停止。".into());
+    }
+    Ok(())
+}
+
 pub(super) fn local_input_with_formats(command: &mut Command, source: &Path, formats: &str) {
     command
         .args([
