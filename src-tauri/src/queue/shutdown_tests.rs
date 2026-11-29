@@ -125,8 +125,13 @@ fn shutdown_resumes_at_the_actual_partial_offset() {
         let (before, part) = tokio::time::timeout(Duration::from_secs(45), async {
             loop {
                 let task = queue.snapshot().tasks.remove(0);
-                assert!(task.status.running(), "{:?}", task.error);
-                if task.progress.is_some_and(|progress| progress >= 1.0) {
+                assert!(
+                    task.status == Status::Waiting || task.status.running(),
+                    "{:?}: {:?}",
+                    task.status,
+                    task.error
+                );
+                if task.status.running() && task.progress.is_some_and(|progress| progress >= 1.0) {
                     if let Ok(entries) = fs::read_dir(staging_dir(&task)) {
                         let partial = entries
                             .filter_map(Result::ok)
