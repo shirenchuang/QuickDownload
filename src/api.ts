@@ -251,6 +251,7 @@ export type Settings = {
   folderBy?: FolderBy
 }
 export type ExternalLink = { id: number; url: string; receivedAt: number; title?: string; analysisFailed?: boolean; retryAt?: number }
+export type ParkedDownloadDraft = { id: number; title: string; parkedAt: number; items: number; failures: number; playlists: number }
 export type InboxImportReceipt = { fileName: string; added: number; duplicates: number; updatedTitles: number; skipped: number }
 export type WeChatServiceStatus = 'ready' | 'notReady' | 'unreported'
 export type WeChatShareTest = { title: string; author: string | null; formatCount: number }
@@ -801,6 +802,9 @@ export const api = {
     invoke<SearchResult>('search_media', { source, query, limit }),
   readDownloadDraft: () => invoke<string | null>('read_download_draft'),
   storeDownloadDraft: (payload: string | null) => invoke<void>('store_download_draft', { payload }),
+  listParkedDownloadDrafts: () => invoke<ParkedDownloadDraft[]>('list_parked_download_drafts'),
+  switchDownloadDraft: (target: number | null, current: string | null) =>
+    invoke<{ active: string | null; parked: ParkedDownloadDraft[] }>('switch_download_draft', { target, current }),
   enqueue: (items: MediaItem[], options: DownloadOptions, preferences?: EnqueuePreferences & { allowDuplicate?: true }) =>
     invoke<EnqueueResult>('enqueue', { items, options, ...preferences }),
   previewEnqueue: (items: MediaItem[], options: DownloadOptions, preferences: EnqueuePreferences & { allowDuplicate?: true }) =>

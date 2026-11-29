@@ -18,7 +18,7 @@ import { insertRecovered, linksInText, mergePlaylistMembers, mergePlaylistPage, 
 import { mergeLinkTimes } from './clips'
 import { Inspector } from './Inspector'
 import { useDownloadDraft } from './download-draft'
-import type { DownloadDraftEditor } from './download-draft'
+import type { DownloadDraftEditor, SavedDraft } from './download-draft'
 import { displaySchedule } from './SchedulePicker'
 import { PlaylistPages } from './PlaylistPages'
 import { PlaylistCatalog, type PlaylistCatalogSnapshot } from './PlaylistCatalog'
@@ -143,6 +143,9 @@ export function App() {
   const [sourceSearchOpen, setSourceSearchOpen] = useState(false)
   const [batchDraft, setBatchDraft] = useState<BatchDraft | null>(null)
   const [inboxDialog, setInboxDialog] = useState<ExternalLink[] | null>(null)
+  const [draftLibraryOpen, setDraftLibraryOpen] = useState(false)
+  const [switchingDraft, setSwitchingDraft] = useState(false)
+  const [switchDraftError, setSwitchDraftError] = useState('')
   const [openingExternal, setOpeningExternal] = useState(false)
   const [taskError, setTaskError] = useState<Task | null>(null)
   const [passwordPrompt, setPasswordPrompt] = useState<{ url: string; label?: string; retry?: () => void } | null>(null)
@@ -181,7 +184,8 @@ export function App() {
   const submittedItems = useRef(new Set<string>())
   const toastTimer = useRef<number | undefined>(undefined)
   const desktop = isTauri()
-  const { saved: savedDownloadDraft, save: saveDownloadDraft, error: draftError, cancelScheduledRetries } = useDownloadDraft(desktop)
+  const { saved: savedDownloadDraft, parked: parkedDrafts, save: saveDownloadDraft, error: draftError,
+    cancelScheduledRetries, switchTo: switchDownloadDraft } = useDownloadDraft(desktop)
   const hasSnapshot = snapshot !== null
   const shortcut = /Mac/i.test(navigator.platform) ? '⌘' : 'Ctrl+'
 
@@ -419,8 +423,11 @@ export function App() {
   }
 
   function restoreDownloadDraft() {
-    if (!savedDownloadDraft || analyzing || enqueueing || loadingPlaylist !== null) return
-    const draft = savedDownloadDraft
+    if (!savedDownloadDraft || externalBusy) return
+    applyDownloadDraft(savedDownloadDraft)
+  }
+
+  function applyDownloadDraft(draft: SavedDraft) {
     editLink(draft.link, true)
     itemOrigins.current = new Map(draft.itemPositions)
     playlistOrigins.current = new Map(draft.playlistPositions)
@@ -441,6 +448,23 @@ export function App() {
     setPreparedRevision(previous => previous + 1)
   }
 
+  async function resumeParkedDraft(id: number) {
+    if (externalBusy) return
+    setSwitchDraftError('')
+    setSwitchingDraft(true)
+    try {
+      const { draft } = await switchDownloadDraft(id)
+      if (!draft) throw new Error('这份暂存草稿已不可用。')
+      setDraftLibraryOpen(false)
+      setView('queue')
+      applyDownloadDraft(draft)
+    } catch (failure) {
+      setSwitchDraftError(message(failure))
+    } finally {
+      setSwitchingDraft(false)
+    }
+  }
+
   const resumeScheduledDraft = useEffectEvent(restoreDownloadDraft)
   useEffect(() => {
     if (desktop && hasSnapshot && analysisRevision.current === 0 &&
@@ -456,11 +480,30 @@ export function App() {
     try {
       const links = await api.getExternalLinks()
       if (analysisRevision.current !== revision || document.querySelector('dialog[open]')) return
+      setSwitchDraftError('')
       setInboxDialog(links)
     } catch (failure) {
       notify(message(failure), true)
     } finally {
       setOpeningExternal(false)
+    }
+  }
+
+  async function analyzeInboxLinks(entries: ExternalLink[]) {
+    if (externalBusy) return
+    setSwitchDraftError('')
+    setSwitchingDraft(true)
+    try {
+      const result = await switchDownloadDraft(null)
+      if (result.parked.length > parkedDrafts.length) notify('已暂存上一份下载草稿。')
+      setInboxDialog(null)
+      const urls = entries.map(entry => entry.url)
+      setLink(urls.length === 1 ? urls[0] : '')
+      void analyze(urls, false, entries)
+    } catch (failure) {
+      setSwitchDraftError(message(failure))
+    } finally {
+      setSwitchingDraft(false)
     }
   }
 
@@ -1305,7 +1348,7 @@ export function App() {
   const missingToolNames = missingEngine ? ['yt-dlp', ...missingInstallerTools] : missingInstallerTools
   const toolsReady = Boolean(tools?.ytDlp && tools.ffmpeg && tools.ffprobe && !needsInstallerRecovery)
   const externalLinks = snapshot?.externalLinks
-  const externalBusy = analyzing || enqueueing || loadingPlaylist !== null || Boolean(recoveryTask)
+  const externalBusy = analyzing || enqueueing || switchingDraft || loadingPlaylist !== null || Boolean(recoveryTask)
   const aria2Package = tools?.aria2Package
   const aria2InstallState = aria2Package ? {
     package: aria2Package,
@@ -1498,6 +1541,10 @@ export function App() {
                     onClick={() => processLink(true)}><Icon name="tray" />快速下载</button>}
                   <button className="batch-link" type="button" disabled={!desktop || analyzing || enqueueing} title={shortcut + 'Shift+L'} aria-keyshortcuts="Meta+Shift+L Control+Shift+L" onClick={() => openBatch()}><Icon name="batch" />批量添加</button>
                   <button className="batch-link" type="button" disabled={!desktop || analyzing || enqueueing} onClick={() => setSourceSearchOpen(true)}><Icon name="search" />站内搜索</button>
+                  {parkedDrafts.length > 0 && <button className="batch-link" type="button" disabled={externalBusy}
+                    onClick={() => { setSwitchDraftError(''); setDraftLibraryOpen(true) }}>
+                    <Icon name="list" />暂存草稿
+                  </button>}
                   <button className="batch-link" type="button" disabled={!desktop || externalBusy} onClick={() => {
                     const urls = linksInText(link)
                     setExtractorCatalog({ url: urls.length === 1 ? urls[0] : undefined })
@@ -1644,14 +1691,23 @@ export function App() {
           }
         }} />
     </Suspense>}
+    {draftLibraryOpen && <Modal title="暂存的下载草稿" closeDisabled={switchingDraft} onClose={() => setDraftLibraryOpen(false)}>
+      <TaskPages tasks={parkedDrafts} listTag="ol" label="暂存草稿" listClassName="parked-drafts" empty="暂无暂存草稿。"
+        renderTask={draft => <li key={draft.id}>
+          <span>
+            <strong>{draft.title}</strong>
+            <small>{[draft.items ? `${draft.items} 项待入队` : '', draft.failures ? `${draft.failures} 条待重试` : '',
+              draft.playlists ? `${draft.playlists} 个合集` : '', displaySchedule(draft.parkedAt)].filter(Boolean).join(' · ')}</small>
+          </span>
+          <button type="button" className="secondary-button" aria-label={'恢复 ' + draft.title} disabled={externalBusy}
+            onClick={() => void resumeParkedDraft(draft.id)}>{switchingDraft ? '正在切换…' : '恢复'}</button>
+        </li>} />
+      {switchDraftError && <p className="dialog-error" role="alert">{switchDraftError}</p>}
+    </Modal>}
     {inboxDialog && <Suspense fallback={<p className="sr-only" role="status">正在打开收件箱…</p>}>
       <ExternalLinkDialog initial={inboxDialog} disabled={externalBusy} onRemove={dismissExternalLinks} onImported={refresh}
-        onClose={() => setInboxDialog(null)} onAnalyze={entries => {
-          setInboxDialog(null)
-          const urls = entries.map(entry => entry.url)
-          setLink(urls.length === 1 ? urls[0] : '')
-          void analyze(urls, false, entries)
-        }} />
+        switchingDraft={switchingDraft} draftError={switchDraftError}
+        onClose={() => setInboxDialog(null)} onAnalyze={entries => void analyzeInboxLinks(entries)} />
     </Suspense>}
     {batchDraft !== null && <BatchDialog initial={batchDraft} onClose={draft => {
       if (draft) retainedBatchDraft.current = draft
@@ -1662,7 +1718,10 @@ export function App() {
       void analyze(urls)
     }} onStored={(receipt, inbox) => {
       setBatchDraft(null)
-      if (inbox) setInboxDialog(inbox)
+      if (inbox) {
+        setSwitchDraftError('')
+        setInboxDialog(inbox)
+      }
       void refresh()
       const added = receipt.added ? `已存入 ${receipt.added} 条链接` : '这些链接已在收件箱'
       const duplicates = receipt.added && receipt.duplicates ? `，已有 ${receipt.duplicates} 条` : ''
