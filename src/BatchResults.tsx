@@ -30,7 +30,8 @@ function retryableNetworkFailure(task: Task) {
   return task.status === 'failed' && task.diagnostics?.retryableNetwork !== undefined
 }
 
-function BatchTaskDetails({ batch, tasks, initialStatus, onOpenTask, onRetryNetworkTasks, onApplyGuidedRetries, onBack, onClose }: {
+function BatchTaskDetails({ batchId, batch, tasks, initialStatus, onOpenTask, onRetryNetworkTasks, onApplyGuidedRetries, onBack, onClose }: {
+  batchId: string
   batch?: DownloadBatch
   tasks: Task[]
   initialStatus?: Task['status']
@@ -46,6 +47,9 @@ function BatchTaskDetails({ batch, tasks, initialStatus, onOpenTask, onRetryNetw
   const [retryResult, setRetryResult] = useState<QueueSelectionResult>()
   const [retryError, setRetryError] = useState('')
   const [repairIds, setRepairIds] = useState<string[]>()
+  const [exporting, setExporting] = useState(false)
+  const [exported, setExported] = useState<number>()
+  const [exportError, setExportError] = useState('')
   const term = query.trim().toLocaleLowerCase()
   const counts = new Map<Task['status'], number>()
   for (const task of tasks) counts.set(task.status, (counts.get(task.status) ?? 0) + 1)
@@ -56,6 +60,22 @@ function BatchTaskDetails({ batch, tasks, initialStatus, onOpenTask, onRetryNetw
   const retryTargets = visible.filter(retryableNetworkFailure)
   const repairTargets = visible.filter(task => task.status === 'failed' && !task.batchMerge && !retryableNetworkFailure(task))
   const paused = batch && batchPauseReason(batch)
+  const busy = retrying || exporting
+
+  async function exportVisible() {
+    if (busy || !visible.length) return
+    setExporting(true)
+    setExported(undefined)
+    setExportError('')
+    try {
+      const count = await api.exportBatchResult(batchId, visible.map(task => task.id))
+      if (count !== null) setExported(count)
+    } catch (failure) {
+      setExportError(message(failure))
+    } finally {
+      setExporting(false)
+    }
+  }
 
   async function retryNetwork() {
     setRetrying(true)
@@ -70,23 +90,30 @@ function BatchTaskDetails({ batch, tasks, initialStatus, onOpenTask, onRetryNetw
     }
   }
 
-  return <><Modal title="批次任务" className="batch-media-dialog batch-results-dialog" onClose={onClose} closeDisabled={retrying}>
+  return <><Modal title="批次任务" className="batch-media-dialog batch-results-dialog" onClose={onClose} closeDisabled={busy}>
     <div className="batch-media-body">
       <p className="detail-name">{batch?.title ?? '下载批次'}</p>
       <div className="batch-task-filters">
         <label className="batch-results-search">
           <Icon name="search" tiny />
-          <input aria-label="搜索本批任务" placeholder="搜索标题、来源或作者" value={query} data-autofocus
+          <input aria-label="搜索本批任务" placeholder="搜索标题、来源或作者" value={query} data-autofocus disabled={exporting}
             onChange={event => setQuery(event.currentTarget.value)} />
         </label>
-        <label>任务状态 <select value={filter} onChange={event => setFilter(event.currentTarget.value as BatchTaskFilter)}>
+        <label>任务状态 <select value={filter} disabled={exporting} onChange={event => setFilter(event.currentTarget.value as BatchTaskFilter)}>
           <option value="all">全部 · {tasks.length}</option>
           {(networkFailures > 0 || filter === 'networkFailure') && <option value="networkFailure">临时网络失败 · {networkFailures}</option>}
           {categories.filter(([key]) => counts.has(key) || key === filter).map(([key, label]) =>
             <option key={key} value={key}>{label} · {counts.get(key) ?? 0}</option>)}
         </select></label>
       </div>
-      <p className="field-hint" role="status">显示 {visible.length} / {tasks.length} 项</p>
+      <div className="batch-task-result-bar">
+        <span className="field-hint" role="status">显示 {visible.length} / {tasks.length} 项</span>
+        <button type="button" className="media-link-button" disabled={busy || !visible.length} onClick={() => void exportVisible()}>
+          {exporting ? '正在导出…' : `导出 ${visible.length} 项 CSV`}
+        </button>
+      </div>
+      {exported !== undefined && <p className="field-hint" role="status">已导出 {exported} 项任务。</p>}
+      {exportError && <p className="dialog-error" role="alert">{exportError}</p>}
       <TaskPages key={JSON.stringify([filter, term])} tasks={visible} label="本批任务" listClassName="batch-results-list"
         empty="没有符合当前条件的任务。" renderTask={task => {
           const label = categories.find(([key]) => task.status === key)?.[1]
@@ -100,7 +127,7 @@ function BatchTaskDetails({ batch, tasks, initialStatus, onOpenTask, onRetryNetw
               <span className="task-badge" data-color={task.status === 'done' ? 'green' : needsAttention ? 'amber' : 'neutral'}>{label}</span>
             </header>
             {task.error && (needsAttention || task.status === 'archived') && <p className="batch-task-error">{task.error}</p>}
-            <button type="button" className="media-link-button batch-task-open" aria-label={action + ' ' + task.item.title}
+            <button type="button" className="media-link-button batch-task-open" aria-label={action + ' ' + task.item.title} disabled={exporting}
               onClick={() => onOpenTask(task.id)}>{action}</button>
           </article>
         }} />
@@ -112,11 +139,11 @@ function BatchTaskDetails({ batch, tasks, initialStatus, onOpenTask, onRetryNetw
     </p>}
     {retryError && <p className="dialog-error batch-task-feedback" role="alert">{retryError}</p>}
     <div className="dialog-actions batch-task-actions">
-      <button type="button" className="secondary-button" disabled={retrying} onClick={onBack}>返回批次列表</button>
-      {repairTargets.length > 0 && <button type="button" className="secondary-button" disabled={retrying} aria-haspopup="dialog"
+      <button type="button" className="secondary-button" disabled={busy} onClick={onBack}>返回批次列表</button>
+      {repairTargets.length > 0 && <button type="button" className="secondary-button" disabled={busy} aria-haspopup="dialog"
         onClick={() => setRepairIds(repairTargets.map(task => task.id))}><Icon name="settings" tiny />
         核对修复 {repairTargets.length} 项</button>}
-      {(retryTargets.length > 0 || retrying) && <button type="button" className="primary-button" disabled={retrying}
+      {(retryTargets.length > 0 || retrying) && <button type="button" className="primary-button" disabled={busy}
         onClick={() => void retryNetwork()}><Icon name="retry" tiny />
         {retrying ? '正在重新排队…' : `重试 ${retryTargets.length} 项网络失败`}</button>}
     </div>
@@ -183,7 +210,7 @@ export default function BatchResults({ tasks, batches, onOpen, onOpenTask, onRet
     <HistoryDelivery {...delivery} onClose={() => setDelivery(undefined)} />
   </Suspense>
 
-  if (details) return <BatchTaskDetails key={details.id} batch={batches?.[details.id]}
+  if (details) return <BatchTaskDetails key={details.id} batchId={details.id} batch={batches?.[details.id]}
     tasks={tasks.filter(task => task.batchId === details.id)} initialStatus={details.status} onOpenTask={onOpenTask}
     onRetryNetworkTasks={onRetryNetworkTasks} onApplyGuidedRetries={onApplyGuidedRetries}
     onBack={() => setDetails(undefined)} onClose={onClose} />

@@ -73,7 +73,7 @@ fn batch_results_track_ordinary_submissions_after_restart_and_export_scoped_rows
     );
     let path = root.path().join("结果.csv");
     assert_eq!(
-        batch_result::export(&snapshot, &batch_id, &path).unwrap(),
+        batch_result::export(&snapshot, &batch_id, None, &path).unwrap(),
         3
     );
     let text = fs::read_to_string(&path).unwrap();
@@ -84,6 +84,22 @@ fn batch_results_track_ordinary_submissions_after_restart_and_export_scoped_rows
     assert!(text.contains("完成") && text.contains("失败") && text.contains("已预约"));
     assert!(text.contains("HTTP 503") && !text.contains("private-token"));
     assert!(!text.contains("Episode 1"));
+    let failure_id = snapshot.tasks[2].id.clone();
+    let selected = root.path().join("筛选结果.csv");
+    let ids = vec![waiting_id.clone(), failure_id.clone()];
+    assert_eq!(
+        batch_result::export(&snapshot, &batch_id, Some(&ids), &selected).unwrap(),
+        2
+    );
+    let filtered = fs::read_to_string(&selected).unwrap();
+    assert_eq!(filtered.lines().count(), 3);
+    assert!(filtered.contains("HTTP 503") && filtered.contains("已预约"));
+    assert!(!filtered.contains("音视频成品.mp4") && !filtered.contains("private-token"));
+    assert!(filtered.find("HTTP 503").unwrap() < filtered.find("已预约").unwrap());
+    let outside_ids = [failure_id, snapshot.tasks[0].id.clone()];
+    assert!(batch_result::export(&snapshot, &batch_id, Some(&outside_ids), &selected).is_err());
+    assert!(batch_result::export(&snapshot, &batch_id, Some(&[]), &selected).is_err());
+    assert_eq!(fs::read_to_string(&selected).unwrap(), filtered);
     queue.action(&waiting_id, "remove").unwrap();
     let snapshot = queue.snapshot();
     assert_eq!(
@@ -95,10 +111,12 @@ fn batch_results_track_ordinary_submissions_after_restart_and_export_scoped_rows
         3
     );
     assert_eq!(
-        batch_result::export(&snapshot, &batch_id, &path).unwrap(),
+        batch_result::export(&snapshot, &batch_id, None, &path).unwrap(),
         2
     );
     assert!(!fs::read_to_string(path).unwrap().contains("已预约"));
+    assert!(batch_result::export(&snapshot, &batch_id, Some(&ids), &selected).is_err());
+    assert_eq!(fs::read_to_string(selected).unwrap(), filtered);
 }
 
 #[test]

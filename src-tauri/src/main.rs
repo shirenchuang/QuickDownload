@@ -1145,12 +1145,18 @@ async fn export_batch_result(
     window: WebviewWindow,
     queue: State<'_, Queue>,
     id: String,
+    task_ids: Option<Vec<String>>,
 ) -> Result<Option<usize>, String> {
+    let selected_snapshot = task_ids.as_ref().map(|_| queue.snapshot());
     let Some(path) = pick_report_destination(
         &app,
         &window,
         "保存批次结果",
-        "QuickDownload-批次结果.csv",
+        if task_ids.is_some() {
+            "QuickDownload-批次筛选结果.csv"
+        } else {
+            "QuickDownload-批次结果.csv"
+        },
         "csv",
     )
     .await?
@@ -1159,7 +1165,8 @@ async fn export_batch_result(
     };
     let queue = queue.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        batch_result::export(&queue.snapshot(), &id, &path)
+        let snapshot = selected_snapshot.unwrap_or_else(|| queue.snapshot());
+        batch_result::export(&snapshot, &id, task_ids.as_deref(), &path)
     })
     .await
     .map_err(|_| "导出批次结果中断。")?
