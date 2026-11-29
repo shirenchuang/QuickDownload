@@ -88,6 +88,7 @@ fn sleep_prevention_follows_queue_work_and_survives_reopen() {
             site: None,
             recovery_deadline: None,
             network_failure: None,
+            next_live_check_at: None,
         },
     );
     assert!(runtime.needs_sleep_prevention(now));

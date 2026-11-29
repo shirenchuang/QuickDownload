@@ -380,6 +380,7 @@ mod tests {
             eta: None,
             download_step: None,
             recording_seconds: None,
+            next_live_check_at: None,
             scheduled_at: None,
             rate_limited_until: None,
             waiting_for_site_download_limit: None,

@@ -395,6 +395,7 @@ pub(crate) struct TaskProgress {
     eta: Option<f64>,
     download_step: Option<DownloadStep>,
     recording_seconds: Option<f64>,
+    next_live_check_at: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     automatic_transcription_progress: Option<crate::batch_transcription::Progress>,
 }
@@ -406,6 +407,7 @@ struct Worker {
     site: Option<String>,
     recovery_deadline: Option<u64>,
     network_failure: Option<crate::network_retry::Reason>,
+    next_live_check_at: Option<u64>,
 }
 
 impl Runtime {
@@ -742,6 +744,11 @@ impl Queue {
                 task_notifications: runtime.snapshot.task_notifications,
                 sleep_request: runtime.sleep_request.status(),
             };
+            for task in &mut snapshot.tasks {
+                if task.status == Status::Downloading {
+                    task.next_live_check_at = runtime.workers.get(&task.id).and_then(|worker| worker.next_live_check_at);
+                }
+            }
             let caps = &snapshot.settings.connection.site_download_limits;
             let has_downloads = !runtime.workers.is_empty();
             let checking_recovery = !snapshot.site_limits.is_empty()
@@ -781,6 +788,7 @@ impl Queue {
                 eta: task.eta,
                 download_step: task.download_step,
                 recording_seconds: task.recording_seconds,
+                next_live_check_at: runtime.workers.get(&task.id).and_then(|worker| worker.next_live_check_at),
                 automatic_transcription_progress: task.automatic_transcription_progress.clone(),
             })
             .collect();
@@ -2149,6 +2157,7 @@ impl Queue {
                             site,
                             recovery_deadline,
                             network_failure: None,
+                            next_live_check_at: None,
                         },
                     );
                     let archive_text = if !task.ignore_archive && (force_archive || archive_enabled)
@@ -2305,6 +2314,10 @@ impl Queue {
                     worker.network_failure = Some(reason);
                 }
             }
+            Update::LiveCheckAt(at) if task.status == Status::Downloading && task.recording_seconds.is_none() => {
+                worker.next_live_check_at = at;
+            }
+            Update::LiveCheckAt(_) => {}
             Update::Transfer {
                 progress,
                 speed,
@@ -2314,6 +2327,7 @@ impl Queue {
                 if task.recording_seconds.is_some() {
                     return;
                 }
+                worker.next_live_check_at = None;
                 worker.trace.enter(DiagnosticStage::Downloading);
                 task.status = Status::Downloading;
                 task.progress = progress.map(|progress| progress.min(99.0));
@@ -2322,6 +2336,7 @@ impl Queue {
                 task.download_step = step;
             }
             event @ (Update::Processing | Update::MergingTracks) => {
+                worker.next_live_check_at = None;
                 worker.trace.enter(DiagnosticStage::Processing);
                 task.status = Status::Processing;
                 task.speed = None;
@@ -2332,6 +2347,7 @@ impl Queue {
                 });
             }
             Update::Recording(seconds) => {
+                worker.next_live_check_at = None;
                 if task.recording_seconds.is_none() {
                     worker.trace.enter(DiagnosticStage::Downloading);
                     task.status = Status::Downloading;
@@ -3534,6 +3550,7 @@ fn new_task(
         eta: None,
         download_step: None,
         recording_seconds: None,
+        next_live_check_at: None,
         scheduled_at: None,
         rate_limited_until: None,
         waiting_for_site_download_limit: None,
@@ -4249,6 +4266,7 @@ mod tests {
                     site: None,
                     recovery_deadline: None,
                     network_failure: None,
+                    next_live_check_at: None,
                 },
             );
             runtime.moving_tasks.insert(next.tasks[6].id.clone());
@@ -8302,6 +8320,7 @@ mod tests {
                         site: None,
                         recovery_deadline: None,
                         network_failure: None,
+                        next_live_check_at: None,
                     },
                 );
                 signals.push(signal);
@@ -9797,12 +9816,24 @@ esac
                     site: None,
                     recovery_deadline: None,
                     network_failure: None,
+                    next_live_check_at: None,
                 },
             );
         }
         let (revision, snapshot, updates) = queue.snapshot_update(None);
         assert_eq!(snapshot.unwrap().tasks.len(), 2);
         assert!(updates.is_empty());
+        let check_at = now_seconds() + 45;
+        queue.progress(&task.id, Update::LiveCheckAt(Some(check_at)));
+        let (_, full, _) = queue.snapshot_update(None);
+        assert_eq!(full.unwrap().tasks[0].next_live_check_at, Some(check_at));
+        assert_eq!(queue.snapshot().tasks[0].next_live_check_at, None);
+        let (_, _, progress) = queue.snapshot_update(Some(revision));
+        assert_eq!(progress[0].next_live_check_at, Some(check_at));
+        queue.progress(&task.id, Update::LiveCheckAt(None));
+        let (_, _, progress) = queue.snapshot_update(Some(revision));
+        assert_eq!(progress[0].next_live_check_at, None);
+        queue.progress(&task.id, Update::LiveCheckAt(Some(check_at + 30)));
         queue.progress(
             &task.id,
             Update::Transfer {
@@ -9835,7 +9866,7 @@ esac
                 "taskProgress": [{ "id": task.id, "status": "downloading", "progress": 38.0,
                     "speed": 5000.0, "eta": 19.0,
                     "downloadStep": { "kind": "audio", "track": { "index": 2, "total": 2 } },
-                    "recordingSeconds": null }],
+                    "recordingSeconds": null, "nextLiveCheckAt": null }],
             })
         );
         queue.progress(&task.id, Update::MergingTracks);
@@ -9873,6 +9904,7 @@ esac
                     site: None,
                     recovery_deadline: None,
                     network_failure: None,
+                    next_live_check_at: None,
                 },
             );
             task
@@ -9915,6 +9947,7 @@ esac
                     site: site_limits::site_for_task(&task),
                     recovery_deadline: None,
                     network_failure: None,
+                    next_live_check_at: None,
                 },
             );
             task

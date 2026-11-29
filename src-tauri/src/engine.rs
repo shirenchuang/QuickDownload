@@ -252,6 +252,7 @@ pub enum Update {
     Processing,
     MergingTracks,
     Recording(f64),
+    LiveCheckAt(Option<u64>),
 }
 
 pub enum DownloadOutcome {
@@ -1901,13 +1902,16 @@ impl Tools {
             .map_err(|error| format!("无法启动下载。{error}"))?;
         let pid = child.id();
         let (send, mut receive) = mpsc::channel(64);
+        let split_wait_progress = advanced.wait_for_video.is_some();
         tokio::spawn(read_lines(
             child.stdout.take().expect("configured stdout"),
             send.clone(),
+            split_wait_progress,
         ));
         tokio::spawn(read_lines(
             child.stderr.take().expect("configured stderr"),
             send,
+            split_wait_progress,
         ));
         let mut last_error = None;
         let mut netrc_warning = None;
@@ -1962,6 +1966,12 @@ impl Tools {
                 }
                 line = receive.recv() => {
                     let Some(line) = line else { break };
+                    if split_wait_progress {
+                        if let Some(probe) = live_recording::check_progress(&line, crate::subscriptions::now_seconds()) {
+                            update(probe);
+                            continue;
+                        }
+                    }
                     if options.live_limit_seconds.is_some() && live_recording::source_no_longer_live(&line) {
                         terminate(&mut child, pid).await;
                         return Err("来源当前未开播或已转为回放。请重新解析链接后选择录制或下载。".into());
@@ -2953,20 +2963,36 @@ fn add_clip_arguments(command: &mut Command, ranges: &[clips::ClipRange], fast: 
     }
 }
 
-async fn read_lines(input: impl AsyncRead + Unpin, sender: mpsc::Sender<String>) {
+async fn read_lines(
+    input: impl AsyncRead + Unpin,
+    sender: mpsc::Sender<String>,
+    split_wait_progress: bool,
+) {
     let mut input = BufReader::new(input);
     let mut line = Vec::new();
     loop {
-        match input.read_until(b'\n', &mut line).await {
-            Ok(n) if n > 0 => {
-                let line_text = String::from_utf8_lossy(&line).trim().to_owned();
-                if sender.send(line_text).await.is_err() {
-                    return;
-                }
-                line.clear();
-            }
-            _ => return,
+        let Ok(chunk) = input.fill_buf().await else { return };
+        if chunk.is_empty() {
+            break;
         }
+        // yt-dlp renders in-place waiting progress with carriage returns.
+        let delimiter = chunk
+            .iter()
+            .position(|&byte| byte == b'\n' || (split_wait_progress && byte == b'\r'));
+        let length = delimiter.unwrap_or(chunk.len());
+        line.extend_from_slice(&chunk[..length]);
+        input.consume(length + usize::from(delimiter.is_some()));
+        if delimiter.is_some() {
+            let text = String::from_utf8_lossy(&line);
+            if !text.trim().is_empty() && sender.send(text.trim().to_owned()).await.is_err() {
+                return;
+            }
+            line.clear();
+        }
+    }
+    let text = String::from_utf8_lossy(&line);
+    if !text.trim().is_empty() {
+        let _ = sender.send(text.trim().to_owned()).await;
     }
 }
 
@@ -4434,6 +4460,51 @@ fn select_output_for_files(
 #[cfg(test)]
 mod probe_error_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn live_wait_output_arrives_before_the_next_newline() {
+        use tokio::io::{duplex, AsyncWriteExt};
+
+        let (mut engine, output) = duplex(128);
+        let (send, mut receive) = mpsc::channel(8);
+        let reader = tokio::spawn(read_lines(output, send, true));
+        let wait = "[wait] Waiting for 25:01:05 - Press Ctrl+C to try now";
+        engine.write_all(wait.as_bytes()).await.unwrap();
+        engine.write_all(b"\r").await.unwrap();
+        let started = tokio::time::timeout(Duration::from_secs(2), receive.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(started, wait);
+        assert!(matches!(
+            live_recording::check_progress(&started, 1000),
+            Some(Update::LiveCheckAt(Some(91_065)))
+        ));
+        engine
+            .write_all(b"[wait] Remaining time until next attempt: 00:00:01\r")
+            .await
+            .unwrap();
+        engine
+            .write_all(b"[wait] Wait period ended; Re-extracting data\r\n")
+            .await
+            .unwrap();
+        engine.write_all(b"QD_MEDIA \"sample.mp4\"").await.unwrap();
+        drop(engine);
+        let countdown = receive.recv().await.unwrap();
+        assert!(live_recording::check_progress(&countdown, 1000).is_none());
+        let checking = receive.recv().await.unwrap();
+        assert!(matches!(
+            live_recording::check_progress(&checking, 1000),
+            Some(Update::LiveCheckAt(None))
+        ));
+        assert_eq!(receive.recv().await.as_deref(), Some("QD_MEDIA \"sample.mp4\""));
+        assert!(receive.recv().await.is_none());
+        reader.await.unwrap();
+        assert!(live_recording::check_progress(
+            "[wait] Waiting for 00:60:00 - Press Ctrl+C to try now",
+            1000,
+        ).is_none());
+    }
 
     #[test]
     #[ignore = "requires bundled yt-dlp"]

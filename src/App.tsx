@@ -74,6 +74,7 @@ function updateTaskProgress(tasks: Task[], progress?: TaskProgress[]) {
     const previousStep = task.downloadStep
     if (!update || (update.status === task.status && update.progress === task.progress && update.speed === task.speed &&
       update.eta === task.eta && update.recordingSeconds === task.recordingSeconds &&
+      (update.nextLiveCheckAt ?? null) === (task.nextLiveCheckAt ?? null) &&
       step?.kind === previousStep?.kind && step?.track?.index === previousStep?.track?.index &&
       step?.track?.total === previousStep?.track?.total &&
       stage?.stage === previousStage?.stage && stage?.percent === previousStage?.percent && stage?.finished === previousStage?.finished &&

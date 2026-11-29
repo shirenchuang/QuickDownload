@@ -226,6 +226,7 @@ export type Task = {
   eta: number | null
   downloadStep?: { kind: 'video' | 'audio' | 'subtitle' | 'track' | 'merging'; track?: { index: number; total: number } } | null
   recordingSeconds: number | null
+  nextLiveCheckAt?: number | null
   scheduledAt?: number | null
   waitingForDestination?: boolean
   publishPending?: boolean
@@ -292,7 +293,7 @@ export type Snapshot = {
   downloadBatches?: Record<string, DownloadBatch>
   externalLinks?: { count: number; rejected: boolean; storageError?: string }
 }
-export type TaskProgress = Pick<Task, 'id' | 'status' | 'progress' | 'speed' | 'eta' | 'downloadStep' | 'recordingSeconds' | 'automaticTranscriptionProgress'>
+export type TaskProgress = Pick<Task, 'id' | 'status' | 'progress' | 'speed' | 'eta' | 'downloadStep' | 'recordingSeconds' | 'nextLiveCheckAt' | 'automaticTranscriptionProgress'>
 type SnapshotUpdate = (Snapshot | (Pick<Snapshot, 'externalLinks'> & { taskProgress?: TaskProgress[] })) & { revision?: number }
 export type BatchImport = { fileName: string; urls: string[]; titles?: Record<string, string>; duplicates: number; invalid: number; ignored: number; limit: number }
 export type SavedPlaylistEntry = { position: number; title?: string; url?: string; mediaId?: string }
