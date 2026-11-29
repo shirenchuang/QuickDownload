@@ -77,7 +77,7 @@ export function portableOptions(options: DownloadOptions): DownloadOptions {
     : options.mode === 'audio' ? { kind: 'audio', format: options.audioFormat, clipping } : { kind: 'sidecars', coverOnly: options.mode === 'cover' }
   return {
     ...options,
-    qualityBasis: includesVideo && options.quality !== null && options.qualityBasis === 'shortEdge' ? 'shortEdge' : undefined,
+    qualityBasis: includesVideo && options.qualityBasis === 'shortEdge' ? 'shortEdge' : undefined,
     ...clipOptions(ranges, options.fastClip === true),
     removeRanges: includesVideo && options.removeRanges?.length ? normalizeRemoval(options.removeRanges) : undefined,
     hlsSections: undefined,

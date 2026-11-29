@@ -52,7 +52,8 @@ def smoke_media_files(root: Path, port: int, ffmpeg_program="ffmpeg") -> None:
     )
     geometry = []
     for name, width, height in (("lower", 540, 960), ("wide", 1280, 720),
-                                ("portrait", 1080, 1920), ("over", 1440, 2560)):
+                                ("portrait", 1080, 1920), ("over", 1440, 2560),
+                                ("over-wide", 1620, 2400)):
         file = f"geometry-{name}.mp4"
         ffmpeg("-i", "fixture.mp4", "-t", "1", "-vf", f"scale={width}:{height},fps=5",
                "-an", "-c:v", "libx264", "-preset", "ultrafast", "-movflags", "+faststart", file)
@@ -60,7 +61,7 @@ def smoke_media_files(root: Path, port: int, ffmpeg_program="ffmpeg") -> None:
                         f'<Representation id="geometry-{name}" bandwidth="800000" width="{width}" height="{height}" '
                         f'codecs="avc1.64001f"><BaseURL>{file}</BaseURL></Representation></AdaptationSet>')
     ffmpeg("-i", "fixture.mp4", "-t", "1", "-vn", "-c:a", "copy", "geometry-audio.m4a")
-    for name, tracks in (("choices", geometry), ("over", geometry[-1:])):
+    for name, tracks in (("choices", geometry[:-1]), ("over", geometry[-2:])):
         (root / f"geometry-{name}.mpd").write_text(
             '<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" '
             'profiles="urn:mpeg:dash:profile:isoff-on-demand:2011" minBufferTime="PT1S" '

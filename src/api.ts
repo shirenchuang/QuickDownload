@@ -301,9 +301,9 @@ export type WorkbookPreview = {
   limit: number
 }
 type WorkbookRequest = { importId: string; sheet: number; column?: number; firstRow?: number; lastRow?: number }
-export type RetrySuggestion = 'automaticFormat' | 'audioLanguageFallback' | 'videoCodecFallback' |
+export type RetrySuggestion = 'automaticFormat' | 'highestAvailableQuality' | 'audioLanguageFallback' | 'videoCodecFallback' |
   'videoPictureFallback' | 'codecAndAudioFallback' | 'trackFallback' | 'wholeHls'
-export type RetryChange = 'automaticFormat' | 'allowAudioFallback' | 'allowCodecFallback' | 'allowPictureFallback' | 'wholeHls'
+export type RetryChange = 'automaticFormat' | 'removeQualityCap' | 'allowAudioFallback' | 'allowCodecFallback' | 'allowPictureFallback' | 'wholeHls'
 export type RetryEdit = { options: DownloadOptions; changes: RetryChange[] }
 export type TaskDiagnostics = { summary: string; recovery: string; events: string[]; loginSettings?: boolean; networkSettings?: boolean; passwordRequired?: boolean;
   storageRecovery?: boolean; suggestion?: RetrySuggestion; retryEdit?: RetryEdit }

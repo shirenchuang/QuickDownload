@@ -2376,8 +2376,7 @@ fn download_media_arguments(
     } else if options.mode == Mode::Cover {
         command.args(["--skip-download", "--ignore-no-formats-error"]);
     } else if options.wants_video() {
-        let short_edge =
-            options.quality_basis == QualityBasis::ShortEdge && options.quality.is_some();
+        let short_edge = options.quality_basis == QualityBasis::ShortEdge;
         let cap = if let Some(quality) = options
             .quality
             .filter(|_| options.advanced.format_selector().is_none())

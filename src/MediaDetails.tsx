@@ -88,7 +88,7 @@ export function videoDownloadSummary(item: MediaItem, { quality, qualityBasis, s
   const complete = !item.isFlat && formats.length > 0 && formats.length < mediaFormatLimit &&
     tracks.every(track => track.kind !== 'unknown' && !track.conflictingId)
   const hasAudio = tracks.some(track => track.kind === 'audio')
-  const shortEdge = quality !== null && qualityBasis === 'shortEdge'
+  const shortEdge = qualityBasis === 'shortEdge'
   const video = tracks.filter(track => track.kind !== 'audio').map(track => {
     const { width, height } = track.format
     const sides = [width, height].filter((side): side is number => side !== null && side > 0)
