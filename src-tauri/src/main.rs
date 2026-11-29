@@ -119,6 +119,7 @@ fn get_snapshot(
     let (revision, mut snapshot, task_progress) = queue.snapshot_update(revision);
     if let Some(snapshot) = &mut snapshot {
         for task in &mut snapshot.tasks {
+            task.site_limit_retry_available = queue::can_retry_site_limit(task);
             task.diagnostics = None;
             task.automatic_transcription_checkpoints.clear();
             if matches!(

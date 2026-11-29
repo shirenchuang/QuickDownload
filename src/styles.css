@@ -360,8 +360,7 @@ h1 { font: 730 32px/1.22 var(--title-font); letter-spacing: -.036em; }
 .task-actions .task-play-button { color: var(--accent); }
 .task-actions .prioritize-button .icon { transform: rotate(-90deg); }
 .recording-duration, .task-schedule, .task-size-summary, .task-rate-limit, .task-held-progress { grid-column: 2 / -1; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
-.task-rate-limit { display: flex; align-items: center; gap: 5px; color: #76511f; }
-.task-network-retry { flex-wrap: wrap; }
+.task-rate-limit { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; color: #76511f; }
 .task-destination-wait { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 4px 8px; min-width: 0; color: #76511f; font-size: 11px; }
 .task-destination-wait code { overflow-wrap: anywhere; }
 .size-limit-options fieldset { margin-top: 8px; padding: 0; border: 0; }

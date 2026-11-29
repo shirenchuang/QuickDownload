@@ -101,8 +101,9 @@ function useQueueClock(tasks: Task[]) {
   useEffect(() => {
     let next = Infinity
     for (const task of tasks) {
-      if (task.status !== 'waiting') continue
-      for (const at of [task.scheduledAt, task.rateLimitedUntil, task.networkRetry?.at]) {
+      const deadlines = task.status === 'waiting' ? [task.scheduledAt, task.rateLimitedUntil, task.networkRetry?.at] :
+        task.status === 'paused' || task.siteLimitRetryAvailable ? [task.rateLimitedUntil] : []
+      for (const at of deadlines) {
         if (at != null && at > now) next = Math.min(next, at)
       }
     }
@@ -247,6 +248,7 @@ export function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, o
   const recordingLimit = task.options.liveLimitSeconds ? formatDuration(task.options.liveLimitSeconds) : undefined
   const merging = task.status === 'processing' && Boolean(task.batchMerge)
   const waitingForSite = task.status === 'waiting' && limitedUntil !== undefined
+  const siteRetry = task.status === 'failed' && task.siteLimitRetryAvailable
   const waitingForDestination = task.status === 'waiting' && task.waitingForDestination
   const waitingForSiteRecovery = task.status === 'waiting' && !waitingForSite && !waitingForDestination && task.waitingForSiteRecovery
   const waitingForSiteSlot = task.status === 'waiting' && !batchStopped && !planned && !waitingForSite && !waitingForSiteRecovery &&
@@ -301,9 +303,9 @@ export function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, o
         </div>
       </div>
       <div className="task-actions">
-        <span className="task-badge" data-color={waitingForDestination || waitingForSite || waitingForSiteRecovery || retry || batchStopped || heldByQueue ? 'amber' : tint}>
+        <span className="task-badge" data-color={waitingForDestination || waitingForSite || siteRetry || waitingForSiteRecovery || retry || batchStopped || heldByQueue ? 'amber' : tint}>
           {batchStopped || heldByQueue ? <Icon name="pause" /> : waitingForDestination ? <Icon name="folder" /> : 'icon' in badge && <Icon name={badge.icon} />}
-          {recording ? '录制中' : batchStopped ? '批次暂停' : waitingForDestination ? '等待保存位置' : waitingForSite ? '站点限流' :
+          {recording ? '录制中' : batchStopped ? '批次暂停' : waitingForDestination ? '等待保存位置' : waitingForSite || siteRetry ? '站点限流' :
             waitingForSiteRecovery ? '等待站点恢复' : retry ? '等待网络重试' : heldByQueue ? '队列已暂停' : planned ? '已计划' :
             waitingForSiteSlot ? '等待同站下载' : task.status === 'processing' ? processingLabel(task) :
             transferring && part ? '下载' + part :
@@ -355,15 +357,20 @@ export function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, o
           {planned && <button type="button" className="media-link-button" disabled={busy} onClick={onEditSchedule}
             aria-label={'修改计划开始时间 ' + name}>修改时间</button>}
         </div>}
-      {limitedUntil !== undefined && <div className="task-rate-limit">
+      {(limitedUntil !== undefined || (siteRetry && !selection)) && <div className="task-rate-limit">
         <Icon name="clock" tiny />
-        <span>站点限流等待至 <time dateTime={new Date(limitedUntil * 1000).toISOString()}>{displaySchedule(limitedUntil)}</time>
-          {waitingForSite && resumeScope ? `，还需继续${resumeScope}` : waitingForSite && task.rateLimitRetryUsed ? '，已安排自动重试' : ''}</span>
+        {limitedUntil !== undefined ? <span>站点限流等待至 <time dateTime={new Date(limitedUntil * 1000).toISOString()}>{displaySchedule(limitedUntil)}</time>
+          {waitingForSite && resumeScope ? `，还需继续${resumeScope}` : waitingForSite && task.rateLimitRetryUsed ? '，已安排自动重试' : ''}</span> :
+          <span>限流等待已结束</span>}
+        {siteRetry && !selection && <button type="button" className="media-link-button"
+          aria-label={(limitedUntil ? '到时重试 ' : '重试下载 ') + name} disabled={busy} onClick={() => onAction(task.id, 'retry_site_once')}>
+          {limitedUntil ? '到时重试' : '重试下载'}
+        </button>}
       </div>}
       {waitingForSiteRecovery && <div className="task-rate-limit">
         <Icon name="clock" tiny /><span>同站正在检查是否恢复，检查结束后再安排此任务。</span>
       </div>}
-      {retry && retryAt !== undefined && !waitingForSite && !waitingForSiteRecovery && !waitingForDestination && <div className="task-rate-limit task-network-retry">
+      {retry && retryAt !== undefined && !waitingForSite && !waitingForSiteRecovery && !waitingForDestination && <div className="task-rate-limit">
         <Icon name="clock" tiny />
         {resumeScope ? <span>{networkRetryLabels[retry.reason]} · {resumeScope}继续后重试</span> : <>
           <span>{networkRetryLabels[retry.reason]} · 第 {retry.attempt} 次自动重试最早于{' '}

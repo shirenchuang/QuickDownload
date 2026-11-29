@@ -338,6 +338,7 @@ mod tests {
             waiting_for_site_download_limit: None,
             waiting_for_site_recovery: false,
             rate_limit_retry_used: false,
+            site_limit_retry_available: false,
             network_retry: None,
             completed_at: None,
             publication_time: None,

@@ -218,6 +218,7 @@ export type Task = {
   publishPending?: boolean
   rateLimitedUntil?: number | null
   rateLimitRetryUsed?: boolean
+  siteLimitRetryAvailable?: boolean
   waitingForSiteDownloadLimit?: number
   waitingForSiteRecovery?: boolean
   networkRetry?: { attempt: number; at: number; reason: NetworkFailureReason }
@@ -609,7 +610,7 @@ export type Tools = {
   aria2Source?: 'bundled' | 'downloaded' | 'system' | 'custom' | null
   aria2Package?: Aria2InstallPackage | null
 }
-export type TaskAction = 'pause' | 'resume' | 'retry' | 'retry_archived' | 'retry_limited' | 'retry_network_now' |
+export type TaskAction = 'pause' | 'resume' | 'retry' | 'retry_archived' | 'retry_limited' | 'retry_network_now' | 'retry_site_once' |
   'restart_from_start' | 'remove' | 'finish_recording' | 'prioritize' | 'start_now'
 export type QueueSelectionAction = { kind: 'prioritize' | 'pause' | 'resume' | 'retry' | 'retryNetwork' | 'clearSchedule' } |
   { kind: 'schedule'; scheduledAt: number }

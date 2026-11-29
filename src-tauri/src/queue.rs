@@ -143,6 +143,14 @@ fn can_retry_network_failure(task: &Task) -> bool {
         && !crate::live_recording::can_record(&task.options, &task.item)
 }
 
+pub(crate) fn can_retry_site_limit(task: &Task) -> bool {
+    task.status == Status::Failed
+        && task.output_path.is_none()
+        && can_retry_network_failure(task)
+        && site_limits::site_for_task(task).is_some()
+        && retry_trace(task).is_http_rate_limit()
+}
+
 fn pause_task(task: &mut Task) {
     task.status = Status::Paused;
     task.speed = None;
@@ -1222,6 +1230,12 @@ impl Queue {
             }
             ("resume", Status::Paused) | ("retry", Status::Failed) => {
                 requeue_task(task);
+            }
+            ("retry_site_once", Status::Failed)
+                if !runtime.workers.contains_key(id) && can_retry_site_limit(task) =>
+            {
+                requeue_task(task);
+                task.rate_limit_retry_used = true;
             }
             ("restart_from_start", Status::Paused | Status::Failed) => {
                 if runtime.workers.contains_key(id) {
@@ -3369,6 +3383,7 @@ fn new_task(
         waiting_for_site_download_limit: None,
         waiting_for_site_recovery: false,
         rate_limit_retry_used: false,
+        site_limit_retry_available: false,
         network_retry: None,
         completed_at: None,
         publication_time: None,
