@@ -1495,6 +1495,9 @@ async fn export_download_archive(
 struct PreparedBrowserExtension {
     folder: String,
     browsers: Vec<browser_launch::Browser>,
+    version: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    backup: Option<String>,
 }
 
 #[tauri::command]
@@ -1518,7 +1521,41 @@ async fn prepare_browser_extension(
     Ok(PreparedBrowserExtension {
         folder: directory.to_string_lossy().into_owned(),
         browsers,
+        version: browser_extension::version()?,
+        backup: None,
     })
+}
+
+#[tauri::command]
+async fn update_browser_extension(
+    app: AppHandle,
+    window: WebviewWindow,
+    queue: State<'_, Queue>,
+) -> Result<Option<PreparedBrowserExtension>, String> {
+    let extensions = queue.tools.data_dir().join("browser-extensions");
+    let (send, receive) = tokio::sync::oneshot::channel();
+    let mut picker = app.dialog().file().set_parent(&window)
+        .set_title("选择浏览器已加载的 QuickDownload 扩展文件夹");
+    if extensions.is_dir() {
+        picker = picker.set_directory(extensions);
+    }
+    picker.pick_folder(move |path| { let _ = send.send(path); });
+    let Some(path) = receive.await.map_err(|_| "无法打开扩展文件夹选择窗口")? else {
+        return Ok(None);
+    };
+    let path = path.into_path().map_err(|_| "请选择本机扩展文件夹")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let version = browser_extension::version()?;
+        let update = browser_extension::update(&path)?;
+        Ok(Some(PreparedBrowserExtension {
+            folder: update.folder.to_string_lossy().into_owned(),
+            browsers: browser_launch::installed(),
+            version,
+            backup: update.backup.map(|path| path.to_string_lossy().into_owned()),
+        }))
+    })
+    .await
+    .map_err(|_| "浏览器扩展更新中断。")?
 }
 
 #[tauri::command]
@@ -2051,6 +2088,7 @@ fn main() {
             export_download_archive,
             export_browser_extension,
             prepare_browser_extension,
+            update_browser_extension,
             open_browser_extension_guide,
             open_download_folder,
             resolve_login_site,
