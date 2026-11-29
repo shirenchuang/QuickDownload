@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { open } from '@tauri-apps/plugin-dialog'
 import { api, message } from './api'
-import type { ExtensionBrowser, Settings as SettingsValue, Tools } from './api'
+import type { ExtensionBrowser, PreparedBrowserExtension, Settings as SettingsValue, Tools } from './api'
 import { Icon } from './ui'
 import { ConnectionSettings } from './ConnectionSettings'
 import { defaultConnection, isValidExtractorRetry } from './connection'
@@ -59,8 +59,9 @@ export function Settings({ initial, tools, toolsError, checkingTools, aria2Insta
   const [bookmarkStatus, setBookmarkStatus] = useState('')
   const [extensionStatus, setExtensionStatus] = useState('')
   const [extensionError, setExtensionError] = useState('')
-  const [extensionSetup, setExtensionSetup] = useState<{ folder: string; browsers: ExtensionBrowser[] }>()
-  const [extensionAction, setExtensionAction] = useState<'prepare' | 'open' | 'zip' | 'creator' | ExtensionBrowser>()
+  const [extensionSetup, setExtensionSetup] = useState<PreparedBrowserExtension>()
+  const [extensionReload, setExtensionReload] = useState(false)
+  const [extensionAction, setExtensionAction] = useState<'prepare' | 'open' | 'update' | 'zip' | 'creator' | ExtensionBrowser>()
   const [setupBrowser, setSetupBrowser] = useState<ExtensionBrowser>()
   const extensionFolder = extensionSetup?.folder
   const [aria2Busy, setAria2Busy] = useState(false)
@@ -119,7 +120,15 @@ export function Settings({ initial, tools, toolsError, checkingTools, aria2Insta
         if (await api.exportBrowserExtension()) setExtensionStatus('ZIP 已导出。可复制到另一台电脑解压并安装。')
       } else if (action === 'prepare' || action === 'open') {
         setExtensionSetup(await api.prepareBrowserExtension(action === 'open'))
+        setExtensionReload(false)
         if (action === 'prepare') setExtensionStatus('扩展文件夹已准备好。')
+      } else if (action === 'update') {
+        const update = await api.updateBrowserExtension()
+        if (update) {
+          setExtensionSetup(update)
+          setExtensionReload(true)
+          setExtensionStatus(update.backup ? `扩展已更新到 ${update.version}。` : `扩展文件已是 ${update.version}。`)
+        }
       } else if (action === 'creator') {
         if (extensionCreatorUrl && setupBrowser) await api.openSourcePage(extensionCreatorUrl, setupBrowser)
       } else {
@@ -314,17 +323,24 @@ export function Settings({ initial, tools, toolsError, checkingTools, aria2Insta
       <div className="tool-heading">
         <h2 id="browser-integration-heading">从浏览器发送链接</h2>
         <button id="export-browser-extension" className="secondary-button" type="button" disabled={Boolean(extensionAction)}
-          onClick={() => void prepareExtension(extensionFolder ? 'open' : 'prepare')}>
-          <Icon name="folder" />{extensionAction === 'prepare' ? '正在准备…' : extensionFolder ? '打开扩展文件夹' : '准备 Chrome / Edge 扩展'}
+          onClick={() => void prepareExtension(extensionFolder && !extensionReload ? 'open' : 'prepare')}>
+          <Icon name="folder" />{extensionAction === 'prepare' ? '正在准备…' : extensionFolder && !extensionReload ? '打开扩展文件夹' : '准备 Chrome / Edge 扩展'}
         </button>
       </div>
-      {extensionSetup && <p className="field-hint">打开浏览器的扩展管理页，开启「开发者模式」，点「加载已解压的扩展程序」，选择下面的文件夹。</p>}
+      {extensionSetup && <p className="field-hint">{extensionReload
+        ? '在浏览器的扩展管理页开启「开发者模式」，在原来的 QuickDownload 扩展上点「重新加载」。'
+        : '打开浏览器的扩展管理页，开启「开发者模式」，点「加载已解压的扩展程序」，选择下面的文件夹。'}</p>}
+      {extensionReload && <p className="field-hint">重新加载会清除浏览器里已收集的作品。可先发送或保存链接清单。</p>}
       {extensionFolder && <input className="cli-reference" aria-label="扩展文件夹路径" readOnly value={extensionFolder}
         onFocus={event => event.currentTarget.select()} />}
       <div className="settings-actions">
+        <button className="secondary-button" type="button" disabled={Boolean(extensionAction)}
+          onClick={() => void prepareExtension('update')}><Icon name="retry" />
+          {extensionAction === 'update' ? '正在核对扩展…' : '更新已安装的扩展'}
+        </button>
         {extensionSetup?.browsers.map(browser => <button key={browser} className="secondary-button" type="button"
           disabled={Boolean(extensionAction)} onClick={() => void prepareExtension(browser)}>
-          <Icon name="link" />在 {extensionBrowserNames[browser]} 查看安装步骤
+          <Icon name="link" />在 {extensionBrowserNames[browser]} 查看{extensionReload ? '管理' : '安装'}步骤
         </button>)}
         {extensionFolder && <button className="secondary-button" type="button"
           onClick={() => void copyExtensionValue(extensionFolder, '扩展文件夹路径')}>
@@ -350,6 +366,11 @@ export function Settings({ initial, tools, toolsError, checkingTools, aria2Insta
       {extensionSetup && !setupBrowser && <details className="advanced">
         <summary>手动打开扩展管理</summary>
         <p className="field-hint">在 Chrome 或 Chromium 地址栏输入 <code>chrome://extensions</code>，在 Edge 输入 <code>edge://extensions</code>。</p>
+      </details>}
+      {extensionSetup?.backup && <details className="advanced">
+        <summary>旧版备份位置</summary>
+        <input className="cli-reference" aria-label="旧版扩展备份路径" readOnly value={extensionSetup.backup}
+          onFocus={event => event.currentTarget.select()} />
       </details>}
       <p className="field-hint">安装后可用工具栏发送当前网页，或右键发送链接、媒体地址及选中的链接。收到的链接可在 QuickDownload 中核对。</p>
       <p className="field-hint">在 B 站投稿页或抖音博主主页，打开扩展即可勾选已显示的视频。用同一标签页翻页或滚动，再打开扩展可继续收集，每批可发送 100 项。</p>

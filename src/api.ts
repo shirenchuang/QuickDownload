@@ -742,6 +742,7 @@ export type AppRelease = { version: string; prerelease: boolean; newer: boolean;
   installer?: { platform: string; version: string; url: string; previewArchive: boolean; bytes: number } }
 
 export type ExtensionBrowser = 'chrome' | 'edge' | 'chromium'
+export type PreparedBrowserExtension = { folder: string; browsers: ExtensionBrowser[]; version: string; backup?: string }
 
 export const api = {
   snapshot: (revision?: number) => invoke<SnapshotUpdate>('get_snapshot', { revision }),
@@ -956,7 +957,8 @@ export const api = {
   openFolder: () => invoke<void>('open_download_folder'),
   exportBrowserExtension: () => invoke<boolean>('export_browser_extension'),
   prepareBrowserExtension: (openFolder = false) =>
-    invoke<{ folder: string; browsers: ExtensionBrowser[] }>('prepare_browser_extension', { openFolder }),
+    invoke<PreparedBrowserExtension>('prepare_browser_extension', { openFolder }),
+  updateBrowserExtension: () => invoke<PreparedBrowserExtension | null>('update_browser_extension'),
   openBrowserExtensionGuide: (browser: ExtensionBrowser) => invoke<void>('open_browser_extension_guide', { browser }),
   tools: () => invoke<Tools>('get_tools'),
   setAria2Path: (path: string | null) => invoke<Tools>('set_aria2_path', { path }),
