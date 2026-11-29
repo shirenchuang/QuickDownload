@@ -268,11 +268,27 @@ pub(crate) const VIDEO_CODEC_UNAVAILABLE: &str = "未找到符合视频编码偏
 pub(crate) const VIDEO_AND_AUDIO_UNAVAILABLE: &str =
     "未找到同时符合视频编码和音轨语言偏好的可用格式";
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum QualityBasis {
+    #[default]
+    Height,
+    ShortEdge,
+}
+
+impl QualityBasis {
+    fn is_height(&self) -> bool {
+        *self == Self::Height
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DownloadOptions {
     pub mode: Mode,
     pub quality: Option<u32>,
+    #[serde(default, skip_serializing_if = "QualityBasis::is_height")]
+    pub quality_basis: QualityBasis,
     pub container: String,
     pub audio_format: String,
     pub bitrate: u32,
@@ -355,6 +371,7 @@ impl Default for DownloadOptions {
         Self {
             mode: Mode::Video,
             quality: None,
+            quality_basis: QualityBasis::Height,
             container: "mp4".into(),
             audio_format: "mp3".into(),
             bitrate: 192,

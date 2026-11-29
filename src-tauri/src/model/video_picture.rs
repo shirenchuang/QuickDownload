@@ -5,6 +5,7 @@ use std::cmp::Ordering;
 pub(crate) const UNAVAILABLE: &str = "未找到符合源画面规格的可用格式";
 pub(crate) const COMBINED_UNAVAILABLE: &str =
     "未找到同时符合画面规格及所选编码或语言要求的可用格式";
+pub(crate) const QUALITY_CAP_UNAVAILABLE: &str = "未找到符合画质上限的可用格式";
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]

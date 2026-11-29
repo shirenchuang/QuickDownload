@@ -146,10 +146,12 @@ export type SourceCover = { id: string; signature: string; url: string; extensio
 export type AudioPreference = { languages: string[]; fallback?: 'automatic' | 'required' }
 export type SubtitlePreference = AudioPreference & { manualOnly?: boolean; mode?: 'first' | 'each' | 'requireAll' }
 export type VideoContainer = 'mp4' | 'mkv' | 'webm' | 'mov' | 'original'
+export type QualityBasis = 'height' | 'shortEdge'
 
 export type DownloadOptions = {
   mode: 'video' | 'audio' | 'subs' | 'cover' | 'pack' | 'chat'
   quality: number | null
+  qualityBasis?: QualityBasis
   container: VideoContainer
   audioFormat: AudioFormat
   audioPreference?: AudioPreference
