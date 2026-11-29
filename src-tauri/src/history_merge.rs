@@ -1070,10 +1070,24 @@ pub(crate) async fn write_subtitle_tracks(
     ffmpeg: &Path,
     cancel: &mut watch::Receiver<bool>,
 ) -> Result<(), String> {
+    write_subtitle_tracks_with_limit(input, work, outputs, ffmpeg, cancel, None).await
+}
+
+pub(crate) async fn write_subtitle_tracks_with_limit(
+    input: &Path,
+    work: &Path,
+    outputs: &[crate::subtitle_export::Output],
+    ffmpeg: &Path,
+    cancel: &mut watch::Receiver<bool>,
+    byte_limit: Option<usize>,
+) -> Result<(), String> {
     let mut command = ffmpeg_require_streams_command(ffmpeg, false);
     command.args(["-copyts", "-start_at_zero"]);
     local_input(&mut command, input);
     for track in outputs {
+        if let Some(limit) = byte_limit {
+            command.args(["-fs", &limit.to_string()]);
+        }
         command
             .args(["-map", &format!("0:{}", track.index)])
             .args([

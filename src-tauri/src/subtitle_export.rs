@@ -1,11 +1,17 @@
 use crate::{
     history_merge::{self, OutputTrack},
+    output_inventory::{self, Review, SUBTITLE_PREVIEW_BYTES},
     track_export,
 };
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 use tempfile::TempDir;
-use tokio::sync::watch;
+use tokio::sync::{watch, Semaphore};
+
+static PREVIEW_SLOTS: Semaphore = Semaphore::const_new(2);
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -116,6 +122,41 @@ pub(crate) async fn export_in(
         *cancel.borrow(),
         "字幕",
     )
+}
+
+pub(crate) async fn preview(
+    source: &Path,
+    index: usize,
+    ffmpeg: &Path,
+    ffprobe: &Path,
+) -> Result<Review, String> {
+    let _slot = PREVIEW_SLOTS
+        .try_acquire()
+        .map_err(|_| "正在读取其他字幕，请稍后重试。")?;
+    tokio::time::timeout(Duration::from_secs(25), async {
+        let (_active, mut cancel) = watch::channel(false);
+        let media = history_merge::inspect_output_cancellable(source, ffprobe, &mut cancel).await?;
+        let track = media
+            .tracks
+            .iter()
+            .find(|track| track.index == index && track.kind == "subtitle")
+            .and_then(|track| output_for(track, Format::Srt))
+            .ok_or("该轨道没有可预览的文字字幕。")?;
+        let name = track.name.clone();
+        let work = tempfile::tempdir().map_err(|_| "无法创建字幕预览的临时目录。")?;
+        history_merge::write_subtitle_tracks_with_limit(
+            source,
+            work.path(),
+            &[track],
+            ffmpeg,
+            &mut cancel,
+            Some(SUBTITLE_PREVIEW_BYTES + 1),
+        )
+        .await?;
+        output_inventory::subtitle_preview(&work.path().join(name))
+    })
+    .await
+    .map_err(|_| "读取内嵌字幕超时。可尝试导出这条字幕。")?
 }
 
 #[cfg(test)]
@@ -245,6 +286,24 @@ mod tests {
         let media = history_merge::inspect_output(&source, ffprobe)
             .await
             .unwrap();
+        for (index, start, end, text) in [
+            (1, 1250, 2500, "English caption"),
+            (2, 1500, 3000, "Bonjour"),
+        ] {
+            let preview =
+                serde_json::to_value(preview(&source, index, ffmpeg, ffprobe).await.unwrap())
+                    .unwrap();
+            assert_eq!(preview["truncated"], false);
+            assert_eq!(
+                preview["cues"],
+                serde_json::json!([
+                    {"startMillis": start, "endMillis": end, "text": text}
+                ])
+            );
+        }
+        for index in [0, 3, 999] {
+            assert!(preview(&source, index, ffmpeg, ffprobe).await.is_err());
+        }
         let destination = root.path().join("exports");
         fs::create_dir(&destination).unwrap();
         assert!(plan(&media.tracks, &[0], Format::Original).is_err());
@@ -299,6 +358,10 @@ mod tests {
                 .arg(&mov);
         });
         let media = history_merge::inspect_output(&mov, ffprobe).await.unwrap();
+        let embedded =
+            serde_json::to_value(preview(&mov, 1, ffmpeg, ffprobe).await.unwrap()).unwrap();
+        assert_eq!(embedded["cues"][0]["startMillis"], 1250);
+        assert_eq!(embedded["cues"][0]["text"], "English caption");
         let outputs = plan(&media.tracks, &[1], Format::Original).unwrap();
         assert!(outputs[0].name.ends_with(".srt"));
         let folder = export(&mov, &destination, &outputs, ffmpeg, &mut cancel)
@@ -361,6 +424,42 @@ mod tests {
             .await
             .is_err());
         assert_eq!(fs::read_dir(destination).unwrap().count(), before);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires bundled FFmpeg and ffprobe"]
+    async fn previews_only_a_bounded_excerpt_of_large_embedded_subtitles() {
+        let root = tempfile::tempdir().unwrap();
+        let resources = PathBuf::from(std::env::var_os("QD_TEST_RESOURCES").unwrap());
+        let tools = crate::engine::Tools::discover(&resources, root.path().join("cache"));
+        let (ffmpeg, ffprobe) = tools.ffmpeg_tools().unwrap();
+        let subtitles = root.path().join("long.srt");
+        let body = "字幕 ".repeat(1000);
+        let content: String = (1..=120)
+            .map(|index| {
+                format!(
+                    "{index}\n00:00:00,{index:03} --> 00:00:00,{end:03}\n{body}\n\n",
+                    end = index + 1
+                )
+            })
+            .collect();
+        fs::write(&subtitles, content).unwrap();
+        let source = root.path().join("long.mkv");
+        run_ffmpeg(ffmpeg, |command| {
+            command
+                .arg("-i")
+                .arg(&subtitles)
+                .args(["-c:s", "copy"])
+                .arg(&source);
+        });
+        let result =
+            serde_json::to_value(preview(&source, 0, ffmpeg, ffprobe).await.unwrap()).unwrap();
+        assert_eq!(result["truncated"], true);
+        assert!(result["text"].as_str().unwrap().len() <= SUBTITLE_PREVIEW_BYTES);
+        let cues = result["cues"].as_array().unwrap();
+        assert!(!cues.is_empty());
+        assert!(cues.len() < 120);
+        assert_eq!(cues[0]["startMillis"], 1);
     }
 
     async fn verify_batch_subtitle_export(

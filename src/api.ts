@@ -838,6 +838,8 @@ export const api = {
   confirmHistoryRelink: (token: string, ids: string[]) => invoke<HistoryRelinkReceipt>('confirm_history_relink', { token, ids }),
   revealTaskFile: (id: string, name: string) => invoke<void>('reveal_task_file', { id, name }),
   reviewTaskOutput: (id: string, name: string) => invoke<OutputReview>('review_task_output', { id, name }),
+  previewEmbeddedSubtitle: (id: string, name: string, track: number) =>
+    invoke<OutputSubtitleReview>('preview_embedded_subtitle', { id, name, track }),
   readSavedComments: (id: string, name: string, filter: SavedCommentFilter, page: number) =>
     invoke<SavedCommentPage>('read_saved_comments', { id, name, filter, page }),
   exportSavedComments: (id: string, name: string, filter: SavedCommentFilter) =>

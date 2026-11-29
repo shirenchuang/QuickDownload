@@ -905,6 +905,26 @@ async fn review_task_output(
     }
 }
 
+#[tauri::command]
+async fn preview_embedded_subtitle(
+    queue: State<'_, Queue>,
+    id: String,
+    name: String,
+    track: usize,
+) -> Result<output_inventory::Review, String> {
+    let task = queue.finished_task(&id)?;
+    let (source, kind) =
+        tauri::async_runtime::spawn_blocking(move || output_inventory::review_file(&task, &name))
+            .await
+            .map_err(|_| "无法读取成品，请刷新清单")??;
+    if kind != output_inventory::ReviewKind::Media {
+        return Err("请选择包含文字字幕的音视频成品。".into());
+    }
+    let tools = queue.tools.refreshed();
+    let (ffmpeg, ffprobe) = tools.ffmpeg_tools()?;
+    subtitle_export::preview(&source, track, ffmpeg, ffprobe).await
+}
+
 fn saved_comments_file(task: &model::Task, name: &str) -> Result<std::path::PathBuf, String> {
     let (path, kind) = output_inventory::review_file(task, name)?;
     if kind != output_inventory::ReviewKind::Source {
@@ -1955,6 +1975,7 @@ fn main() {
             history_relink::confirm_history_relink,
             reveal_task_file,
             review_task_output,
+            preview_embedded_subtitle,
             read_saved_comments,
             export_saved_comments,
             read_replay_chat,

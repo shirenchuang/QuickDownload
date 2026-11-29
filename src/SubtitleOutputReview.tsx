@@ -9,10 +9,11 @@ const normalize = (text: string) => text.normalize('NFKC').toLocaleLowerCase()
 
 type ClipSelection = { step: 'start' } | { step: 'end'; start: number }
 
-export function SubtitleOutputReview({ review, transcript, source, onClip, clipLabel = '截取这段' }: {
+export function SubtitleOutputReview({ review, transcript, source, embedded, onClip, clipLabel = '截取这段' }: {
   review: OutputSubtitleReview
   transcript: boolean
   source?: boolean
+  embedded?: boolean
   onClip?: (range: ClipRange) => void
   clipLabel?: string
 }) {
@@ -46,7 +47,8 @@ export function SubtitleOutputReview({ review, transcript, source, onClip, clipL
   }
 
   return <section className="subtitle-review" aria-label={transcript ? '文字稿预览' : '字幕内容'}>
-    {review.truncated && <p className="field-hint">当前预览字幕开头 256 KiB。{source ? '可下载字幕查看完整内容。' : '可定位文件查看完整内容。'}</p>}
+    {review.truncated && <p className="field-hint">当前预览字幕开头 256 KiB。{source ? '可下载字幕查看完整内容。' :
+      embedded ? '可导出内嵌字幕查看完整内容。' : '可定位文件查看完整内容。'}</p>}
     {cues?.length ? <>
       <div className="subtitle-review-search">
         <label className="task-search"><Icon name="search" tiny />
@@ -99,7 +101,7 @@ export function SubtitleOutputReview({ review, transcript, source, onClip, clipL
           <Icon name="clipboard" tiny />复制{label}
         </button>
       </div>
-      <details><summary>查看原始文件内容</summary>{rawText}</details>
+      <details><summary>{embedded ? '查看字幕文本' : '查看原始文件内容'}</summary>{rawText}</details>
     </> : <>
       {rawText}
       {review.text.trim() && <div className="subtitle-review-actions">

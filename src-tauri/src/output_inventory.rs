@@ -16,7 +16,7 @@ use std::{
 
 const CHAPTERS: &str = "章节";
 pub(crate) const EDITING_SOURCES: &str = "转换前";
-const SUBTITLE_PREVIEW_BYTES: usize = 256 * 1024;
+pub(crate) const SUBTITLE_PREVIEW_BYTES: usize = 256 * 1024;
 
 pub(crate) fn chapter_output_directory(directory: &Path) -> Result<Option<PathBuf>, String> {
     output_subdirectory(directory, CHAPTERS)
