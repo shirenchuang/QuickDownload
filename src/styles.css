@@ -365,6 +365,9 @@ h1 { font: 730 32px/1.22 var(--title-font); letter-spacing: -.036em; }
 .task-rate-limit { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; color: #76511f; }
 .task-destination-wait { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 4px 8px; min-width: 0; color: #76511f; font-size: 11px; }
 .task-destination-wait code { overflow-wrap: anywhere; }
+.task-failure { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 9px; min-width: 0; color: var(--muted); font-size: 12px; }
+.task-failure span { min-width: 0; overflow-wrap: anywhere; }
+.task-failure .media-link-button { padding: 2px 0; }
 .size-limit-options fieldset { margin-top: 8px; padding: 0; border: 0; }
 .size-limit-options .size-scope { display: grid; gap: 4px; font-size: 12px; }
 .size-limit-options .size-scope select { width: 100%; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); padding: 6px; font-size: 12px; }

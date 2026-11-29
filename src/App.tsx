@@ -21,7 +21,7 @@ import type { DownloadDraftEditor } from './download-draft'
 import { displaySchedule } from './SchedulePicker'
 import { PlaylistPages } from './PlaylistPages'
 import { PlaylistCatalog, type PlaylistCatalogSnapshot } from './PlaylistCatalog'
-import { History, LibraryTaskDialog, Queue, TaskCard } from './Queue'
+import { activeSiteLimit, History, LibraryTaskDialog, Queue, TaskCard } from './Queue'
 import type { Filter } from './Queue'
 import { RetryTime, useRetryClock } from './RetryTime'
 import { Settings } from './Settings'
@@ -1264,7 +1264,7 @@ export function App() {
   const taskRetryAt = failedTask?.rateLimitedUntil ?? undefined
   const recoveryRetryAt = websiteRecovery?.target === 'task' ? taskRetryAt :
     websiteRecovery && failures.find(row => row.position === websiteRecovery.position)?.rateLimitedUntil
-  const retryNow = useRetryClock([taskRetryAt])
+  const retryNow = useRetryClock([taskRetryAt, matchedTask?.rateLimitedUntil ?? undefined])
   const waitingForSite = taskRetryAt !== undefined && taskRetryAt > retryNow
   const activeBatch = batchScope ? snapshot?.downloadBatches?.[batchScope] : undefined
   const scopedTasks = activeBatch || subscriptionScope ? tasks.filter(task =>
@@ -1643,6 +1643,8 @@ export function App() {
     {view !== 'queue' && libraryTaskId && <LibraryTaskDialog task={matchedTask} {...completionProps} onClose={closeLibraryTask}>
       {matchedTask && matchedTask.status !== 'done' && <div className="task-list" data-populated="true">
         <TaskCard {...queueProps} task={matchedTask} busy={busy.has(matchedTask.id)} queuePaused={snapshot?.paused}
+          limitedUntil={activeSiteLimit(matchedTask, retryNow)}
+          onMove={canMoveTask(matchedTask) ? () => { closeLibraryTask(); setMovingTasks([matchedTask]) } : undefined}
           onError={task => { closeLibraryTask(); queueProps.onError(task) }}
           onRestart={task => { closeLibraryTask(); openRestart(task) }} />
       </div>}

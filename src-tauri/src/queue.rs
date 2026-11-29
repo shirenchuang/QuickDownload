@@ -3113,7 +3113,7 @@ pub(crate) fn validate_enqueue(
     Ok(())
 }
 
-fn retry_trace(task: &Task) -> std::borrow::Cow<'_, DiagnosticTrace> {
+pub(crate) fn retry_trace(task: &Task) -> std::borrow::Cow<'_, DiagnosticTrace> {
     task.diagnostics.as_ref().map_or_else(
         || {
             std::borrow::Cow::Owned(DiagnosticTrace::legacy(
@@ -3415,6 +3415,7 @@ fn new_task(
         relocated_directory: None,
         error: None,
         diagnostics: None,
+        failure_summary: None,
         progress: None,
         speed: None,
         eta: None,

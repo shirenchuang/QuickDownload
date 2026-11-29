@@ -33,7 +33,7 @@ const BatchRetryDialog = lazy(() => import('./BatchRetryDialog'))
 const PendingPresetDialog = lazy(() => import('./PendingPresetDialog'))
 const QueuedTranscriptionDialog = lazy(() => import('./QueuedTranscriptionDialog'))
 
-function activeSiteLimit(task: Task, now: number) {
+export function activeSiteLimit(task: Task, now: number) {
   return !task.publishPending && task.rateLimitedUntil != null && task.rateLimitedUntil > now ? task.rateLimitedUntil : undefined
 }
 
@@ -195,7 +195,9 @@ export function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, o
   const recordingLimit = task.options.liveLimitSeconds ? formatDuration(task.options.liveLimitSeconds) : undefined
   const merging = task.status === 'processing' && Boolean(task.batchMerge)
   const waitingForSite = task.status === 'waiting' && limitedUntil !== undefined
-  const siteRetry = task.status === 'failed' && task.siteLimitRetryAvailable
+  const failed = task.status === 'failed'
+  const siteRetry = failed && task.siteLimitRetryAvailable
+  const moveFailed = failed && !selection && task.failureSummary?.storageRecovery && onMove
   const waitingForDestination = task.status === 'waiting' && task.waitingForDestination
   const waitingForSiteRecovery = task.status === 'waiting' && !waitingForSite && !waitingForDestination && task.waitingForSiteRecovery
   const waitingForSiteSlot = task.status === 'waiting' && !batchStopped && !planned && !waitingForSite && !waitingForSiteRecovery &&
@@ -272,7 +274,6 @@ export function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, o
           onClick={() => onAction(task.id, 'start_now')}><Icon name="play" /></button>}
         {canPrioritize && <button type="button" className="icon-button prioritize-button" title="置顶等待任务" aria-label={'置顶 ' + name} disabled={busy}
           onClick={() => onAction(task.id, 'prioritize')}><Icon name="arrow" /></button>}
-        {task.status === 'failed' && <button type="button" className="icon-button" title="查看错误和重试" aria-label={'查看错误 ' + name} disabled={busy} onClick={() => onError(task)}><Icon name="alert" /></button>}
         {task.status === 'filtered' && <button type="button" className="icon-button" title="查看筛选结果" aria-label={'查看筛选结果 ' + name}
           disabled={busy} onClick={() => onError(task)}><Icon name="list" /></button>}
         {task.status === 'archived' && <button type="button" className="icon-button" title="忽略归档并重新下载" aria-label={'忽略归档并重新下载 ' + name}
@@ -286,7 +287,7 @@ export function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, o
         {onTranscribe && <button type="button" className="secondary-button task-transcribe-button"
           aria-label={'转写 ' + name} disabled={busy} onClick={onTranscribe}><Icon name="subs" />转写</button>}
         {task.status === 'done' && <button type="button" className="icon-button" title="在文件管理器中显示" aria-label={'查看文件 ' + name} disabled={busy} onClick={() => onReveal(task.id)}><Icon name="folder" /></button>}
-        {onMove && !waitingForDestination && <button type="button" className="icon-button" title="更换保存位置"
+        {onMove && !waitingForDestination && !moveFailed && <button type="button" className="icon-button" title="更换保存位置"
           aria-label={'更换保存位置 ' + name} disabled={busy} onClick={onMove}><Icon name="folder" /></button>}
         {onChangePreset && <button type="button" className="icon-button" title="更换下载方案"
           aria-label={'更换下载方案 ' + name} disabled={busy} onClick={onChangePreset}><Icon name="settings" /></button>}
@@ -308,15 +309,25 @@ export function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, o
           {planned && <button type="button" className="media-link-button" disabled={busy} onClick={onEditSchedule}
             aria-label={'修改计划开始时间 ' + name}>修改时间</button>}
         </div>}
-      {(limitedUntil !== undefined || (siteRetry && !selection)) && <div className="task-rate-limit">
+      {!failed && limitedUntil !== undefined && <div className="task-rate-limit">
         <Icon name="clock" tiny />
-        {limitedUntil !== undefined ? <span>站点限流等待至 <time dateTime={new Date(limitedUntil * 1000).toISOString()}>{displaySchedule(limitedUntil)}</time>
-          {waitingForSite && resumeScope ? `，还需继续${resumeScope}` : waitingForSite && task.rateLimitRetryUsed ? '，已安排自动重试' : ''}</span> :
-          <span>限流等待已结束</span>}
-        {siteRetry && !selection && <button type="button" className="media-link-button"
-          aria-label={(limitedUntil ? '到时重试 ' : '重试下载 ') + name} disabled={busy} onClick={() => onAction(task.id, 'retry_site_once')}>
-          {limitedUntil ? '到时重试' : '重试下载'}
+        <span>站点限流等待至 <time dateTime={new Date(limitedUntil * 1000).toISOString()}>{displaySchedule(limitedUntil)}</time>
+          {waitingForSite && resumeScope ? `，还需继续${resumeScope}` : waitingForSite && task.rateLimitRetryUsed ? '，已安排自动重试' : ''}</span>
+      </div>}
+      {failed && <div className="task-failure">
+        <span>{task.failureSummary?.reason ?? (siteRetry ? '网站限制请求频率' : '下载未完成')}
+          {limitedUntil !== undefined && <> · 站点限流等待至 <time dateTime={new Date(limitedUntil * 1000).toISOString()}>{displaySchedule(limitedUntil)}</time></>}
+          {siteRetry && limitedUntil === undefined && <> · <span>限流等待已结束</span></>}
+        </span>
+        {moveFailed && <button type="button" className="media-link-button" disabled={busy} onClick={moveFailed}
+          aria-label={'更换位置并重试 ' + name}>更换位置并重试</button>}
+        {!selection && (siteRetry || task.networkRetryAvailable) && <button type="button" className="media-link-button"
+          aria-label={(siteRetry && limitedUntil !== undefined ? '到时重试 ' : '重试下载 ') + name} disabled={busy}
+          onClick={() => onAction(task.id, siteRetry ? 'retry_site_once' : 'retry')}>
+          {siteRetry && limitedUntil !== undefined ? '到时重试' : '重试下载'}
         </button>}
+        <button type="button" className="media-link-button" aria-haspopup="dialog"
+          aria-label={'查看处理办法 ' + name} disabled={busy} onClick={() => onError(task)}>查看处理办法</button>
       </div>}
       {waitingForSiteRecovery && <div className="task-rate-limit">
         <Icon name="clock" tiny /><span>同站正在检查是否恢复，检查结束后再安排此任务。</span>

@@ -746,6 +746,14 @@ pub struct DiagnosticTrace {
     pub(crate) retryable_network: Option<crate::network_retry::Reason>,
 }
 
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct FailureSummary {
+    reason: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    storage_recovery: bool,
+}
+
 #[derive(Serialize)]
 pub struct DiagnosticReport {
     summary: String,
@@ -903,6 +911,13 @@ impl DiagnosticTrace {
         self.issue.summary()
     }
 
+    pub(crate) fn failure_summary(&self) -> FailureSummary {
+        FailureSummary {
+            reason: self.summary(),
+            storage_recovery: self.issue.kind == IssueKind::Storage,
+        }
+    }
+
     pub(crate) fn retry_edit(&self, options: &DownloadOptions) -> Option<RetryEdit> {
         RetrySuggestion::for_issue(self.issue.kind)?.edit(options.clone())
     }
@@ -941,16 +956,17 @@ impl DiagnosticTrace {
                 }
             })
             .collect();
-        events.push(format!("应用 · 失败 · {}", self.summary()));
+        let failure = self.failure_summary();
+        events.push(format!("应用 · 失败 · {}", failure.reason));
         let website_recovery = self.issue.kind.website_recovery();
         DiagnosticReport {
-            summary: self.summary(),
+            summary: failure.reason,
             recovery: self.recovery(),
             events,
             login_settings: website_recovery == Some(WebsiteRecovery::Login),
             network_settings: website_recovery == Some(WebsiteRecovery::Network),
             password_required: self.issue.kind == IssueKind::VideoPassword,
-            storage_recovery: self.issue.kind == IssueKind::Storage,
+            storage_recovery: failure.storage_recovery,
             suggestion: RetrySuggestion::for_issue(self.issue.kind),
             retry_edit: None,
         }
