@@ -422,7 +422,7 @@ export type OutputFile = {
   editingSource?: boolean
   sourceTrack?: boolean
   transcription?: boolean
-  transcriptionOrigin?: { name: string; verified: boolean; video?: boolean }
+  transcriptionOrigin?: { name: string; verified: boolean; video?: boolean; audioStream?: number }
   translationSource?: string
   translationTrack?: number
   bilingualTranslation?: boolean

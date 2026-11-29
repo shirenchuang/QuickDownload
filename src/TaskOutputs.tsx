@@ -318,7 +318,7 @@ function ReviewContents({ taskId, item, file, onBack, locked, transcription, onT
         onClip={origin?.verified && !locked ? setClipRange : undefined} />
       {origin?.verified && origin.video && ['SRT', 'VTT', 'ASS', 'SSA'].includes(extensionOf(file.name) ?? '') &&
         <SavedSubtitleVideo taskId={taskId} original={origin.name} subtitle={file.name} locked={locked}
-          onPlay={onPlay} />}
+          hasTranscriptionAudio={origin.audioStream !== undefined} onPlay={onPlay} />}
       {!file.translationSource && ['SRT', 'VTT', 'ASS', 'SSA'].includes(extensionOf(file.name) ?? '') &&
         <SubtitleTranslation taskId={taskId} name={file.name} locked={locked} />}
       {origin?.verified && clipRange && <SubtitleClipDialog taskId={taskId} name={origin.name} source={{ subtitle: file.name }}

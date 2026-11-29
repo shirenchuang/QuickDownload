@@ -1011,6 +1011,8 @@ pub struct Task {
 pub(crate) struct TranscriptionSource {
     pub(crate) name: String,
     pub(crate) stamp: Option<crate::automatic_transcription::SourceStamp>,
+    #[serde(rename = "audioStream", default, skip_serializing_if = "Option::is_none")]
+    pub(crate) audio_stream: Option<usize>,
 }
 
 impl Task {

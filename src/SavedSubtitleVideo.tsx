@@ -7,10 +7,11 @@ import './embedded-track-export.css'
 
 type VideoMode = NonNullable<BatchTranscriptionOutput['video']>
 
-export function SavedSubtitleVideo({ taskId, original, subtitle, locked, onPlay }: {
+export function SavedSubtitleVideo({ taskId, original, subtitle, hasTranscriptionAudio, locked, onPlay }: {
   taskId: string
   original: string
   subtitle: string
+  hasTranscriptionAudio: boolean
   locked: boolean
   onPlay: (name: string) => Promise<void>
 }) {
@@ -45,7 +46,8 @@ export function SavedSubtitleVideo({ taskId, original, subtitle, locked, onPlay 
   return <details className="embedded-track-export">
     <summary><Icon name="video" tiny />另存字幕视频</summary>
     <div className="embedded-track-body">
-      <p className="field-hint">使用这份字幕生成视频，副本保存在原视频旁，并加入「转写版本」。</p>
+      <p className="field-hint">使用这份字幕生成视频，副本保存在原视频旁，并加入「转写版本」。
+        {hasTranscriptionAudio && '视频默认播放转写时选用的音轨。'}</p>
       <div className="embedded-track-controls">
         <label>字幕显示方式
           <select value={mode} disabled={locked || working} onChange={event => setMode(event.currentTarget.value as VideoMode)}>

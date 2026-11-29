@@ -6549,7 +6549,23 @@ fn automatic_video_selection_keeps_quality_when_remuxing_to_mp4() {
 #[test]
 #[ignore = "requires yt-dlp, FFmpeg, and a running tests/media_fixture.py"]
 fn soft_subtitle_mp4_and_legacy_copy_keep_captions_and_originals() {
-    use crate::{batch_transcription, editing_video, output_inventory, subtitle_attach};
+    use crate::{
+        batch_transcription, editing_video, model::TranscriptionSource, output_inventory,
+        subtitle_attach,
+    };
+
+    async fn check_audio(path: &Path, ffprobe: &Path) {
+        let media = crate::history_merge::inspect_output(path, ffprobe)
+            .await
+            .unwrap();
+        let audio: Vec<_> = media
+            .tracks
+            .iter()
+            .filter(|track| track.kind == "audio")
+            .map(|track| (track.language.as_deref(), track.default))
+            .collect();
+        assert_eq!(audio, [(Some("eng"), true), (Some("jpn"), false)]);
+    }
 
     tauri::async_runtime::block_on(async {
         let root = tempfile::tempdir().unwrap();
@@ -6573,8 +6589,8 @@ fn soft_subtitle_mp4_and_legacy_copy_keep_captions_and_originals() {
             .unwrap()
             .items
             .remove(0);
-        let queue =
-            Queue::open(&root.path().join("queue.sqlite3"), settings, tools.clone()).unwrap();
+        let database = root.path().join("queue.sqlite3");
+        let mut queue = Queue::open(&database, settings, tools.clone()).unwrap();
         for height in [360, 720] {
             let mut recipe = options(Mode::Video);
             recipe.quality = Some(height);
@@ -6713,6 +6729,27 @@ fn soft_subtitle_mp4_and_legacy_copy_keep_captions_and_originals() {
                 assert_eq!(packet_hash(&new, stream), packet_hash(&source, stream));
             }
 
+            let dual_audio = scratch.path().join("双音轨.mp4");
+            let generated = Command::new(ffmpeg)
+                .args(["-v", "error", "-i"])
+                .arg(&source)
+                .args([
+                    "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100",
+                    "-map", "0:v:0", "-map", "0:a:0", "-map", "1:a:0", "-c", "copy",
+                    "-c:a:1", "aac", "-metadata:s:a:0", "language=jpn",
+                    "-metadata:s:a:1", "language=eng", "-disposition:a:0", "default",
+                    "-disposition:a:1", "0", "-shortest",
+                ])
+                .arg(&dual_audio)
+                .output()
+                .unwrap();
+            assert!(
+                generated.status.success(),
+                "{}",
+                String::from_utf8_lossy(&generated.stderr)
+            );
+            fs::copy(&dual_audio, &source).unwrap();
+            let source_bytes = fs::read(&source).unwrap();
             let old = source.with_file_name("旧版 - 软字幕.mkv");
             batch_transcription::attach_soft_subtitles(
                 &source,
@@ -6720,14 +6757,25 @@ fn soft_subtitle_mp4_and_legacy_copy_keep_captions_and_originals() {
                 track(),
                 subtitle_attach::Container::Mkv,
                 false,
-                None,
+                Some(1),
                 (ffmpeg, ffprobe),
                 &mut cancel,
             )
             .await
             .unwrap();
             queue
-                .record_transcription_files(&task.id, &name, &source, &[&old], None, false, None)
+                .record_transcription_files(
+                    &task.id,
+                    TranscriptionSource {
+                        name: name.clone(),
+                        stamp: None,
+                        audio_stream: None,
+                    },
+                    &source,
+                    &[&old],
+                    false,
+                    None,
+                )
                 .unwrap();
             let task = queue.finished_task(&task.id).unwrap();
             let old_name = &task.transcription_files[0];
@@ -6751,10 +6799,11 @@ fn soft_subtitle_mp4_and_legacy_copy_keep_captions_and_originals() {
             .await
             .unwrap();
             assert_eq!(copy, old.with_file_name("旧版 - 软字幕 (2).mp4"));
+            check_audio(&copy, ffprobe).await;
             assert_eq!(captions_in(&copy).trim(), captions_in(&old).trim());
             assert_eq!(fs::read(&old).unwrap(), old_bytes);
             assert_eq!(fs::read(&existing).unwrap(), b"existing file");
-            for stream in ["0:v:0", "0:a:0"] {
+            for stream in ["0:v:0", "0:a:0", "0:a:1"] {
                 assert_eq!(packet_hash(&copy, stream), packet_hash(&old, stream));
             }
             let versions = queue.finished_task(&task.id).unwrap();
@@ -6772,14 +6821,20 @@ fn soft_subtitle_mp4_and_legacy_copy_keep_captions_and_originals() {
             queue
                 .record_transcription_files(
                     &task.id,
-                    &name,
+                    TranscriptionSource {
+                        name: name.clone(),
+                        stamp: source_stamp,
+                        audio_stream: Some(2),
+                    },
                     &source,
                     &[&saved_caption],
-                    source_stamp,
                     false,
                     None,
                 )
                 .unwrap();
+            let settings = queue.settings();
+            drop(queue);
+            queue = Queue::open(&database, settings, tools.clone()).unwrap();
             let did_not_overwrite = source.with_file_name("课程片段 - 转写 - 软字幕.mp4");
             fs::write(&did_not_overwrite, b"reserved").unwrap();
             let saved_source = crate::batch_media::Source::History {
@@ -6819,8 +6874,16 @@ fn soft_subtitle_mp4_and_legacy_copy_keep_captions_and_originals() {
                 assert_eq!(version.parent(), source.parent());
                 assert_eq!(version.extension().unwrap(), extension);
                 assert_eq!(captions_in(&version).trim(), caption.trim());
-                for stream in ["0:v:0", "0:a:0"] {
-                    assert_eq!(packet_hash(&version, stream), packet_hash(&source, stream));
+                check_audio(&version, ffprobe).await;
+                for (output_track, source_track) in [
+                    ("0:v:0", "0:v:0"),
+                    ("0:a:0", "0:a:1"),
+                    ("0:a:1", "0:a:0"),
+                ] {
+                    assert_eq!(
+                        packet_hash(&version, output_track),
+                        packet_hash(&source, source_track)
+                    );
                 }
                 let entry = queue.finished_task(&task.id).unwrap();
                 let inventory =
@@ -6830,7 +6893,7 @@ fn soft_subtitle_mp4_and_legacy_copy_keep_captions_and_originals() {
                     file["name"].as_str() == version_name
                         && file["transcriptionOrigin"]
                             == serde_json::json!({
-                                "name": name, "verified": true, "video": true
+                                "name": name, "verified": true, "video": true, "audioStream": 2
                             })
                 }));
             }
@@ -6917,6 +6980,7 @@ fn soft_subtitle_mp4_and_legacy_copy_keep_captions_and_originals() {
             .await
             .unwrap();
             assert_eq!(rendered, hard_output);
+            check_audio(&hard_output, ffprobe).await;
             assert!(stages
                 .into_inner()
                 .unwrap()

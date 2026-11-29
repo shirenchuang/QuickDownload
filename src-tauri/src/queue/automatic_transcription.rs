@@ -417,10 +417,13 @@ mod tests {
         queue
             .record_transcription_files(
                 &task.id,
-                "第一课.mp4",
+                crate::model::TranscriptionSource {
+                    name: "第一课.mp4".into(),
+                    stamp,
+                    audio_stream: None,
+                },
                 &source,
                 &[&output],
-                stamp,
                 true,
                 None,
             )
@@ -449,10 +452,13 @@ mod tests {
         queue
             .record_transcription_files(
                 &task.id,
-                "第一课.mp4",
+                crate::model::TranscriptionSource {
+                    name: "第一课.mp4".into(),
+                    stamp,
+                    audio_stream: None,
+                },
                 &source,
                 &[&output],
-                stamp,
                 true,
                 None,
             )
@@ -503,10 +509,13 @@ mod tests {
         queue
             .record_transcription_files(
                 &task.id,
-                "第一课.mp4",
+                crate::model::TranscriptionSource {
+                    name: "第一课.mp4".into(),
+                    stamp,
+                    audio_stream: None,
+                },
                 &source,
                 &[&output],
-                stamp,
                 true,
                 None,
             )
