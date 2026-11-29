@@ -717,7 +717,8 @@ export type SubscriptionFile = {
   }[]
 }
 export type SubscriptionFileResult = { added: number; skipped: number }
-export type AppRelease = { version: string; prerelease: boolean; newer: boolean }
+export type AppRelease = { version: string; prerelease: boolean; newer: boolean;
+  installer?: { platform: string; url: string; previewArchive: boolean } }
 
 export type ExtensionBrowser = 'chrome' | 'edge' | 'chromium'
 
