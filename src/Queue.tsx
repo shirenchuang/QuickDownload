@@ -265,6 +265,8 @@ function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, onOutput
   const proceed = task.sizeResult?.scope === 'output' ? '仍然保存成品' : '忽略大小限制并重试'
   const name = task.item.title
   const subscriptionNames = task.subscriptionOrigins?.map(origin => origin.name).join('、')
+  const checkedAudio = task.status === 'done' ? Object.values(task.videoAudio ?? {}) : []
+  const silentVideos = checkedAudio.filter(file => file.tracks === 0).length
   return (
     <article className={'task-card' + (transferring ? ' transferring' : '')} data-status={task.status}
       data-selected={selection?.checked}>
@@ -281,6 +283,9 @@ function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, onOutput
         <div className="task-meta">
           {!task.batchMerge && <><Platform source={task.item.source} /><span aria-hidden="true">·</span></>}
           <span className="outspec">{fileSpec(task)}</span>
+          {silentVideos > 0 && <span className="task-audio-warning" title="下载完成时检测的音轨">
+            {checkedAudio.length === 1 ? '无音轨' : `${silentVideos} 个视频无音轨`}
+          </span>}
           {task.status === 'done' && !!task.mediaIssues?.length && <span>有兼容性提示</span>}
           {subscriptionNames && <span className="task-subscription-name" title={subscriptionNames}>订阅 · {subscriptionNames}</span>}
           {pendingMergeInputs > 0 && (task.status === 'waiting' || task.status === 'paused') &&

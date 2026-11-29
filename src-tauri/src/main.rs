@@ -60,6 +60,7 @@ mod replay_chat_archive;
 mod saved_playlist;
 mod segment_removal;
 mod selection;
+mod saved_video_audio;
 mod site_limits;
 mod size_limits;
 #[cfg(test)]

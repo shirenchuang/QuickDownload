@@ -286,6 +286,7 @@ mod tests {
                     subtitle_files: Vec::new(),
                     publication_time: None,
                     media_issues: vec![crate::media_fixup::Issue::Timestamps],
+                    video_audio: Default::default(),
                 })),
                 true,
             );

@@ -101,7 +101,10 @@ function FileRow({ file, disabled, showTime, showPrimary, onLocate, onReview, on
     <div className="output-file-info">
       <strong title={file.name}>{filename}</strong>
       <small>{(file.translationSource ? '简体中文译文' : transcriptionLabel(file)) ?? (file.editingSource ? '转换前媒体' : file.sourceTrack ?
-        (file.kind === 'audio' ? '原始音轨' : '原始画面轨') : label)}{extension && ' · ' + extension} · {formatSize(file.bytes)}{showPrimary && file.primary && ' · 主成品'}</small>
+        (file.kind === 'audio' ? '原始音轨' : '原始画面轨') : label)}{extension && ' · ' + extension} · {formatSize(file.bytes)}
+        {file.videoAudioTracks !== undefined && <> · <span className={file.videoAudioTracks === 0 ? 'task-audio-warning' : undefined}>
+          {file.videoAudioTracks === 0 ? '无音轨' : `${file.videoAudioTracks} 条音轨`}
+        </span></>}{showPrimary && file.primary && ' · 主成品'}</small>
       {file.transcriptionOrigin && <small className="output-transcription-source">原文件 · {file.transcriptionOrigin.name}</small>}
       {file.translationSource && <small className="output-transcription-source">原字幕 · {file.translationSource}</small>}
       {showTime && file.modifiedAt !== undefined && <small><ModifiedTime seconds={file.modifiedAt} /></small>}

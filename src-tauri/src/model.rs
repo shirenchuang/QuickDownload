@@ -900,6 +900,8 @@ pub struct Task {
     pub publication_time: Option<crate::file_times::PublicationTime>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub media_issues: Vec<crate::media_fixup::Issue>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) video_audio: BTreeMap<String, crate::saved_video_audio::Check>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ignore_archive: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

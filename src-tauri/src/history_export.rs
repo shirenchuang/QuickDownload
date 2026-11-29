@@ -342,6 +342,7 @@ mod tests {
             completed_at: None,
             publication_time: None,
             media_issues: Vec::new(),
+            video_audio: Default::default(),
             ignore_archive: false,
             media_files: vec![],
             subtitle_files: vec![],

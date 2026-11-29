@@ -221,6 +221,7 @@ export type Task = {
   completedAt?: number | null
   publicationTime?: { modifiedAt: number | null; issue?: 'unavailable' | 'couldNotSet' }
   mediaIssues?: ('aspectRatio' | 'dashAudio' | 'hlsContainer' | 'duplicateMoov' | 'timestamps' | 'duration')[]
+  videoAudio?: Record<string, { tracks: number }>
   mediaFiles?: string[]
   audioFiles?: string[]
   subtitleFiles?: string[]
@@ -395,6 +396,7 @@ export type OutputFile = {
   name: string
   bytes: number
   modifiedAt?: number
+  videoAudioTracks?: number
   kind: 'video' | 'audio' | 'subtitle' | 'cover' | 'details' | 'replayChat' | 'sourceFragments' | 'other'
   primary: boolean
   editingSource?: boolean

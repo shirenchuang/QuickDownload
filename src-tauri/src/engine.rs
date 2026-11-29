@@ -268,6 +268,7 @@ pub struct DownloadArtifacts {
     pub audio_files: Vec<String>,
     pub publication_time: Option<crate::file_times::PublicationTime>,
     pub media_issues: Vec<crate::media_fixup::Issue>,
+    pub(crate) video_audio: BTreeMap<String, crate::saved_video_audio::Check>,
 }
 
 impl DownloadOutcome {
@@ -2307,6 +2308,15 @@ impl Tools {
                 finished_output_files(&staging, options),
             )
         });
+        let video_audio = if let Some(ffprobe) = self.ffprobe.as_deref().filter(|_| options.wants_video()) {
+            let paths = audio_check_candidates(&staging, &output, options, &media_files, &subtitle_files);
+            crate::saved_video_audio::inspect(&staging, paths, ffprobe, &mut cancelled).await
+        } else {
+            BTreeMap::new()
+        };
+        if *cancelled.borrow() {
+            return Err("任务已暂停".into());
+        }
         let artifacts = DownloadArtifacts {
             entries,
             media_files,
@@ -2314,6 +2324,7 @@ impl Tools {
             audio_files,
             publication_time,
             media_issues,
+            video_audio,
         };
         if size_limits.scope == SizeScope::Output && !size_limits.is_empty() {
             let size = output_size(&staging, options)?;
@@ -2336,6 +2347,37 @@ fn artifact_names(paths: &[PathBuf]) -> Result<Vec<String>, String> {
                 .and_then(|name| name.to_str())
                 .map(str::to_owned)
                 .ok_or_else(|| "无法读取成品文件名".into())
+        })
+        .collect()
+}
+
+fn audio_check_candidates(
+    root: &Path,
+    output: &Path,
+    options: &DownloadOptions,
+    media_files: &[String],
+    subtitle_files: &[String],
+) -> Vec<PathBuf> {
+    if !media_files.is_empty() {
+        return media_files.iter().map(|name| root.join(name)).collect();
+    }
+    if output.is_file() {
+        return vec![output.to_path_buf()];
+    }
+    let chapters = options
+        .advanced
+        .split_chapters
+        .then(|| crate::output_inventory::chapter_output_directory(root).ok().flatten())
+        .flatten();
+    std::iter::once(root)
+        .chain(chapters.as_deref())
+        .flat_map(|parent| output_files(parent).unwrap_or_default())
+        .filter(|path| {
+            path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case(&options.container))
+                && path.file_name().and_then(|name| name.to_str()).is_some_and(|name| {
+                    !options.advanced.is_chapter_sidecar(name)
+                        && !subtitle_files.iter().any(|subtitle| subtitle == name)
+                })
         })
         .collect()
 }
