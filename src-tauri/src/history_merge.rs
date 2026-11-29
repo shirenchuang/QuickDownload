@@ -10,7 +10,7 @@ use std::{
     process::Stdio,
 };
 use tokio::{
-    io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
+    io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader},
     process::Command,
     sync::watch,
 };
@@ -1238,6 +1238,12 @@ pub(super) fn ffmpeg_command(ffmpeg: &Path, overwrite: bool) -> Command {
     command
 }
 
+pub(super) fn ffmpeg_render_command(ffmpeg: &Path) -> Command {
+    let mut command = ffmpeg_command(ffmpeg, true);
+    command.args(["-nostats", "-progress", "pipe:1"]);
+    command
+}
+
 fn ffmpeg_require_streams_command(ffmpeg: &Path, overwrite: bool) -> Command {
     let mut command = ffmpeg_command(ffmpeg, overwrite);
     command.args(["-abort_on", "empty_output_stream"]);
@@ -1262,28 +1268,74 @@ pub(super) async fn run(
     cancel: &mut watch::Receiver<bool>,
     error: &str,
 ) -> Result<ToolOutput, String> {
-    run_child(command, cancel, error, true).await
+    run_child(command, cancel, error, None).await
 }
 
 pub(super) async fn run_render(
     command: Command,
     cancel: &mut watch::Receiver<bool>,
     error: &str,
+    duration: Option<f64>,
+    report: &(dyn Fn(Option<u8>) + Sync),
 ) -> Result<(), String> {
-    // Rendering uses the exit status. Repeated font warnings can exceed the diagnostic limit.
-    run_child(command, cancel, error, false).await.map(|_| ())
+    check_cancel(cancel)?;
+    let duration = duration.filter(|seconds| seconds.is_finite() && *seconds > 0.0);
+    report(duration.map(|_| 0));
+    run_child(
+        command,
+        cancel,
+        error,
+        Some(RenderProgress { duration, report }),
+    )
+    .await
+    .map(|_| ())
+}
+
+struct RenderProgress<'a> {
+    duration: Option<f64>,
+    report: &'a (dyn Fn(Option<u8>) + Sync),
+}
+
+impl RenderProgress<'_> {
+    async fn read(self, stdout: impl AsyncRead + Unpin) -> Result<(), &'static str> {
+        let mut lines = BufReader::new(stdout).lines();
+        let mut last_percent = 0;
+        while let Some(line) = lines
+            .next_line()
+            .await
+            .map_err(|_| "无法读取视频压制进度")?
+        {
+            let Some(duration) = self.duration else {
+                continue;
+            };
+            let Some(micros) = line
+                .strip_prefix("out_time_us=")
+                .and_then(|value| value.parse::<u64>().ok())
+            else {
+                continue;
+            };
+            let elapsed_seconds = micros as f64 / 1_000_000.0;
+            let percent = (100.0 * (elapsed_seconds / duration)).min(99.0) as u8;
+            if percent > last_percent {
+                (self.report)(Some(percent));
+                last_percent = percent;
+            }
+        }
+        Ok(())
+    }
 }
 
 async fn run_child(
     mut command: Command,
     cancel: &mut watch::Receiver<bool>,
     error: &str,
-    capture_stderr: bool,
+    render: Option<RenderProgress<'_>>,
 ) -> Result<ToolOutput, String> {
     check_cancel(cancel)?;
     let mut child = command
         .stdout(Stdio::piped())
-        .stderr(if capture_stderr {
+        // Repeated font warnings can exceed the diagnostic limit during rendering.
+        .stderr(if render.is_none() {
             Stdio::piped()
         } else {
             Stdio::null()
@@ -1295,7 +1347,14 @@ async fn run_child(
     let execute = async {
         tokio::try_join!(
             async { child.wait().await.map_err(|_| "无法读取媒体组件运行结果") },
-            bounded(stdout, PROBE_LIMIT),
+            async {
+                if let Some(render) = render {
+                    render.read(stdout).await?;
+                    Ok(Vec::new())
+                } else {
+                    bounded(stdout, PROBE_LIMIT).await
+                }
+            },
             async {
                 match stderr {
                     Some(stderr) => bounded(stderr, LOG_LIMIT).await,
@@ -1374,14 +1433,22 @@ mod tests {
             let work = tempfile::tempdir().unwrap();
             let output = work.path().join("render.mp4");
             let ffmpeg = executable("ffmpeg");
-            let render = || {
-                let mut command = ffmpeg_command(&ffmpeg, true);
+            let render = |with_progress| {
+                let mut command = if with_progress {
+                    ffmpeg_render_command(&ffmpeg)
+                } else {
+                    ffmpeg_command(&ffmpeg, true)
+                };
                 command
                     .args([
                         "-loglevel",
                         "info",
+                        "-stats_period",
+                        "0.1",
                         "-f",
                         "lavfi",
+                        "-readrate",
+                        "2",
                         "-i",
                         "color=black:size=32x32:rate=120:duration=4",
                         "-vf",
@@ -1394,15 +1461,32 @@ mod tests {
             };
             let (_stop, mut cancel) = watch::channel(false);
             assert_eq!(
-                run(render(), &mut cancel, "render failed")
+                run(render(false), &mut cancel, "render failed")
                     .await
                     .err()
                     .as_deref(),
                 Some("媒体组件返回的合并信息超出限制"),
             );
-            run_render(render(), &mut cancel, "render failed")
-                .await
-                .unwrap();
+            let reports = std::sync::Mutex::new(Vec::new());
+            run_render(
+                render(true),
+                &mut cancel,
+                "render failed",
+                Some(4.0),
+                &|percent| {
+                    reports.lock().unwrap().push(percent);
+                },
+            )
+            .await
+            .unwrap();
+            let reports = reports.into_inner().unwrap();
+            assert_eq!(reports.first(), Some(&Some(0)));
+            assert_eq!(reports.last(), Some(&Some(99)));
+            assert!(reports.windows(2).all(|pair| pair[0] < pair[1]));
+            assert!(reports
+                .iter()
+                .flatten()
+                .any(|percent| (1..99).contains(percent)));
             let media = inspect_output(&output, &executable("ffprobe"))
                 .await
                 .unwrap();

@@ -101,6 +101,8 @@ pub(crate) enum Stage {
     ExtractSubtitle,
     Recognize,
     Translate,
+    #[serde(rename = "renderCaptions")]
+    RenderCaptions,
     Save,
 }
 
@@ -349,7 +351,9 @@ async fn export_one(
             .await
             .map_err(|_| "无法保存转写字幕。")?;
     }
-    report(Stage::Save, None);
+    if !matches!(video_mode, Some(VideoMode::Hard)) {
+        report(Stage::Save, None);
+    }
     let (draft, name) = match video_mode {
         Some(VideoMode::Soft | VideoMode::SoftMp4) => {
             let container = if matches!(video_mode, Some(VideoMode::SoftMp4)) {
@@ -401,7 +405,7 @@ async fn export_one(
             } else {
                 "pad=ceil(iw/2)*2:ceil(ih/2)*2,subtitles=caption.srt"
             };
-            let mut command = history_merge::ffmpeg_command(options.ffmpeg, true);
+            let mut command = history_merge::ffmpeg_render_command(options.ffmpeg);
             command.current_dir(scratch.path());
             history_merge::local_input(&mut command, &path);
             command
@@ -432,8 +436,15 @@ async fn export_one(
                     "mp4",
                 ])
                 .arg(&output);
-            history_merge::run_render(command, cancel, "无法生成硬字幕视频。可以试试软字幕视频。")
-                .await?;
+            history_merge::run_render(
+                command,
+                cancel,
+                "无法生成硬字幕视频。可以试试软字幕视频。",
+                media.duration,
+                &|percent| report(Stage::RenderCaptions, percent),
+            )
+            .await?;
+            report(Stage::Save, None);
             (output, format!("{base} - 硬字幕.mp4"))
         }
         None => {
@@ -735,32 +746,54 @@ mod tests {
             ] {
                 draft.save(&original).unwrap();
                 let (plan, local) = discover_local(vec![video.clone()]).unwrap();
-                let sources = plan.files.into_iter().map(|file| file.source).collect();
-                let result = export(
-                    &queue,
-                    sources,
-                    ExportOptions {
-                        destination: None,
-                        automatic_completed: None,
-                        manual_job: None,
-                        settings: &settings,
-                        output: OutputOptions {
-                            format,
-                            include_transcript: false,
-                        },
-                        video: video_mode,
-                        translator: Some(&translator),
-                        audio_stream: None,
-                        ffmpeg,
-                        ffprobe,
-                        local: &local,
+                let sources: Vec<_> = plan.files.into_iter().map(|file| file.source).collect();
+                let options = || ExportOptions {
+                    destination: None,
+                    automatic_completed: None,
+                    manual_job: None,
+                    settings: &settings,
+                    output: OutputOptions {
+                        format,
+                        include_transcript: false,
                     },
-                    cancel.clone(),
-                    |_| {},
-                )
+                    video: video_mode,
+                    translator: Some(&translator),
+                    audio_stream: None,
+                    ffmpeg,
+                    ffprobe,
+                    local: &local,
+                };
+                let output = root.join(format!("采访 - 双语转写{suffix}"));
+                if matches!(video_mode, Some(VideoMode::Hard)) {
+                    let (stop, receiver) = watch::channel(false);
+                    let interrupted =
+                        export(&queue, sources.clone(), options(), receiver, |progress| {
+                            if progress.stage == Stage::RenderCaptions
+                                && progress.percent.is_some_and(|value| value > 0)
+                            {
+                                let _ = stop.send(true);
+                            }
+                        })
+                        .await
+                        .unwrap();
+                    assert!(interrupted.cancelled);
+                    assert!(interrupted.files.is_empty());
+                    assert!(!output.exists());
+                    assert!(!fs::read_dir(&root).unwrap().flatten().any(|file| {
+                        file.file_name()
+                            .to_string_lossy()
+                            .starts_with(".quickdownload-caption-")
+                    }));
+                }
+                let stages = std::sync::Mutex::new(Vec::new());
+                let result = export(&queue, sources, options(), cancel.clone(), |progress| {
+                    stages
+                        .lock()
+                        .unwrap()
+                        .push((progress.stage, progress.percent))
+                })
                 .await
                 .unwrap();
-                let output = root.join(format!("采访 - 双语转写{suffix}"));
                 assert_eq!(
                     result.files.as_slice(),
                     std::slice::from_ref(&output),
@@ -775,6 +808,10 @@ mod tests {
                     let caption = media.tracks.iter().find(|track| track.kind == "subtitle");
                     if matches!(mode, VideoMode::Hard) {
                         assert!(caption.is_none());
+                        let stages = stages.into_inner().unwrap();
+                        assert!(stages.contains(&(Stage::RenderCaptions, Some(0))));
+                        assert!(stages.contains(&(Stage::RenderCaptions, Some(99))));
+                        assert_eq!(stages.last(), Some(&(Stage::Save, None)));
                         let white_pixels = |time| {
                             let frame = Command::new(ffmpeg)
                                 .args(["-v", "error", "-ss", time, "-i"])
