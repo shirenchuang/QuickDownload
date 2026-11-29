@@ -436,14 +436,14 @@ export type PlaybackCompatibility = {
 }
 export type TaskPlayback = { kind: 'opened' } | { kind: 'chooseFile' } | PlaybackCompatibility
 export type DeliveryPreview = {
-  groups: { taskId: string; title: string; files: OutputFile[] }[]
+  groups: { taskId: string; title: string; skippedFragments?: boolean; files: OutputFile[] }[]
   warnings: { message: string; relink?: { id: string; title: string } }[]
 }
 export type DeliverySelection = Pick<OutputFile, 'name' | 'bytes' | 'modifiedAt'> & { taskId: string }
 export type DeliveryProgress = { current: string; completedFiles: number; totalFiles: number; copiedBytes: number; totalBytes: number }
 export type DeliveryReceipt = { name: string; files: number; bytes: number }
 export type DeliveryVerification = { name: string; method: 'sha256' | 'crc32'; files: number; issueCount: number;
-  issues: { name: string; reason: string }[] }
+  issues: { name: string; reason: string }[]; sourceWarningFiles?: number }
 export type HistoryRelinkPlan = {
   token: string
   directory: string

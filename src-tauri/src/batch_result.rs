@@ -1,6 +1,6 @@
 use crate::{
     diagnostics::DiagnosticTrace,
-    history_export::csv_row,
+    history_export::{csv_row, fragment_warning, FRAGMENT_WARNING_COLUMN},
     model::{Snapshot, Status, Task},
     output_inventory, portable_file, site_limits,
     subscriptions::now_seconds,
@@ -61,6 +61,7 @@ pub(crate) fn delivery_manifest(
     if include_links {
         columns.push("可分享来源链接");
     }
+    columns.push(FRAGMENT_WARNING_COLUMN);
     let write_error = |error| format!("无法生成批次清单。{error}");
     csv_row(&mut output, &columns).map_err(write_error)?;
     let now = now_seconds();
@@ -85,6 +86,7 @@ pub(crate) fn delivery_manifest(
         if include_links {
             row.push(link.as_deref().unwrap_or_default());
         }
+        row.push(fragment_warning(task.skipped_fragments));
         csv_row(&mut output, &row).map_err(write_error)?;
     }
     Ok(output)
@@ -116,6 +118,7 @@ pub(crate) fn export(
             "记录的成品路径",
             "完成时间（UTC）",
             "说明",
+            FRAGMENT_WARNING_COLUMN,
         ],
     )
     .map_err(|error| format!("无法生成批次结果。{error}"))?;
@@ -153,6 +156,7 @@ pub(crate) fn export(
                 task.output_path.as_deref().unwrap_or_default(),
                 completed_at.as_deref().unwrap_or_default(),
                 &description,
+                fragment_warning(task.skipped_fragments),
             ],
         )
         .map_err(|error| format!("无法生成批次结果。{error}"))?;
