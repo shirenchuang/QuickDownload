@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { api, mediaIdentity, message } from './api'
 import type { DownloadOptions, MediaItem, PlannedVideoAudio, QualityBasis, SimulatedPlanRow } from './api'
 import { audioChannelLabel } from './audio-preference'
-import { trackDimensions, videoAudioSummary } from './plan-media'
+import { planFormatCheckLabels, trackDimensions, videoAudioSummary } from './plan-media'
 import { RetryTime, useRetryClock } from './RetryTime'
 import { formatSize } from './size-limits'
 import { Icon, qualityLabel } from './ui'
@@ -135,6 +135,7 @@ export function SourceDetailsCheck({ item, options, disabled, soundNote, onQuali
       {soundNote && picture && <span role="status">{picture}</span>}
       {audio && <span role="status">{audio}</span>}
       {details && <span role="status">{sourceSize(details)}</span>}
+      {details?.formatCheck && <span role="status">{planFormatCheckLabels[details.formatCheck]}</span>}
       {warning && <span role={current?.state === 'failed' ? 'alert' : 'status'}>{warning}</span>}
       {waiting && <span role="status"><RetryTime until={until} /></span>}
     </div>
@@ -160,7 +161,8 @@ export function SourceDetailsCheck({ item, options, disabled, soundNote, onQuali
           const title = quality === null ? qualityLabel(null) :
             '最高 ' + qualityLabel(quality, qualityBasis === 'shortEdge' ? undefined : item) +
             (duplicate ? (qualityBasis === 'shortEdge' ? '（短边）' : '（画面高度）') : '')
-          const description = [sourcePicture(entry.row), videoAudioSummary(entry.row.videoAudio), sourceSound(entry.row), sourceSize(entry.row)]
+          const description = [sourcePicture(entry.row), videoAudioSummary(entry.row.videoAudio), sourceSound(entry.row), sourceSize(entry.row),
+            entry.row.formatCheck && planFormatCheckLabels[entry.row.formatCheck]]
             .filter(Boolean).join(' · ')
           return <li key={entry.key}>
             <div><strong>{title}</strong><p>{description}</p></div>

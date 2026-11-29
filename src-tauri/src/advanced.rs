@@ -694,12 +694,14 @@ impl AdvancedOptions {
         Ok(args)
     }
 
+    pub(crate) fn format_check(&self) -> Option<FormatCheck> {
+        self.format_check
+            .or(self.check_formats.then_some(FormatCheck::Selected))
+    }
+
     pub fn format_arguments(&self) -> Vec<String> {
         let mut args = Vec::new();
-        let check = self
-            .format_check
-            .or(self.check_formats.then_some(FormatCheck::Selected));
-        if let Some(check) = check {
+        if let Some(check) = self.format_check() {
             args.push(
                 match check {
                     FormatCheck::Selected => "--check-formats",

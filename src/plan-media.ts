@@ -1,5 +1,10 @@
 import type { PlannedVideoAudio, SimulatedPlanRow } from './api'
 
+export const planFormatCheckLabels = {
+  selected: '所选轨道已通过试读',
+  all: '已按「检查全部格式」选出可用轨道',
+} as const
+
 export const videoAudioLabels: Record<PlannedVideoAudio, string> = {
   source: '预计保留原音轨',
   merge: '预计自动合并音轨',

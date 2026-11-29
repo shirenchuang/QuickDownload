@@ -6234,6 +6234,111 @@ fn named_quality_caps_select_portrait_video_and_merge_its_audio() {
 
 #[test]
 #[ignore = "requires yt-dlp, FFmpeg, and a running tests/media_fixture.py"]
+fn format_checks_select_the_readable_fallback_in_preview_and_download() {
+    use crate::advanced::FormatCheck;
+
+    tauri::async_runtime::block_on(async {
+        let root = tempfile::tempdir().unwrap();
+        let resources = PathBuf::from(std::env::var_os("QD_TEST_RESOURCES").unwrap());
+        let tools = Tools::discover(&resources, root.path().join("cache"));
+        let base = std::env::var("QD_TEST_BASE_URL").unwrap();
+        let destination = root.path().join("Downloads");
+        let settings = Settings {
+            destination: destination.to_string_lossy().into_owned(),
+            concurrency: 1,
+            connection: Default::default(),
+            transcription: Default::default(),
+            folder_by: Default::default(),
+        };
+        let item = tools
+            .analyze(
+                vec![format!("{base}/geometry-probe.mpd")],
+                &settings.connection,
+            )
+            .await
+            .unwrap()
+            .items
+            .into_iter()
+            .next()
+            .unwrap();
+        let mut recipe = options(Mode::Video);
+        recipe.advanced.format_selector =
+            Some("(geometry-over+geometry-audio)/(geometry-portrait+geometry-audio)".into());
+        for (check, expected, label) in [
+            (None, "geometry-over", None),
+            (Some(FormatCheck::Disabled), "geometry-over", None),
+            (Some(FormatCheck::Selected), "geometry-portrait", Some("selected")),
+            (Some(FormatCheck::All), "geometry-portrait", Some("all")),
+        ] {
+            recipe.advanced.format_check = check;
+            let preview = tools
+                .simulate_download_plan(
+                    vec![item.clone()],
+                    recipe.clone(),
+                    settings.connection.clone(),
+                    None,
+                )
+                .await
+                .unwrap();
+            let report = serde_json::to_value(preview).unwrap();
+            let row = &report["rows"][0];
+            assert_eq!(
+                row["formatIds"], serde_json::json!([expected, "geometry-audio"]), "{row}"
+            );
+            assert_eq!(
+                row.get("formatCheck").and_then(|value| value.as_str()), label, "{row}"
+            );
+        }
+        let mut unavailable = recipe.clone();
+        unavailable.advanced.format_selector = Some("geometry-over+geometry-audio".into());
+        let preview = tools
+            .simulate_download_plan(
+                vec![item.clone()],
+                unavailable,
+                settings.connection.clone(),
+                None,
+            )
+            .await
+            .unwrap();
+        let report = serde_json::to_value(preview).unwrap();
+        let row = &report["rows"][0];
+        assert_eq!(row["files"], serde_json::json!([]), "{row}");
+        assert!(row["warning"]
+            .as_str()
+            .is_some_and(|warning| !warning.is_empty()));
+        assert!(row.get("formatCheck").is_none());
+        assert!(!destination.exists(), "format checks must not create download files");
+
+        recipe.advanced.format_check = Some(FormatCheck::Selected);
+        let queue = Queue::open(&root.path().join("queue.sqlite3"), settings, tools.clone()).unwrap();
+        queue.set_paused(false).unwrap();
+        assert_eq!(queue.enqueue(vec![item], recipe).unwrap().added, 1);
+        let tasks = wait_for_finished(&queue).await;
+        assert_eq!(tasks[0].status, Status::Done, "{:?}", tasks[0].error);
+        let (_, output) = crate::output_inventory::playback_selection(&tasks[0])
+            .unwrap()
+            .unwrap();
+        let (_, ffprobe) = tools.ffmpeg_tools().unwrap();
+        let measured = Command::new(ffprobe)
+            .args([
+                "-v", "error", "-show_entries", "stream=codec_type,width,height", "-of", "json",
+            ])
+            .arg(output)
+            .output()
+            .unwrap();
+        assert!(measured.status.success());
+        let streams: serde_json::Value = serde_json::from_slice(&measured.stdout).unwrap();
+        assert_eq!(
+            streams["streams"],
+            serde_json::json!([
+                {"codec_type":"video","width":1080,"height":1920}, {"codec_type":"audio"},
+            ])
+        );
+    });
+}
+
+#[test]
+#[ignore = "requires yt-dlp, FFmpeg, and a running tests/media_fixture.py"]
 fn automatic_video_selection_keeps_quality_when_remuxing_to_mp4() {
     tauri::async_runtime::block_on(async {
         let root = tempfile::tempdir().unwrap();

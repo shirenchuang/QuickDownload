@@ -354,6 +354,7 @@ export type SimulatedPlanRow = {
   }[]
   subtitleFormats?: string[]
   processing?: SimulatedProcessingStep[]
+  formatCheck?: 'selected' | 'all'
   warning: string | null
   filtered?: boolean
   rateLimitedUntil?: number

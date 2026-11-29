@@ -4,6 +4,7 @@ use super::{
     throttled_probe_hint, unavailable_preferred_format, Tools,
 };
 use crate::{
+    advanced::FormatCheck,
     connection::Connection,
     diagnostics::DiagnosticTrace,
     model::{audio_preference::Fallback, web_url, DownloadOptions, MediaItem, Mode, SubtitleSelection},
@@ -14,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Number;
 use std::{
     collections::{BTreeMap, HashSet},
+    ffi::OsString,
     process::{ExitStatus, Stdio},
     time::Duration,
 };
@@ -68,6 +70,8 @@ struct PlanRow {
     subtitle_formats: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     processing: Vec<Step>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    format_check: Option<FormatCheck>,
     warning: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     filtered: bool,
@@ -88,6 +92,7 @@ impl PlanRow {
             video_audio: Vec::new(),
             subtitle_formats: Vec::new(),
             processing: Vec::new(),
+            format_check: None,
             warning: Some(warning.into()),
             filtered: false,
             rate_limited_until: None,
@@ -521,18 +526,24 @@ impl Tools {
         if !options.selection.is_empty() {
             command.arg("--no-quiet");
         }
-        let mut format_args = options.advanced.format_arguments();
-        let probing = format_args
-            .iter()
-            .any(|arg| matches!(arg.as_str(), "--check-formats" | "--check-all-formats"));
-        // Probe downloads can write partial test files even in simulate mode.
-        format_args.retain(|arg| {
-            !matches!(
-                arg.as_str(),
-                "--check-formats" | "--check-all-formats" | "--no-check-formats"
-            )
+        command.args(options.advanced.format_arguments());
+        let format_check = options.advanced.format_check().filter(|check| {
+            matches!(check, FormatCheck::Selected | FormatCheck::All)
+                && !is_live(item.live_status.as_deref())
         });
-        command.args(format_args).arg("--no-check-formats");
+        let probe_directory = format_check
+            .map(|_| tempfile::tempdir())
+            .transpose()
+            .map_err(|_| "无法创建轨道试读的临时目录。")?;
+        if let Some(directory) = &probe_directory {
+            // Format checks can leave partial samples even in simulation mode.
+            let mut path = OsString::from("temp:");
+            path.push(directory.path());
+            command.arg("--paths").arg(path);
+        } else {
+            // Keep ordinary metadata previews from probing any media.
+            command.arg("--no-check-formats");
+        }
         if options.advanced.live_from_start {
             command.arg("--live-from-start");
         }
@@ -616,7 +627,7 @@ impl Tools {
             item.identity(),
             options,
             &selections,
-            probing,
+            format_check.filter(|_| !limited),
             !subtitles.is_empty(),
         );
         if options.transfer.http_connections.is_some() {
@@ -724,7 +735,7 @@ fn summarize(
     key: String,
     options: &DownloadOptions,
     selections: &[SelectedOutput],
-    probing: bool,
+    format_check: Option<FormatCheck>,
     subtitles_selected: bool,
 ) -> PlanRow {
     if selections
@@ -856,9 +867,6 @@ fn summarize(
         warnings.push("未匹配所选声道，已按自动选轨处理。请核对所选轨道。");
     }
     let sidecars = sidecars::planned_files(options, selections, &mut warnings);
-    if probing {
-        warnings.push("轨道可下载性会在实际下载时检查。");
-    }
     if options.wants_pack_audio() {
         warnings.push("独立音轨从最终视频导出，文件数量、名称与大小在处理后确认。");
     }
@@ -892,6 +900,7 @@ fn summarize(
         video_audio,
         subtitle_formats,
         processing,
+        format_check,
         warning: (!warnings.is_empty()).then(|| warnings.join(" ")),
         filtered: false,
         rate_limited_until: None,
@@ -1008,7 +1017,7 @@ mod tests {
                 "tracks": [],
             }))
             .unwrap();
-            let row = summarize("test".into(), &options, &[selection], false, false);
+            let row = summarize("test".into(), &options, &[selection], None, false);
             let row = serde_json::to_value(row).unwrap();
             assert_eq!(row["tracks"][0]["audioChannels"], json!(channels));
             assert_eq!(row["tracks"][0]["kind"], "muxed");
@@ -1033,7 +1042,7 @@ mod tests {
 
         let exact =
             selection(json!([{"format_id":"v","filesize":1000}, {"format_id":"a","filesize":300}]));
-        let exact = summarize("test".into(), &options, &[exact], false, false);
+        let exact = summarize("test".into(), &options, &[exact], None, false);
         assert_eq!(exact.source_size.source_bytes, Some(1300));
         assert!(!exact.source_size.approximate);
         assert!(!exact.source_size.source_size_incomplete);
@@ -1046,15 +1055,21 @@ mod tests {
             {"format_id":"v","filesize":1000}, {"format_id":"a","filesize_approx":300.5},
             {"format_id":"v","filesize":1000}
         ]));
-        let mixed = summarize("test".into(), &options, &[mixed], true, false);
+        let mixed = summarize(
+            "test".into(),
+            &options,
+            &[mixed],
+            Some(FormatCheck::Selected),
+            false,
+        );
         assert_eq!(mixed.source_size.source_bytes, Some(1301));
         assert!(mixed.source_size.approximate);
         assert!(!mixed.source_size.source_size_incomplete);
-        assert!(mixed.warning.unwrap().contains("可下载性"));
+        assert!(matches!(mixed.format_check, Some(FormatCheck::Selected)));
 
         let partial = |track: serde_json::Value| {
             let selected = selection(json!([{"format_id":"a"}, track]));
-            let row = summarize("test".into(), &options, &[selected], false, false);
+            let row = summarize("test".into(), &options, &[selected], None, false);
             serde_json::to_value(row).unwrap()
         };
         let exact_partial = partial(json!({"format_id":"v","filesize":1000}));
@@ -1096,7 +1111,13 @@ mod tests {
             json!([{"format_id":"unknown","width":1280,"height":720,"acodec":"unknown"}]),
         );
         let options = crate::smoke::options(Mode::Video);
-        let result = summarize("sample".into(), &options, &[silent, merged, muxed, unknown], false, false);
+        let result = summarize(
+            "sample".into(),
+            &options,
+            &[silent, merged, muxed, unknown],
+            None,
+            false,
+        );
         let result = serde_json::to_value(result).unwrap();
         assert_eq!(result["videoAudio"], json!(["silent", "merge", "source", "unknown"]));
         let files = result["files"].as_array().unwrap();
@@ -1107,12 +1128,12 @@ mod tests {
         let mut pack = crate::smoke::options(Mode::Pack);
         pack.pack_audio = true;
         let silent = selection("video-only.mp4", json!([{"vcodec":"avc1","acodec":"none"}]));
-        let result = summarize("sample".into(), &pack, &[silent], false, false);
+        let result = summarize("sample".into(), &pack, &[silent], None, false);
         assert!(result.warning.unwrap().contains("需要音轨"));
 
         let audio = selection("audio.m4a", json!([{"vcodec":"none","acodec":"mp4a.40.2"}]));
         let audio_options = crate::smoke::options(Mode::Audio);
-        let result = summarize("sample".into(), &audio_options, &[audio], false, false);
+        let result = summarize("sample".into(), &audio_options, &[audio], None, false);
         assert!(serde_json::to_value(result).unwrap().get("videoAudio").is_none());
     }
 
@@ -1128,7 +1149,7 @@ mod tests {
         let mp4 = || media("mp4", Some("mp4a.40.2"), "https");
         let mut recipe = crate::smoke::options(Mode::Video);
         let plan = |recipe: &DownloadOptions, media, subtitles| {
-            summarize("sample".into(), recipe, &[media], false, subtitles)
+            summarize("sample".into(), recipe, &[media], None, subtitles)
         };
         assert_eq!(plan(&recipe, mp4(), false).processing, [Step::Save]);
         assert_eq!(
@@ -1190,7 +1211,7 @@ mod tests {
             }))
             .unwrap();
             recipe.audio_format = target.into();
-            let plan = summarize("sample".into(), &recipe, &[source], false, false);
+            let plan = summarize("sample".into(), &recipe, &[source], None, false);
             assert_eq!(plan.processing, [step], "{codec:?} to {target}");
             assert_eq!(plan.files[0].name, "sample.m4a");
         }
@@ -1213,7 +1234,7 @@ mod tests {
             "test".into(),
             &options,
             &[single("file.mp4", "is_live")],
-            false,
+            None,
             false,
         );
         assert!(outcome.files.is_empty());
@@ -1222,7 +1243,7 @@ mod tests {
             "test".into(),
             &options,
             &[single("../file.mp4", "not_live")],
-            false,
+            None,
             false,
         );
         assert!(outcome.files.is_empty());
@@ -1234,7 +1255,7 @@ mod tests {
             "test".into(),
             &options,
             &[single("file.mp4", "not_live")],
-            false,
+            None,
             false,
         );
         assert!(outcome.files.is_empty());
@@ -1243,7 +1264,7 @@ mod tests {
             "test".into(),
             &options,
             &[single("file.mp4", "not_live")],
-            false,
+            None,
             false,
         );
         assert_eq!(outcome.files[0].name, "file.aac");
