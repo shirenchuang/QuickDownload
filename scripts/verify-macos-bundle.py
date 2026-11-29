@@ -79,6 +79,11 @@ def verify(app, target, release):
     manifest = json.loads((resources / 'tool-versions.json').read_text(encoding='utf-8'))
     if manifest['target'] != target:
         raise ValueError(f'Unexpected tool target in bundle: {manifest["target"]}')
+    for asset in manifest['assets']:
+        if 'install' in asset:
+            path = resources / asset['install']
+            if hashlib.sha256(path.read_bytes()).hexdigest() != asset['sha256']:
+                raise ValueError(f'Unexpected resource in the bundle: {path}')
     tool_minimums = {
         path.relative_to(resources).as_posix(): binary_minimum(path, architecture, app_minimum)
         for path in tool_binaries(resources, manifest['assets'])

@@ -387,6 +387,18 @@ async fn export_one(
         }
         Some(VideoMode::Hard) => {
             let output = scratch.path().join("video.mp4");
+            let filter = if let Some(font) = queue.tools.bundled_caption_font() {
+                let fonts = scratch.path().join("fonts");
+                tokio::fs::create_dir(&fonts)
+                    .await
+                    .map_err(|_| "无法创建字幕字体暂存目录。")?;
+                tokio::fs::copy(font, fonts.join("caption.otf"))
+                    .await
+                    .map_err(|_| "无法载入硬字幕字体。")?;
+                "pad=ceil(iw/2)*2:ceil(ih/2)*2,subtitles=caption.srt:fontsdir=fonts:force_style=FontName=Noto Sans CJK SC"
+            } else {
+                "pad=ceil(iw/2)*2:ceil(ih/2)*2,subtitles=caption.srt"
+            };
             let mut command = history_merge::ffmpeg_command(options.ffmpeg, true);
             command.current_dir(scratch.path());
             history_merge::local_input(&mut command, &path);
@@ -399,7 +411,7 @@ async fn export_one(
                     "-map_chapters",
                     "0",
                     "-vf",
-                    "pad=ceil(iw/2)*2:ceil(ih/2)*2,subtitles=caption.srt",
+                    filter,
                     "-c:v",
                     "libx264",
                     "-preset",
@@ -418,7 +430,8 @@ async fn export_one(
                     "mp4",
                 ])
                 .arg(&output);
-            history_merge::run(command, cancel, "无法生成硬字幕视频。可以试试软字幕视频。").await?;
+            history_merge::run_render(command, cancel, "无法生成硬字幕视频。可以试试软字幕视频。")
+                .await?;
             (output, format!("{base} - 硬字幕.mp4"))
         }
         None => {
@@ -635,6 +648,7 @@ mod tests {
             let root = work.path().canonicalize().unwrap();
             let resources = PathBuf::from(std::env::var_os("QD_TEST_RESOURCES").unwrap());
             let tools = Tools::discover(&resources, root.join("cache"));
+            assert!(tools.bundled_caption_font().is_some());
             let (ffmpeg, ffprobe) = tools.ffmpeg_tools().unwrap();
             let queue = Queue::open(
                 &root.join("queue.sqlite3"),
@@ -649,7 +663,33 @@ mod tests {
             )
             .unwrap();
             let video = root.join("采访.mp4");
-            fs::copy(std::env::var_os("QD_TEST_FIXTURE_MEDIA").unwrap(), &video).unwrap();
+            let fixture = Command::new(ffmpeg)
+                .args([
+                    "-v",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "color=black:size=640x360:rate=25",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "anullsrc=r=44100:cl=mono",
+                    "-t",
+                    "4",
+                    "-c:v",
+                    "libx264",
+                    "-c:a",
+                    "aac",
+                ])
+                .arg(&video)
+                .output()
+                .unwrap();
+            assert!(
+                fixture.status.success(),
+                "{}",
+                String::from_utf8_lossy(&fixture.stderr)
+            );
             let original_video = fs::read(&video).unwrap();
             let executable = root.join("whisper-fixture");
             let model = root.join("model-fixture");
@@ -733,6 +773,38 @@ mod tests {
                     let caption = media.tracks.iter().find(|track| track.kind == "subtitle");
                     if matches!(mode, VideoMode::Hard) {
                         assert!(caption.is_none());
+                        let white_pixels = |time| {
+                            let frame = Command::new(ffmpeg)
+                                .args(["-v", "error", "-ss", time, "-i"])
+                                .arg(&output)
+                                .args([
+                                    "-map",
+                                    "0:v:0",
+                                    "-frames:v",
+                                    "1",
+                                    "-pix_fmt",
+                                    "gray",
+                                    "-threads:v",
+                                    "1",
+                                    "-f",
+                                    "rawvideo",
+                                    "-",
+                                ])
+                                .output()
+                                .unwrap();
+                            assert!(
+                                frame.status.success(),
+                                "{}",
+                                String::from_utf8_lossy(&frame.stderr)
+                            );
+                            assert_eq!(frame.stdout.len(), 640 * 360);
+                            frame.stdout.iter().filter(|&&pixel| pixel > 170).count()
+                        };
+                        assert_eq!(white_pixels("0.5"), 0);
+                        assert!(
+                            white_pixels("3.1") > 50,
+                            "Chinese subtitles are missing from the video frame"
+                        );
                         continue;
                     }
                     assert_eq!(caption.unwrap().language.as_deref(), Some("mul"));

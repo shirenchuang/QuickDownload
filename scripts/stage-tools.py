@@ -206,6 +206,11 @@ def build_aria2(path, destination, target, version, cache):
 
 
 def unpack_asset(asset, path, destination, target, native_cache):
+    if 'install' in asset:
+        output = destination / asset['install']
+        output.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, output)
+        return
     if 'whisper_version' in asset:
         build_whisper(path, destination, target, asset['whisper_version'],
                       native_cache_file(native_cache, target, asset))
@@ -304,7 +309,7 @@ def install_staged(staged, output, obsolete):
 
 def stage(target, output, cache, media_only=False, native_cache=None):
     platforms = json.loads((SCRIPTS / 'tools-lock.json').read_text(encoding='utf-8'))
-    assets = platforms[target]
+    assets = [*platforms[target], *platforms['common']]
     if media_only:
         assets = [asset for asset in assets if 'whisper_version' not in asset and 'aria2_version' not in asset]
     output = output.resolve()
