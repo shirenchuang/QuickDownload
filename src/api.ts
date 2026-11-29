@@ -898,6 +898,7 @@ export const api = {
       request: { sources, kind: 'subtitle', ...options, jobId }, onProgress: new Channel(update),
     }),
   deepSeekTranslationStatus: () => invoke<boolean>('deepseek_translation_status'),
+  checkDeepSeekTranslationConnection: () => invoke<void>('check_deepseek_translation_connection'),
   cancelAutomaticTranscription: (id: string) => invoke<void>('cancel_automatic_transcription', { id }),
   setQueuedTranscription: (targets: QueuedTranscriptionTarget[], options: AutomaticTranscriptionOptions | null) =>
     invoke<QueuedTranscriptionResult>('set_queued_transcription', { targets, options }),

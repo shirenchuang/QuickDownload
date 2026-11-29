@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api, message } from './api'
 import type { BatchMediaSource, OutputTrack } from './api'
 import { useBackgroundTranscription } from './BackgroundTranscription'
+import { DeepSeekConnectionCheck } from './DeepSeekConnectionCheck'
 import { Icon } from './ui'
 
 export function SubtitleTranslationLanguage({ bilingual, onChange }: { bilingual: boolean; onChange: (bilingual: boolean) => void }) {
@@ -68,11 +69,14 @@ export function SubtitleTranslationSetup({ locked, embedded, onStart }: { locked
         {saving ? '正在保存…' : '保存密钥'}
       </button>
     </div>}
-    {ready && !editingKey && <div className="dialog-actions">
-      {background.active && <span className="field-hint">已有字幕或转写任务正在处理。</span>}
-      <button type="button" className="media-link-button" onClick={() => setEditingKey(true)}>更换密钥</button>
-      <button type="button" className="primary-button" disabled={background.active || locked} onClick={start}>开始后台翻译</button>
-    </div>}
+    {ready && !editingKey && <>
+      <DeepSeekConnectionCheck />
+      <div className="dialog-actions">
+        {background.active && <span className="field-hint">已有字幕或转写任务正在处理。</span>}
+        <button type="button" className="media-link-button" onClick={() => setEditingKey(true)}>更换密钥</button>
+        <button type="button" className="primary-button" disabled={background.active || locked} onClick={start}>开始后台翻译</button>
+      </div>
+    </>}
     {error && <p className="dialog-error" role="alert">{error}</p>}
   </>
 }

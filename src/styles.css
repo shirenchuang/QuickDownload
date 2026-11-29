@@ -512,6 +512,8 @@ h1 { font: 730 32px/1.22 var(--title-font); letter-spacing: -.036em; }
 .download-transcription { margin-block: 10px; font-size: 12px; }
 .download-transcription .fields { margin-block: 6px; }
 .download-transcription .fields input { width: 100%; min-width: 0; }
+.deepseek-connection { display: flex; gap: 4px 8px; flex-wrap: wrap; align-items: baseline; }
+.deepseek-connection > :is(.field-hint, .dialog-error) { margin: 0; }
 .options-list { display: grid; gap: 8px; margin-top: 14px; }
 .pack-audio-option { padding-inline-start: 21px; }
 .checkline { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--ink); cursor: pointer; }

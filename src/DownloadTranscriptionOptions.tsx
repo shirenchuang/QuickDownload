@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Ref } from 'react'
 import { api, message } from './api'
 import type { AutomaticTranscriptionOptions } from './api'
+import { DeepSeekConnectionCheck } from './DeepSeekConnectionCheck'
 import { automaticTranscriptionOutputs, softMp4Hint, transcriptionOutputLanguage, transcriptionTranslationOptions } from './transcription'
 import type { TranscriptionOutputLanguage } from './transcription'
 import type { TranscriptionReadiness } from './useTranscriptionReadiness'
@@ -19,6 +20,7 @@ export function DownloadTranscriptionOptions({ value, canVideo, model, keyReady,
   sectionRef?: Ref<HTMLElement>
 }) {
   const [key, setKey] = useState('')
+  const [editingKey, setEditingKey] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const initialized = useRef(false)
@@ -37,6 +39,7 @@ export function DownloadTranscriptionOptions({ value, canVideo, model, keyReady,
       if (await api.saveDeepSeekTranslationKey(key)) {
         onKeySaved()
         setKey('')
+        setEditingKey(false)
       }
     } catch (failure) {
       setError(message(failure))
@@ -52,6 +55,7 @@ export function DownloadTranscriptionOptions({ value, canVideo, model, keyReady,
         const checked = event.currentTarget.checked
         onChange(checked ? { output: 'srt', translateToChinese: keyReady === true } : undefined)
         setKey('')
+        setEditingKey(false)
         setError('')
         if (checked && (model === 'needed' || model === 'unavailable')) onSetup()
       }} />下载后转写</label>
@@ -69,6 +73,7 @@ export function DownloadTranscriptionOptions({ value, canVideo, model, keyReady,
           <select value={transcriptionOutputLanguage(value)} disabled={blocked} onChange={event => {
             onChange({ ...value, ...transcriptionTranslationOptions(event.currentTarget.value as TranscriptionOutputLanguage) })
             setKey('')
+            setEditingKey(false)
             setError('')
           }}>
             <option value="original">保留原声语言</option>
@@ -78,14 +83,24 @@ export function DownloadTranscriptionOptions({ value, canVideo, model, keyReady,
         </label>
       </div>
       {value.translateToChinese && keyReady === undefined && <p className="field-hint" role="status">正在检查 DeepSeek 配置…</p>}
-      {value.translateToChinese && keyReady === false && <>
-        <p className="field-hint">生成中文或双语成品需要 DeepSeek 密钥。也可以改为保留原声语言。</p>
+      {value.translateToChinese && keyReady && !editingKey && <div className="deepseek-connection">
+        <DeepSeekConnectionCheck disabled={blocked} />
+        <button type="button" className="media-link-button" disabled={blocked}
+          onClick={() => setEditingKey(true)}>更换密钥</button>
+      </div>}
+      {value.translateToChinese && (keyReady === false || editingKey) && <>
+        {!editingKey && <p className="field-hint">生成中文或双语成品需要 DeepSeek 密钥。也可以改为保留原声语言。</p>}
         <div className="fields"><label>DeepSeek API 密钥
           <input type="password" value={key} maxLength={256} autoComplete="off" disabled={blocked}
             onChange={event => setKey(event.currentTarget.value)} />
         </label></div>
+        {editingKey && <button type="button" className="media-link-button" disabled={blocked} onClick={() => {
+          setEditingKey(false)
+          setKey('')
+          setError('')
+        }}>取消更换</button>}
         <button type="button" className="secondary-button" disabled={blocked || !key.trim()} onClick={() => void enableChinese()}>
-          {value.bilingual ? '保存并启用双语' : '保存并启用中文'}
+          {editingKey ? '更新密钥' : value.bilingual ? '保存并启用双语' : '保存并启用中文'}
         </button>
       </>}
       <p className="field-hint">下载完成后在后台转写，成品保存在原文件旁边。</p>

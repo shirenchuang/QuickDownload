@@ -1,6 +1,6 @@
 [package]
 name = "quickdownload"
-version = "0.192.40"
+version = "0.192.41"
 description = "Desktop media downloader"
 edition = "2021"
 

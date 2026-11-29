@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { api, message } from './api'
 import type { BatchMediaDiscovery, BatchMediaSource, OutputTrack, Task, TranscriptionFormat } from './api'
 import { useBackgroundTranscription } from './BackgroundTranscription'
+import { DeepSeekConnectionCheck } from './DeepSeekConnectionCheck'
 import { softMp4Hint, transcriptionTranslationOptions, type TranscriptionLanguage, type TranscriptionOutputLanguage, type TranscriptionSettingsValue } from './transcription'
 import { TranscriptionSettings } from './TranscriptionSettings'
 import { TranscriptionOutputOptions } from './TranscriptionOutputOptions'
@@ -261,6 +262,8 @@ export default function BatchTranscriptionDialog({ tasks, settings, onConfigured
           {selectedOutputLanguage !== 'original' && deepSeekReady && !editingKey &&
             <p className="field-hint">{selectedOutputLanguage === 'bilingual' ? '每段先显示中文，再显示原文，沿用原时间轴。' :
               '本机识别语音，DeepSeek 翻译文字并保留字幕时间轴。'}</p>}
+          {deepSeekReady && !editingKey && selectedOutputLanguage !== 'original' &&
+            <DeepSeekConnectionCheck disabled={busy} />}
           {(editingKey || needsKey) && <form className="batch-transcription-key" onSubmit={event => {
             event.preventDefault()
             if (keyInput.trim()) void saveKey(keyInput)
@@ -281,6 +284,7 @@ export default function BatchTranscriptionDialog({ tasks, settings, onConfigured
                 {savingKey ? '正在保存…' : deepSeekReady ? '更新密钥' : selectedOutputLanguage === 'bilingual' ? '保存并启用双语' : '保存并启用中文'}
               </button>
             </div>
+            {deepSeekReady && <DeepSeekConnectionCheck disabled={busy} />}
           </form>}
           {keyError && <p className="field-hint" role="alert">{keyError}</p>}
           <details className="batch-transcription-options">
