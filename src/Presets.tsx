@@ -42,8 +42,8 @@ export type DownloadPreset = PortablePreset & { id: string }
 type Preset = DownloadPreset
 
 const builtIns: Preset[] = [
-  { id: 'mp4-1080', name: '1080p MP4', options: { ...defaultOptions, quality: 1080 } },
-  { id: 'mp4-720', name: '720p MP4', options: { ...defaultOptions, quality: 720 } },
+  { id: 'mp4-1080', name: '1080p MP4', options: { ...defaultOptions, quality: 1080, qualityBasis: 'shortEdge' } },
+  { id: 'mp4-720', name: '720p MP4', options: { ...defaultOptions, quality: 720, qualityBasis: 'shortEdge' } },
   { id: 'editing-mp4', name: '剪辑兼容 MP4', options: { ...defaultOptions, editCompatibleMp4: true } },
   { id: 'editing-mov', name: '剪辑用 ProRes MOV', options: { ...defaultOptions, container: 'mov' } },
   { id: 'mp3-192', name: 'MP3 · 192 kbps', options: { ...defaultOptions, mode: 'audio' } },
@@ -54,7 +54,7 @@ const builtIns: Preset[] = [
   { id: 'srt', name: subtitleOutputLabel('srt'), options: { ...defaultOptions, mode: 'subs' } },
   { id: 'original-subtitles', name: subtitleOutputLabel('original'), options: { ...defaultOptions, mode: 'subs', subtitleFormat: 'original' } },
   { id: 'cover', name: '仅封面', options: { ...defaultOptions, mode: 'cover' } },
-  { id: 'pack', name: '创作素材包', options: { ...defaultOptions, mode: 'pack', quality: 1080 } },
+  { id: 'pack', name: '创作素材包', options: { ...defaultOptions, mode: 'pack', quality: 1080, qualityBasis: 'shortEdge' } },
   { id: 'video-wav', name: '视频 + WAV 音轨', options: { ...defaultOptions, mode: 'pack', packAudio: true, audioFormat: 'wav',
     packSubtitles: false, packCover: false, packDescription: false } },
 ]
@@ -77,6 +77,7 @@ export function portableOptions(options: DownloadOptions): DownloadOptions {
     : options.mode === 'audio' ? { kind: 'audio', format: options.audioFormat, clipping } : { kind: 'sidecars', coverOnly: options.mode === 'cover' }
   return {
     ...options,
+    qualityBasis: includesVideo && options.quality !== null && options.qualityBasis === 'shortEdge' ? 'shortEdge' : undefined,
     ...clipOptions(ranges, options.fastClip === true),
     removeRanges: includesVideo && options.removeRanges?.length ? normalizeRemoval(options.removeRanges) : undefined,
     hlsSections: undefined,
@@ -171,6 +172,7 @@ function readPresets(): Preset[] {
         typeof row.name !== 'string' || !row.name.trim() ||
         !row.options || typeof row.options !== 'object') return false
       const opts = row.options
+      if (opts.qualityBasis !== undefined && opts.qualityBasis !== 'height' && opts.qualityBasis !== 'shortEdge') return false
       if (opts.packAudio !== undefined && typeof opts.packAudio !== 'boolean') return false
       if (opts.audioLoudness !== undefined && (!isLoudnessTarget(opts.audioLoudness) || !activeAudioLoudness(opts))) return false
       if (opts.transcribeFallback !== undefined && typeof opts.transcribeFallback !== 'boolean') return false

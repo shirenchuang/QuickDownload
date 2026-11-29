@@ -475,7 +475,7 @@ impl Tools {
         if options.advanced.live_from_start {
             command.arg("--live-from-start");
         }
-        let _format_config = download_media_arguments(&mut command, options, false)?;
+        let _format_resources = download_media_arguments(&mut command, options, false)?;
         if !subtitles.is_empty() {
             command.args(subtitle_arguments(
                 &subtitles,

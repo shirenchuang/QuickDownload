@@ -169,7 +169,7 @@ function fileSpec(task: Pick<Task, 'options' | 'batchMerge' | 'mediaFiles' | 'au
     if (options.audioFormat === 'best') return (actualFormats ? '自动选择 · ' + actualFormats : '自动选择') + hlsSuffix
     return [audioFormats[options.audioFormat].label, rate].filter(Boolean).join(' · ') + hlsSuffix
   }
-  const quality = options.advanced?.formatSelector ? '手动选轨' : qualityLabel(options.quality, task.item)
+  const quality = options.advanced?.formatSelector ? '手动选轨' : qualityLabel(options.quality, options.qualityBasis === 'shortEdge' ? undefined : task.item)
   const spec = `${quality} · ${options.container === 'original' ? actualFormats || '随来源' : options.container.toUpperCase()}`
   return spec + clipSuffix + hlsSuffix + nativeSubtitles
 }

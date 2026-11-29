@@ -8,7 +8,7 @@ use crate::{
     model::{
         audio_preference::{Fallback as AudioFallback, UNAVAILABLE as AUDIO_LANGUAGE_UNAVAILABLE},
         iso_date_from_timestamp, valid_iso_date, video_picture, web_url, Analysis, DownloadOptions,
-        Format, MediaItem, Mode, Settings, Subtitle, SubtitleSelection, Task,
+        Format, MediaItem, Mode, QualityBasis, Settings, Subtitle, SubtitleSelection, Task,
         MAX_SAFE_JSON_INTEGER, VIDEO_AND_AUDIO_UNAVAILABLE, VIDEO_CODEC_UNAVAILABLE,
     },
     original_media::{self, VIDEO_CONTAINER},
@@ -44,6 +44,7 @@ mod douyin;
 pub(crate) mod extractor_catalog;
 mod hls_sections;
 mod simulation;
+mod video_quality;
 pub(crate) mod wechat_channels;
 pub use hls_sections::Section as HlsSection;
 pub use simulation::SimulationReport;
@@ -1713,7 +1714,7 @@ impl Tools {
             .map(|choice| crate::source_cover::configure(&mut command, choice))
             .transpose()?;
 
-        let _format_config = download_media_arguments(&mut command, options, fallback)?;
+        let _format_resources = download_media_arguments(&mut command, options, fallback)?;
         add_clip_arguments(&mut command, &clip_ranges, options.fast_clip);
         if audio_clip {
             let codec = if options.precise_audio_clip() {
@@ -2359,7 +2360,8 @@ fn download_media_arguments(
     command: &mut Command,
     options: &DownloadOptions,
     transcribe_fallback: bool,
-) -> Result<Option<tempfile::TempDir>, String> {
+) -> Result<Vec<tempfile::TempDir>, String> {
+    let mut resources = Vec::new();
     if options.mode == Mode::Chat {
         command.args([
             "--skip-download",
@@ -2374,9 +2376,21 @@ fn download_media_arguments(
     } else if options.mode == Mode::Cover {
         command.args(["--skip-download", "--ignore-no-formats-error"]);
     } else if options.wants_video() {
-        let height = options
+        let short_edge =
+            options.quality_basis == QualityBasis::ShortEdge && options.quality.is_some();
+        let cap = if let Some(quality) = options
             .quality
-            .map_or_else(String::new, |height| format!("[height<=?{height}]"));
+            .filter(|_| options.advanced.format_selector().is_none())
+        {
+            if short_edge {
+                resources.push(video_quality::configure(command)?);
+                format!("[__quickdownload_short_edge<={quality}]")
+            } else {
+                format!("[height<=?{quality}]")
+            }
+        } else {
+            String::new()
+        };
         let container = options.container.as_str();
         let format = options.advanced.format_selector().map_or_else(
             || {
@@ -2387,18 +2401,19 @@ fn download_media_arguments(
                     .as_deref()
                     .is_none_or(|sort| sort.trim().is_empty());
                 if quality_first {
-                    let sort = match container {
-                        "mp4" if !options.advanced.prefer_free_formats => "height,ext:mp4:m4a",
-                        "webm" => "height,ext:webm:webm",
-                        _ => "height",
+                    let resolution = if short_edge { "res" } else { "height" };
+                    let container_sort = match container {
+                        "mp4" if !options.advanced.prefer_free_formats => ",ext:mp4:m4a",
+                        "webm" => ",ext:webm:webm",
+                        _ => "",
                     };
-                    command.arg(format!("--format-sort={sort}"));
+                    command.arg(format!("--format-sort={resolution}{container_sort}"));
                 }
                 let choose = |language: Option<&str>| {
                     filters
                         .iter()
                         .map(|filter| {
-                            video_format_options(options, &height, language, filter, quality_first)
+                            video_format_options(options, &cap, language, filter, quality_first)
                         })
                         .collect::<Vec<_>>()
                         .join("/")
@@ -2413,7 +2428,11 @@ fn download_media_arguments(
             },
             str::to_owned,
         );
-        let config = hls_sections::set_format(command, &format, &options.hls_sections)?;
+        resources.extend(hls_sections::set_format(
+            command,
+            &format,
+            &options.hls_sections,
+        )?);
         if container == "webm" {
             command.args([
                 "--merge-output-format",
@@ -2448,7 +2467,6 @@ fn download_media_arguments(
                 container,
             ]);
         }
-        return Ok(config);
     } else if options.mode == Mode::Audio {
         let format = options.advanced.format_selector().map_or_else(
             || {
@@ -2461,7 +2479,11 @@ fn download_media_arguments(
             },
             str::to_owned,
         );
-        let config = hls_sections::set_format(command, &format, &options.hls_sections)?;
+        resources.extend(hls_sections::set_format(
+            command,
+            &format,
+            &options.hls_sections,
+        )?);
         let audio = crate::model::audio_formats::Format::find(&options.audio_format)
             .ok_or("无法识别音频导出格式")?;
         let rate = audio.rate(options.bitrate, options.audio_quality)?;
@@ -2470,13 +2492,12 @@ fn download_media_arguments(
         } else {
             command.args(audio.arguments(rate, options.advanced.embed_metadata));
         }
-        return Ok(config);
     } else if transcribe_fallback {
         command.args(["-f", "ba/b", "--extract-audio", "--audio-format", "wav"]);
     } else {
         command.arg("--skip-download");
     }
-    Ok(None)
+    Ok(resources)
 }
 
 fn video_preference_filters(options: &DownloadOptions) -> Vec<String> {
@@ -2509,7 +2530,7 @@ fn video_preference_filters(options: &DownloadOptions) -> Vec<String> {
 
 fn video_format_options(
     options: &DownloadOptions,
-    height: &str,
+    cap: &str,
     language: Option<&str>,
     filters: &str,
     quality_first: bool,
@@ -2519,7 +2540,7 @@ fn video_format_options(
     let video = if language.is_some() { "bv" } else { "bv*" };
     let language = language.unwrap_or_default();
     let generic = |guard: &str| {
-        format!("{video}{height}{filters}{guard}+ba{language}/b{height}{filters}{guard}{language}")
+        format!("{video}{cap}{filters}{guard}+ba{language}/b{cap}{filters}{guard}{language}")
     };
     let container = options.container.as_str();
     if quality_first {
@@ -2537,7 +2558,7 @@ fn video_format_options(
         _ => return generic(""),
     };
     format!(
-        "{video}{height}{filters}[ext={container}]+ba[ext={audio_extension}]{language}/b{height}{filters}[ext={container}]{language}/{}",
+        "{video}{cap}{filters}[ext={container}]+ba[ext={audio_extension}]{language}/b{cap}{filters}[ext={container}]{language}/{}",
         generic(""),
     )
 }
@@ -2569,6 +2590,14 @@ fn unavailable_preferred_format(options: &DownloadOptions, message: &str) -> Opt
         (true, true) => Some(VIDEO_AND_AUDIO_UNAVAILABLE),
         (true, false) => Some(VIDEO_CODEC_UNAVAILABLE),
         (false, true) => Some(AUDIO_LANGUAGE_UNAVAILABLE),
+        (false, false)
+            if options.wants_video()
+                && options.advanced.format_selector().is_none()
+                && options.quality_basis == QualityBasis::ShortEdge
+                && options.quality.is_some() =>
+        {
+            Some(video_picture::QUALITY_CAP_UNAVAILABLE)
+        }
         (false, false) => None,
     }
 }

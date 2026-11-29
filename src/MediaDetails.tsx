@@ -1,5 +1,5 @@
 import { useId, useState } from 'react'
-import type { Chapter, ClipRange, MediaFormat, MediaItem } from './api'
+import type { Chapter, ClipRange, MediaFormat, MediaItem, QualityBasis } from './api'
 import { mediaFormatLimit } from './api'
 import { ChapterExport } from './ChapterExport'
 import { MAX_CLIP_RANGES } from './clips'
@@ -57,8 +57,9 @@ function uniqueTracks(formats: MediaFormat[]) {
     .map(({ format, conflictingId }) => inspectTrack(format, conflictingId))
 }
 
-export function videoDownloadSummary(item: MediaItem, { quality, selector, multistreams = false }: {
+export function videoDownloadSummary(item: MediaItem, { quality, qualityBasis, selector, multistreams = false }: {
   quality: number | null
+  qualityBasis?: QualityBasis
   selector?: string | null
   multistreams?: boolean
 }): {
@@ -67,7 +68,8 @@ export function videoDownloadSummary(item: MediaItem, { quality, selector, multi
   warning?: boolean
   silent?: boolean
   audioOnly?: boolean
-  higherSoundHeight?: number
+  higherSoundQuality?: number
+  unavailableQuality?: boolean
 } {
   const formats = item.formats ?? []
   const tracks = uniqueTracks(formats)
@@ -86,28 +88,40 @@ export function videoDownloadSummary(item: MediaItem, { quality, selector, multi
   const complete = !item.isFlat && formats.length > 0 && formats.length < mediaFormatLimit &&
     tracks.every(track => track.kind !== 'unknown' && !track.conflictingId)
   const hasAudio = tracks.some(track => track.kind === 'audio')
-  const eligible = tracks.filter(track => track.kind !== 'audio' &&
-    (quality === null || track.format.height === null || track.format.height <= quality))
+  const shortEdge = quality !== null && qualityBasis === 'shortEdge'
+  const video = tracks.filter(track => track.kind !== 'audio').map(track => {
+    const { width, height } = track.format
+    const sides = [width, height].filter((side): side is number => side !== null && side > 0)
+    const pixels = shortEdge ? sides.length ? Math.min(...sides) : null : height
+    return { ...track, pixels }
+  })
+  const eligible = video.filter(track => quality === null || (track.pixels === null ? !shortEdge : track.pixels <= quality))
+  if (complete && shortEdge && quality !== null && video.length && !eligible.length) {
+    return { sound: '自动保留可用声音', unavailableQuality: true }
+  }
   const hasSplitVideo = eligible.some(track => track.kind === 'video')
   const muxed = eligible.filter(track => track.kind === 'muxed')
   if (hasSplitVideo && hasAudio) {
     return { sound: muxed.length ? '保留声音，分轨时自动合并' : '带声音，音视频自动合并' }
   }
   if (muxed.length) {
-    if (complete && !hasAudio && eligible.every(track => track.format.height)) {
-      const highestSound = Math.max(...muxed.map(track => track.format.height ?? 0))
-      if (eligible.some(track => (track.format.height ?? 0) > highestSound)) {
-        return { sound: `最高有声画质为 ${qualityLabel(highestSound, item)}` }
+    if (complete && !hasAudio && eligible.every(track => track.pixels)) {
+      const highestSound = Math.max(...muxed.map(track => track.pixels ?? 0))
+      if (eligible.some(track => (track.pixels ?? 0) > highestSound)) {
+        return { sound: `最高有声画质为 ${qualityLabel(highestSound, shortEdge ? undefined : item)}` }
       }
     }
     return { sound: '视频带声音' }
   }
   if (complete && !hasAudio && hasSplitVideo) {
-    const otherSound = tracks.flatMap(track => track.kind === 'muxed' && track.format.height ? [track.format.height] : [])
+    const otherSound = video.flatMap(track => track.kind === 'muxed' && track.pixels ? [track.pixels] : [])
     if (otherSound.length) {
-      return { sound: '当前画质只有画面。请选择带声音的画质。', warning: true, higherSoundHeight: Math.min(...otherSound) }
+      return { sound: '当前画质只有画面。请选择带声音的画质。', warning: true, higherSoundQuality: Math.min(...otherSound) }
     }
-    return { sound: '来源只有无声视频', warning: true, silent: true }
+    if (video.every(track => track.kind === 'video')) {
+      return { sound: '来源只有无声视频', warning: true, silent: true }
+    }
+    return { sound: '当前画质未找到有声格式，可用下载计划核对。', warning: true }
   }
   if (complete && !item.heights.length && eligible.length === 0 && tracks.every(track => track.kind === 'audio')) {
     return { sound: '来源仅有音频', warning: true, audioOnly: true }

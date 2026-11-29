@@ -5365,6 +5365,133 @@ fn real_multilingual_subtitles_and_embedding() {
 
 #[test]
 #[ignore = "requires yt-dlp, FFmpeg, and a running tests/media_fixture.py"]
+fn named_quality_caps_select_portrait_video_and_merge_its_audio() {
+    use crate::model::QualityBasis;
+
+    tauri::async_runtime::block_on(async {
+        let root = tempfile::tempdir().unwrap();
+        let resources = PathBuf::from(std::env::var_os("QD_TEST_RESOURCES").unwrap());
+        let tools = Tools::discover(&resources, root.path().join("cache"));
+        let base = std::env::var("QD_TEST_BASE_URL").unwrap();
+        let settings = Settings {
+            destination: root.path().join("Downloads").to_string_lossy().into_owned(),
+            concurrency: 2,
+            connection: Default::default(),
+            transcription: Default::default(),
+            folder_by: Default::default(),
+        };
+        let mut analyzed = tools
+            .analyze(
+                vec![
+                    format!("{base}/geometry-choices.mpd"),
+                    format!("{base}/geometry-over.mpd"),
+                ],
+                &settings.connection,
+            )
+            .await
+            .unwrap()
+            .items
+            .into_iter();
+        let mixed = analyzed.next().unwrap();
+        let over = analyzed.next().unwrap();
+        let legacy = DownloadOptions {
+            quality: Some(1080),
+            ..options(Mode::Video)
+        };
+        let serialized = serde_json::to_value(&legacy).unwrap();
+        assert!(serialized.get("qualityBasis").is_none());
+        let legacy: DownloadOptions = serde_json::from_value(serialized).unwrap();
+        assert_eq!(legacy.quality_basis, QualityBasis::Height);
+        let named = DownloadOptions {
+            quality_basis: QualityBasis::ShortEdge,
+            ..legacy.clone()
+        };
+        let mut manual = named.clone();
+        manual.advanced.format_selector = Some("geometry-over+geometry-audio".into());
+        for (item, recipe, expected) in [
+            (&mixed, &legacy, Some(("geometry-lower", 540, 960))),
+            (&mixed, &named, Some(("geometry-portrait", 1080, 1920))),
+            (&mixed, &manual, Some(("geometry-over", 1440, 2560))),
+            (&over, &named, None),
+        ] {
+            let plan = tools
+                .simulate_download_plan(
+                    vec![item.clone()],
+                    recipe.clone(),
+                    settings.connection.clone(),
+                    None,
+                )
+                .await
+                .unwrap();
+            let result = serde_json::to_value(plan).unwrap();
+            let row = &result["rows"][0];
+            if let Some((id, width, height)) = expected {
+                assert_eq!(
+                    row["formatIds"],
+                    serde_json::json!([id, "geometry-audio"]),
+                    "{row}"
+                );
+                assert_eq!(row["tracks"][0]["width"], width, "{row}");
+                assert_eq!(row["tracks"][0]["height"], height, "{row}");
+            } else {
+                assert_eq!(row["files"], serde_json::json!([]), "{row}");
+                assert!(
+                    row["warning"]
+                        .as_str()
+                        .unwrap()
+                        .contains("未找到符合画质上限"),
+                    "{row}"
+                );
+            }
+        }
+        let path = root.path().join("queue.sqlite3");
+        let queue = Queue::open(&path, settings.clone(), tools.clone()).unwrap();
+        queue.set_paused(true).unwrap();
+        assert_eq!(queue.enqueue(vec![mixed], named.clone()).unwrap().added, 1);
+        assert_eq!(queue.enqueue(vec![over], named).unwrap().added, 1);
+        drop(queue);
+        let queue = Queue::open(&path, settings, tools.clone()).unwrap();
+        queue.set_paused(false).unwrap();
+        let tasks = wait_for_finished(&queue).await;
+        assert_eq!(tasks[0].status, Status::Done, "{:?}", tasks[0].error);
+        assert_eq!(tasks[0].options.quality_basis, QualityBasis::ShortEdge);
+        let (_, output) = crate::output_inventory::playback_selection(&tasks[0])
+            .unwrap()
+            .unwrap();
+        let (_, ffprobe) = tools.ffmpeg_tools().unwrap();
+        let measured = Command::new(ffprobe)
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_type,width,height",
+                "-of",
+                "json",
+            ])
+            .arg(output)
+            .output()
+            .unwrap();
+        assert!(measured.status.success());
+        let streams: serde_json::Value = serde_json::from_slice(&measured.stdout).unwrap();
+        assert_eq!(
+            streams["streams"],
+            serde_json::json!([
+                {"codec_type":"video","width":1080,"height":1920}, {"codec_type":"audio"},
+            ])
+        );
+        assert_eq!(tasks[1].status, Status::Failed);
+        assert_eq!(
+            tasks[1].error.as_deref(),
+            Some(crate::model::video_picture::QUALITY_CAP_UNAVAILABLE),
+            "{:?}",
+            tasks[1].diagnostics
+        );
+        assert!(tasks[1].output_path.is_none());
+    });
+}
+
+#[test]
+#[ignore = "requires yt-dlp, FFmpeg, and a running tests/media_fixture.py"]
 fn automatic_video_selection_keeps_quality_when_remuxing_to_mp4() {
     tauri::async_runtime::block_on(async {
         let root = tempfile::tempdir().unwrap();

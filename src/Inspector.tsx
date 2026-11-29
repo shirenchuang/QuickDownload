@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ReactNode, Ref } from 'react'
 import { open } from '@tauri-apps/plugin-dialog'
-import type { BatchMergeRequest, DownloadOptions, DownloadStorage, EnqueuePreferences, HlsSection, LibraryTaskMatch, LinkTime, MediaItem, Settings, SourceCover } from './api'
+import type { BatchMergeRequest, DownloadOptions, DownloadStorage, EnqueuePreferences, HlsSection, LibraryTaskMatch, LinkTime, MediaItem, QualityBasis, Settings, SourceCover } from './api'
 import { api, mediaIdentity, message } from './api'
 import { AdvancedOptionsPanel } from './AdvancedOptions'
 import { advancedDefaults, advancedOptionsForTarget, chapterSidecarFormats, thumbnailFormats, thumbnailSelections, writesAdvancedSidecars } from './advanced'
@@ -84,8 +84,13 @@ function isYouTubeSource(item: MediaItem) {
   }
 }
 
-function initialQuality(items: MediaItem[]) {
-  return items.length !== 1 || items[0].isFlat || items[0].heights.includes(1080) ? 1080 : null
+function initialQuality(items: MediaItem[]): Pick<DownloadOptions, 'quality' | 'qualityBasis'> {
+  if (items.length !== 1 || items[0].isFlat) return { quality: 1080, qualityBasis: 'shortEdge' }
+  const dimensions = (items[0].formats ?? []).flatMap(({ width, height, videoCodec }) =>
+    videoCodec !== 'none' && width && height ? [Math.min(width, height)] : [])
+  if (dimensions.includes(1080)) return { quality: 1080, qualityBasis: 'shortEdge' }
+  if (dimensions.length) return { quality: null }
+  return { quality: items[0].heights.includes(1080) ? 1080 : null }
 }
 
 function knownAudioOnly(item: MediaItem) {
@@ -218,7 +223,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
   const [transcriptionBusy, setTranscriptionBusy] = useState(false)
   const [options, setOptions] = useState<DownloadOptions>(() => startingOptions
     ? { ...defaultOptions, ...startingOptions }
-    : { ...defaultOptions, mode: items.length === 1 && knownAudioOnly(items[0]) ? 'audio' : 'video', quality: initialQuality(items) })
+    : { ...defaultOptions, mode: items.length === 1 && knownAudioOnly(items[0]) ? 'audio' : 'video', ...initialQuality(items) })
   const [activePreset, setActivePreset] = useState(() => recovery ? '' : initialPreset?.id ?? '')
   const [unchecked, setUnchecked] = useState<ReadonlySet<string>>(() => new Set(planEdit?.unchecked ?? restoredDraft?.unchecked))
   const [batchMediaFilters, setBatchMediaFilters] = useState(emptyMediaFilters)
@@ -318,8 +323,10 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
   const withSelectedSubtitles = selected.filter(item => hasSelectedSubtitles(item, options))
   const withoutSubtitles = selected.length - withSelectedSubtitles.length
   const knownHeights = single && !items[0].isFlat ? items[0].heights : []
-  const sourceHeights = new Set(knownHeights.length ? knownHeights : [2160, 1440, 1080, 720, 480, 360])
-  if (options.quality !== null) sourceHeights.add(options.quality)
+  const shortEdge = options.qualityBasis === 'shortEdge'
+  const sourceHeights = new Set(knownHeights)
+  const namedQualities = new Set(knownHeights.length ? [] : [2160, 1440, 1080, 720, 480, 360])
+  if (options.quality !== null) (shortEdge ? namedQualities : sourceHeights).add(options.quality)
   const choosingVideo = options.mode === 'video' || (options.mode === 'pack' && options.packVideo)
   const packAudio = includesPackAudio(options)
   const audioLoudness = activeAudioLoudness(options)
@@ -358,7 +365,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
   )
   const cap = options.quality
   const qualityControl = useRef<HTMLSelectElement>(null)
-  const exceedsQualityCap = choosingVideo && !options.advanced?.formatSelector?.trim() && cap !== null && knownHeights.length > 0 &&
+  const exceedsHeightCap = choosingVideo && !shortEdge && !options.advanced?.formatSelector?.trim() && cap !== null && knownHeights.length > 0 &&
     knownHeights.every(height => height > cap)
   const validTransfer = isValidDownloadTransfer(options.transfer)
   const filenameError = filenameReplacementsError(options.advanced?.filenameReplacements) ||
@@ -456,9 +463,10 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
   const batchQualityCapped = !single && selected.length > 0 && choosingVideo && !manualVideo &&
     cap !== null && cap < minimumSourceResolution
   const videoSummary: ReturnType<typeof videoDownloadSummary> = single && !hlsSections.length
-    ? videoDownloadSummary(items[0], { quality: cap, selector: advanced?.formatSelector?.trim(), multistreams: advanced?.audioMultistreams })
+    ? videoDownloadSummary(items[0], { quality: cap, qualityBasis: options.qualityBasis, selector: advanced?.formatSelector?.trim(), multistreams: advanced?.audioMultistreams })
     : { sound: manualVideo ? '已指定下载格式' : '自动保留可用声音' }
-  const higherSoundHeight = videoSummary.higherSoundHeight
+  const higherSoundQuality = videoSummary.higherSoundQuality
+  const exceedsQualityCap = exceedsHeightCap || (choosingVideo && videoSummary.unavailableQuality)
   const dynamicRange = options.videoPicturePreference?.dynamicRange
   const frameRate = useMemo(() => parseFrameRateDraft(frameRates), [frameRates])
   const videoPicture = useMemo(() => choosingVideo ? normalizedVideoPicturePreference({
@@ -516,7 +524,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
   const orderLabel = batchOrder === 'listed' ? mediaSorts.find(([key]) => key === mediaSort)?.[1] : batchOrderLabels[batchOrder]
   const canEnqueue = candidates.length > 0 && !enqueueing && !choosingDestination && !refreshingDetails &&
     (target.kind === 'sidecars' || !options.afterDownloadTranscription || transcriptionReady) &&
-    (!choosingVideo || (!videoSummary.audioOnly && higherSoundHeight === undefined)) &&
+    (!choosingVideo || (!videoSummary.audioOnly && higherSoundQuality === undefined)) &&
     !packIsEmpty && !exceedsQualityCap && validTransfer && validFilename && validSizeLimits && validSelection && validMediaTags && !subtitleClipError && !removalError && !pictureError &&
     !selectedHlsInBatch && !hlsUnavailable && hlsConflicts.length === 0 && (!batchMerge || !batchMergeUnavailable) && !invalidBatchSuccess && !liveLimitError &&
     (!needsHlsRange || confirmedHlsRange)
@@ -559,8 +567,8 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
     setError('')
   }
 
-  function useQuality(value: number | null) {
-    assign('quality', value)
+  function useQuality(value: number | null, basis?: QualityBasis) {
+    assign('quality', value, { qualityBasis: value === null ? undefined : basis })
     qualityControl.current?.focus()
   }
 
@@ -931,10 +939,17 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
             {manualVideo ? <dl className="selected-quality">
               <dt>所选画质</dt>
               <dd>{videoSummary.resolution ?? '按指定格式'}</dd>
-            </dl> : <SelectField label="画质" value={options.quality ?? ''} selectRef={qualityControl}
-              disabled={enqueueing} onChange={value => assign('quality', value ? Number(value) : null)}>
+            </dl> : <SelectField label="画质" value={cap === null ? '' : shortEdge ? `short:${cap}` : cap} selectRef={qualityControl}
+              disabled={enqueueing} onChange={value => {
+                const named = value.startsWith('short:')
+                useQuality(value ? Number(named ? value.slice(6) : value) : null, named ? 'shortEdge' : undefined)
+              }}>
               <option value="">最高可用</option>
-              {[...sourceHeights].sort((a, b) => b - a).map(height => <option key={height} value={height}>最高 {qualityLabel(height, single ? items[0] : undefined)}</option>)}
+              {[...namedQualities].sort((a, b) => b - a).map(pixels => <option key={`short:${pixels}`} value={`short:${pixels}`}>最高 {qualityLabel(pixels)}</option>)}
+              {[...sourceHeights].sort((a, b) => b - a).map(height => {
+                const label = qualityLabel(height, single ? items[0] : undefined)
+                return <option key={height} value={height}>最高 {namedQualities.has(height) && label === qualityLabel(height) ? `${height} 像素高` : label}</option>
+              })}
             </SelectField>}
             <SelectField label="文件格式" value={options.container} onChange={value => assign('container', value as DownloadOptions['container'])}>
               <option value="mp4">MP4</option><option value="mkv">MKV</option><option value="webm">WebM</option>
@@ -970,8 +985,8 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
             <Icon name={videoSummary.warning ? 'alert' : 'audio'} tiny />
             <span>{videoSummary.sound}</span>
             {manualVideo && <button type="button" className="media-link-button" onClick={restoreAutomaticTracks}>改用自动选轨</button>}
-            {higherSoundHeight !== undefined && <button type="button" className="media-link-button" disabled={enqueueing}
-              onClick={() => useQuality(higherSoundHeight)}>改用 {qualityLabel(higherSoundHeight, items[0])}</button>}
+            {higherSoundQuality !== undefined && <button type="button" className="media-link-button" disabled={enqueueing}
+              onClick={() => useQuality(higherSoundQuality, options.qualityBasis)}>改用 {qualityLabel(higherSoundQuality, shortEdge ? undefined : items[0])}</button>}
             {videoSummary.audioOnly &&
               <button type="button" className="media-link-button" onClick={() => assign('mode', 'audio')}>改为下载音频</button>}
           </p>}
@@ -1015,7 +1030,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
             <div className="download-saved-settings">
               <PresetControls activeId={activePreset} presets={presets} currentOptions={optionsWithClip} saveBlocked={filenameError || subtitleClipError || tagError || pictureError || liveLimitError} onApply={applyPreset} onSaved={setActivePreset}
                 onPresetsChanged={onPresetsChanged}
-                onReset={() => applyPreset('', { ...defaultOptions, quality: initialQuality(items) })} />
+                onReset={() => applyPreset('', { ...defaultOptions, ...initialQuality(items) })} />
             </div>
             {choosingVideo && <div className="fields">
               <SelectField label="源视频编码" value={videoCodecPreference?.codec ?? ''}

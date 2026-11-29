@@ -50,6 +50,25 @@ def smoke_media_files(root: Path, port: int, ffmpeg_program="ffmpeg") -> None:
         'bandwidth="100000" codecs="opus"><BaseURL>quality-audio.webm</BaseURL>'
         '</Representation></AdaptationSet></Period></MPD>\n', encoding="utf-8",
     )
+    geometry = []
+    for name, width, height in (("lower", 540, 960), ("wide", 1280, 720),
+                                ("portrait", 1080, 1920), ("over", 1440, 2560)):
+        file = f"geometry-{name}.mp4"
+        ffmpeg("-i", "fixture.mp4", "-t", "1", "-vf", f"scale={width}:{height},fps=5",
+               "-an", "-c:v", "libx264", "-preset", "ultrafast", "-movflags", "+faststart", file)
+        geometry.append(f'<AdaptationSet mimeType="video/mp4">'
+                        f'<Representation id="geometry-{name}" bandwidth="800000" width="{width}" height="{height}" '
+                        f'codecs="avc1.64001f"><BaseURL>{file}</BaseURL></Representation></AdaptationSet>')
+    ffmpeg("-i", "fixture.mp4", "-t", "1", "-vn", "-c:a", "copy", "geometry-audio.m4a")
+    for name, tracks in (("choices", geometry), ("over", geometry[-1:])):
+        (root / f"geometry-{name}.mpd").write_text(
+            '<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" '
+            'profiles="urn:mpeg:dash:profile:isoff-on-demand:2011" minBufferTime="PT1S" '
+            f'mediaPresentationDuration="PT1S"><Period>{"".join(tracks)}'
+            '<AdaptationSet mimeType="audio/mp4"><Representation id="geometry-audio" '
+            'bandwidth="100000" codecs="mp4a.40.2"><BaseURL>geometry-audio.m4a</BaseURL>'
+            '</Representation></AdaptationSet></Period></MPD>\n', encoding="utf-8",
+        )
     for stream, disable in (("video", "-an"), ("audio", "-vn")):
         ffmpeg("-i", "fixture.mp4", disable, "-c", "copy",
                "-f", "hls", "-hls_playlist_type", "vod", "-hls_time", "2", f"{stream}.m3u8")

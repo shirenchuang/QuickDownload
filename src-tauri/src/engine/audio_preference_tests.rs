@@ -96,9 +96,13 @@ fn real_audio_preferences_select_language_and_respect_fallback_and_manual_format
         many_sections.hls_sections = (0..24).collect();
         let connection = settings.connection.prepare(None).unwrap();
         let (mut command, _cache) = tools.command(&connection).await.unwrap();
-        let _format_config = super::download_media_arguments(&mut command, &many_sections, false)
-            .unwrap()
-            .expect("long combined selector should use a configuration file");
+        let format_resources =
+            super::download_media_arguments(&mut command, &many_sections, false).unwrap();
+        assert_eq!(
+            format_resources.len(),
+            1,
+            "long selector needs a configuration file"
+        );
         let selected = command
             .args(["--simulate", "--print", "%(format_id)s", "--", &hls.url])
             .output()

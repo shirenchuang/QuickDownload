@@ -56,6 +56,7 @@ enum IssueKind {
     VideoCodecAndAudioLanguage,
     VideoPicture,
     VideoPictureCombined,
+    VideoQuality,
     Subtitle,
     ChapterMissing,
     ChapterTimesMissing,
@@ -202,6 +203,10 @@ impl IssueKind {
             Self::VideoPictureCombined => (
                 crate::model::video_picture::COMBINED_UNAVAILABLE,
                 "选择「调整选项后重试」，核对画面规格、编码和音轨语言，或将其中一项改为自动选择。",
+            ),
+            Self::VideoQuality => (
+                crate::model::video_picture::QUALITY_CAP_UNAVAILABLE,
+                "选择「调整选项后重试」，提高画质上限或改用最高可用。",
             ),
             Self::Subtitle => (
                 "没有找到所选字幕",
@@ -386,6 +391,10 @@ const MESSAGE_CATEGORIES: &[(IssueKind, &[&str])] = &[
     (
         IssueKind::Timeout,
         &["timed out", "timeout", "连接超时", "解析超时"],
+    ),
+    (
+        IssueKind::VideoQuality,
+        &[crate::model::video_picture::QUALITY_CAP_UNAVAILABLE],
     ),
     (
         IssueKind::Format,
