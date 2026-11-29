@@ -170,7 +170,12 @@ fn shutdown_resumes_at_the_actual_partial_offset() {
         let restored = queue.snapshot().tasks.remove(0);
         assert_eq!(restored.id, before.id);
         assert_eq!(restored.status, Status::Waiting);
-        assert!(restored.progress >= before.progress);
+        let previous_progress = before.progress.unwrap();
+        let recovered_progress = restored.progress.expect("checkpoint must include progress");
+        assert!(
+            recovered_progress + 0.000_001 >= previous_progress,
+            "progress decreased from {previous_progress} to {recovered_progress}"
+        );
         assert_eq!(staging_dir(&restored), staging_dir(&before));
         queue.kick();
         tokio::time::timeout(Duration::from_secs(25), async {

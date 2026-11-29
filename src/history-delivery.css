@@ -1,5 +1,6 @@
 .history-delivery .dialog-actions { flex-wrap: wrap; }
 .delivery-save-error { flex: none; margin: 8px 0 0; overflow-wrap: anywhere; }
+.delivery-save-error .dialog-error { margin: 0; }
 .delivery-batch { margin: 0 0 10px; overflow-wrap: anywhere; }
 .delivery-batch .field-hint { margin: 3px 0 0; }
 .delivery-selection { padding-block: 4px 8px; }
@@ -13,6 +14,10 @@
 .delivery-group summary { padding: 8px 3px; font-size: 12px; cursor: pointer; overflow-wrap: anywhere; }
 .delivery-group summary > span { margin-left: 8px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .delivery-group .batch-media-list { margin-top: 0; }
+.delivery-warnings { margin-bottom: 9px; }
+.delivery-warnings li { overflow-wrap: anywhere; }
+.delivery-warnings li .media-link-button { margin-left: 6px; }
+.delivery-warning-actions { display: flex; flex-wrap: wrap; gap: 5px 8px; }
 .history-delivery .checkline { margin-block: 8px; }
 .delivery-result { display: flex; align-items: flex-start; gap: 9px; padding: 12px; background: var(--mint); border-radius: 8px; overflow-wrap: anywhere; }
 .delivery-result .icon { flex: none; color: var(--accent); }

@@ -2,7 +2,7 @@ use crate::{
     batch_result,
     engine::{safe_component, safe_component_limited, INPUT_LIMIT},
     history_export::csv_row,
-    model::MAX_SAFE_JSON_INTEGER,
+    model::{Task, MAX_SAFE_JSON_INTEGER},
     output_folders::storage::{inspect_destination, Storage},
     output_inventory::{self, OutputFile},
     queue::Queue,
@@ -40,7 +40,32 @@ pub(crate) struct PreviewGroup {
 #[derive(Serialize)]
 pub(crate) struct Preview {
     groups: Vec<PreviewGroup>,
-    warnings: Vec<String>,
+    warnings: Vec<PreviewWarning>,
+}
+
+#[derive(Serialize)]
+struct PreviewWarning {
+    message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    relink: Option<RelinkTarget>,
+}
+
+#[derive(Serialize)]
+struct RelinkTarget {
+    id: String,
+    title: String,
+}
+
+impl Preview {
+    fn warn(&mut self, message: String, task: Option<&Task>) {
+        let relink = task
+            .filter(|task| task.output_path.is_some() && output_inventory::needs_relink(task))
+            .map(|task| RelinkTarget {
+                id: task.id.clone(),
+                title: task.item.title.clone(),
+            });
+        self.warnings.push(PreviewWarning { message, relink });
+    }
 }
 
 #[derive(Deserialize)]
@@ -124,16 +149,14 @@ pub(crate) fn preview(
             queue.finished_task(&id).ok()
         };
         let Some(task) = task else {
-            result.warnings.push("有一项下载历史已无法访问。".into());
+            result.warn("有一项下载历史已无法访问。".into(), None);
             continue;
         };
         let title = &task.item.title;
         match output_inventory::inventory(&task) {
             Ok(inventory) if !inventory.files.is_empty() => {
                 if inventory.missing_primary {
-                    result
-                        .warnings
-                        .push(format!("「{title}」的部分主成品已无法访问。"));
+                    result.warn(format!("「{title}」的部分主成品已无法访问。"), Some(&task));
                 }
                 count += inventory.files.len();
                 if count > MAX_FILES {
@@ -147,8 +170,8 @@ pub(crate) fn preview(
                     files: inventory.files,
                 });
             }
-            Ok(_) => result.warnings.push(format!("「{title}」没有可用的成品。")),
-            Err(error) => result.warnings.push(format!("「{title}」{error}")),
+            Ok(_) => result.warn(format!("「{title}」没有可用的成品。"), Some(&task)),
+            Err(error) => result.warn(format!("「{title}」{error}"), Some(&task)),
         }
     }
     Ok(result)
