@@ -1,0 +1,43 @@
+name: Publish preview installer downloads
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing preview release tag
+        required: true
+        type: string
+      build_run:
+        description: Successful Desktop installers run ID for this tag
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-preview-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'shirenchuang/QuickDownload' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Publish and check direct downloads
+        env:
+          BUILD_RUN: ${{ inputs.build_run }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/release-installer-checks.py public-preview-run "$RELEASE_TAG" "$BUILD_RUN"
