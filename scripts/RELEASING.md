@@ -8,9 +8,16 @@ macOS 的 aria2c 从锁定的官方源码构建。安装包随附源码、许可
 
 运行 **Desktop installers** 时建议选择 `main`。试用构建会缓存 Rust 依赖、锁定的工具归档和本机构建的 Whisper、aria2c。复用归档时重新校验锁定的 SHA-256。复用本机工具时核对缓存文件并实际启动检查。运行镜像变更或缓存无效时重新构建。正式签名工作流会从锁定源重新准备媒体工具。
 
-试用构建发布前会检查 macOS 镜像和 Windows NSIS 的内容。Windows 还会安装该次生成的安装包，用客户端下载本机测试视频，再重开核对历史。三平台通过后，`QuickDownload-preview-checksums` 提供 `SHA256SUMS.txt` 和 `SOURCE-COMMIT.txt`。将三个安装包分别解压到同一目录，核对清单内的文件名和 SHA-256，并确认提交与预览标签一致。把校验清单和提交文件附到预览 Release，再在正文给出三个平台各自的 Artifact 入口。通过 GitHub 下载试用包需要登录，且 Artifact 有保留期限。 [GitHub Actions 下载说明](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)
+试用构建发布前会检查 macOS 镜像和 Windows NSIS 的内容。Windows 会安装该次生成的安装包，用客户端下载本机测试视频，再重开核对历史。三平台通过后，从同一构建下载三个安装包和 `QuickDownload-preview-checksums`，把 DMG、EXE、`SHA256SUMS.txt` 和 `SOURCE-COMMIT.txt` 放到同一目录。确认源码属于主分支，再建立完整提交对应的预览 Release，并附上两份清单。
 
-预览 Release 的目标使用完整源码提交，并将正文中的「三平台验证记录」链接指向对应的 **Desktop installers** 运行。应用内的更新检查根据这条链接和提交核对各平台的预览包。
+```sh
+git fetch origin main --tags
+python3.12 scripts/release-installer-checks.py public-preview v0.192.53 /绝对路径/已验证预览目录
+```
+
+此命令核对远端发布标签、源码和已公开的清单，将缺少的安装包附到已有预览 Release，再核对远端资产的大小及 SHA-256，并以未登录请求验证下载内容。重复执行会跳过一致的资产。在发布正文给出三平台直链，标明预览的签名状态、工具源码和许可证。 [GitHub 发布资产](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases) · [第三方组件声明](notices/THIRD-PARTY-NOTICES.md)
+
+正文中的「三平台验证记录」链接指向对应的 **Desktop installers** 运行。客户端优先使用直接下载，较早的预览版可通过验证记录查找 Actions ZIP。此类 ZIP 需登录 GitHub，且有保留期限。 [GitHub Actions 下载说明](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)
 
 ## 公开版本的签名安装包
 
