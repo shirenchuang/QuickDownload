@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from 'react'
 import type { FormEvent } from 'react'
-import type { LibraryMatch, LibraryMediaKind, LibraryTaskMatch, MediaDetailsReport, MediaItem } from './api'
+import type { LibraryMatch, LibraryMediaKind, MediaDetailsReport, MediaItem } from './api'
 import { api, mediaIdentity, message } from './api'
 import { emptyMediaFilters, mediaFilterMatch, sourceResolution } from './batch-metadata'
 import type { MediaFilters } from './batch-metadata'
@@ -54,7 +54,7 @@ export function BatchSelection({ items, unchecked, sort, mediaFilters, libraryKi
   sort: MediaSort
   mediaFilters: MediaFilters
   libraryKind?: LibraryMediaKind
-  onOpenLibraryTask?: (match: LibraryTaskMatch) => void
+  onOpenLibraryTask?: (id: string) => void
   onSort: (sort: MediaSort) => void
   onChange: (unchecked: ReadonlySet<string>) => void
   onMediaFiltersChange: (filters: MediaFilters) => void
@@ -328,7 +328,7 @@ export function BatchSelection({ items, unchecked, sort, mediaFilters, libraryKi
           </label>
           {record && record.status !== 'archived' && record.taskId && onOpenLibraryTask && <button type="button"
             className="media-link-button batch-item-action" aria-label={`${action} ${item.title}`}
-            onClick={() => onOpenLibraryTask(record)}>{action}</button>}
+            onClick={() => onOpenLibraryTask(record.taskId)}>{action}</button>}
         </div>
       })}
       {!visible.length && <p className="field-hint">当前筛选下没有条目。</p>}

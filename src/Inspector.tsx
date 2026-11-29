@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ReactNode, Ref } from 'react'
 import { open } from '@tauri-apps/plugin-dialog'
-import type { BatchMergeRequest, DownloadOptions, DownloadStorage, EnqueuePreferences, HlsSection, LibraryTaskMatch, LinkTime, MediaItem, QualityBasis, Settings, SourceCover } from './api'
+import type { BatchMergeRequest, DownloadOptions, DownloadStorage, EnqueuePreferences, HlsSection, LinkTime, MediaItem, QualityBasis, Settings, SourceCover } from './api'
 import { api, mediaIdentity, message } from './api'
 import { AdvancedOptionsPanel } from './AdvancedOptions'
 import { advancedDefaults, advancedOptionsForTarget, chapterSidecarFormats, thumbnailFormats, thumbnailSelections, writesAdvancedSidecars } from './advanced'
@@ -134,7 +134,7 @@ type Props = {
   onDraftChange?: (editor: DownloadDraftEditor, items: MediaItem[]) => void
   onDraftSubmitted?: (items: MediaItem[], editor: DownloadDraftEditor) => Promise<void>
   onVideoPassword?: (item: MediaItem) => void
-  onOpenLibraryTask?: (match: LibraryTaskMatch) => void
+  onOpenLibraryTask?: (id: string) => void
   analyzing: boolean
   enqueueing: boolean
   defaultDestination: string
@@ -1406,6 +1406,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
       </div>
       {preview && <Suspense fallback={<p className="field-hint" role="status">正在打开下载计划…</p>}>
         <DownloadPreview draft={preview} onReorder={changePreviewOrder} defaultDestination={defaultDestination}
+          onOpenLibraryTask={onOpenLibraryTask}
           onAdjustAudio={excluded => {
             if (excluded?.size) setUnchecked(previous => new Set([...previous, ...excluded]))
             setPreview(null)

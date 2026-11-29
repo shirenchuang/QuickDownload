@@ -1,8 +1,8 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
-import type { Ref } from 'react'
+import type { ReactNode, Ref } from 'react'
 import { api, message } from './api'
 import { isActiveTranscriptionJob, useBackgroundTranscription } from './BackgroundTranscription'
-import type { DownloadBatch, GuidedRetryRequest, GuidedRetryResult, LibraryTaskMatch, PlaybackCompatibility, QueueSelectionAction, Task, TaskAction } from './api'
+import type { DownloadBatch, GuidedRetryRequest, GuidedRetryResult, PlaybackCompatibility, QueueSelectionAction, Task, TaskAction } from './api'
 import { formatSize } from './size-limits'
 import { describeContent } from './download-content'
 import { HistoryExport } from './HistoryExport'
@@ -229,7 +229,7 @@ function canConfigureQueuedTranscription(task: Task) {
 const networkRetryLabels = { connection: '连接中断', timeout: '连接超时', serviceUnavailable: '服务暂不可用' }
 const downloadParts = { video: '画面', audio: '声音', subtitle: '字幕', track: '分轨' }
 
-function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, onOutputs, onPlay, onTranscribe, onMove, onChangePreset, onConfigureTranscription, opening, playDisabled, planned, canPrioritize, onEditSchedule, limitedUntil, retry, batchStopped, queuePaused, pendingMergeInputs = 0, selection, transcriptionStatus, onTranscriptionProgress, onVersions }:
+export function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, onOutputs, onPlay, onTranscribe, onMove, onChangePreset, onConfigureTranscription, opening, playDisabled, planned, canPrioritize, onEditSchedule, limitedUntil, retry, batchStopped, queuePaused, pendingMergeInputs = 0, selection, transcriptionStatus, onTranscriptionProgress, onVersions }:
   Omit<Props, 'tasks' | 'busy'> & {
     task: Task; busy: boolean; planned?: boolean; canPrioritize?: boolean; onEditSchedule?: () => void;
     onOutputs?: () => void; onPlay?: () => void; onTranscribe?: () => void; opening?: boolean; playDisabled?: boolean; pendingMergeInputs?: number
@@ -480,14 +480,23 @@ function useCompletionActions(props: Props, options: CompletionProps, media: Tas
   return { renderTask, dialogs, showAutomatic: background.showAutomatic, openBatchTranscription: () => setTranscribing({}) }
 }
 
+export function LibraryTaskDialog({ task, transcription, onTranscriptionConfigured, onClose, children }:
+  Pick<CompletionProps, 'transcription' | 'onTranscriptionConfigured'> & { task?: Task; onClose: () => void; children?: ReactNode }) {
+  if (task?.status === 'done') return <TaskOutputs key={task.id} task={task} transcription={transcription}
+    onTranscriptionConfigured={onTranscriptionConfigured} onClose={onClose} />
+  return <Modal title="下载任务" className="library-task-dialog" onClose={onClose}>
+    {task ? children : <p className="field-hint" role="status">此任务已从队列或历史记录移除。请重新核对下载记录。</p>}
+  </Modal>
+}
+
 export function Queue({ filter, onFilter, query, onQuery, searchRef, onReschedule, downloadBatches, onResumeBatch, batchScope, onBatchScope, intakeActive, queuePaused,
-  subscriptionId, libraryTask, onCloseLibraryTask, onApplySelection, onApplyGuidedRetries, selectionLocked, onMoveTasks, onPendingUpdated, presets,
+  subscriptionId, libraryTaskId, onCloseLibraryTask, onApplySelection, onApplyGuidedRetries, selectionLocked, onMoveTasks, onPendingUpdated, presets,
   transcription, transcriptionAvailable, onTranscriptionConfigured, onPlayError, ...props }:
   Props & SearchProps & CompletionProps & { filter: Filter; onFilter: (filter: Filter) => void; onReschedule: (id: string, at: number) => Promise<void>
     downloadBatches?: Record<string, DownloadBatch>; onResumeBatch: (id: string) => Promise<void>
     batchScope?: string; onBatchScope: (id?: string) => void;
     subscriptionId?: string;
-    libraryTask?: LibraryTaskMatch; onCloseLibraryTask: () => void;
+    libraryTaskId?: string; onCloseLibraryTask: () => void;
     onApplySelection: (ids: string[], action: QueueSelectionAction) => Promise<void>
     onApplyGuidedRetries: (requests: GuidedRetryRequest[]) => Promise<GuidedRetryResult>; selectionLocked: boolean;
     onMoveTasks: (tasks: Task[]) => void; onPendingUpdated: () => Promise<void>; presets: DownloadPreset[]; intakeActive: boolean; queuePaused: boolean }) {
@@ -553,7 +562,7 @@ export function Queue({ filter, onFilter, query, onQuery, searchRef, onReschedul
   const selectedForTranscription = transcriptionAvailable ?
     selected.filter(task => canConfigureQueuedTranscription(task) && !props.busy.has(task.id)) : []
   const allSelected = available.length > 0 && available.every(task => selection?.has(task.id))
-  const matchedTask = libraryTask && props.tasks.find(task => task.id === libraryTask.taskId)
+  const matchedTask = libraryTaskId ? props.tasks.find(task => task.id === libraryTaskId) : undefined
   const matchedBatch = matchedTask?.status === 'waiting' && pausedBatches.find(({ id }) => id === matchedTask.batchId)
   const guidedCandidates = (selection ? selected : shown).filter(task => task.status === 'failed' && !task.batchMerge && !props.busy.has(task.id))
   const actions = selectionActions.map(action => ({
@@ -716,19 +725,17 @@ export function Queue({ filter, onFilter, query, onQuery, searchRef, onReschedul
       empty={query.trim() ? '没有符合搜索条件的任务。' : filter === 'recovery' ? '当前范围没有等待恢复的任务。' : filter === 'all' ? scopedBatch ? '这批任务已处理完毕。' :
         subscriptionId ? '此订阅暂无排队任务。' : <TaskEmpty view="queue" intakeActive={intakeActive} /> : '这个筛选下没有任务。'}
       renderTask={task => renderQueuedTask(task)} />}
-    {libraryTask && (libraryTask.status === 'saved' && matchedTask?.status === 'done' ?
-      <TaskOutputs key={matchedTask.id} task={matchedTask} transcription={transcription}
-        onTranscriptionConfigured={onTranscriptionConfigured} onClose={onCloseLibraryTask} /> :
-      <Modal title="下载任务" className="library-task-dialog" onClose={onCloseLibraryTask}>
-        {matchedTask ? <div className="task-list" data-populated="true">
-          {matchedTask.status === 'done' ? completion.renderTask(matchedTask) : renderQueuedTask(matchedTask, true)}
-        </div> : <p className="field-hint" role="status">此任务已从队列或历史记录移除。可以刷新选集的下载记录。</p>}
+    {libraryTaskId && <LibraryTaskDialog task={matchedTask} transcription={transcription}
+      onTranscriptionConfigured={onTranscriptionConfigured} onClose={onCloseLibraryTask}>
+        {matchedTask && matchedTask.status !== 'done' && <div className="task-list" data-populated="true">
+          {renderQueuedTask(matchedTask, true)}
+        </div>}
         {matchedBatch && <div className="queue-batch-scope library-task-batch">
           <span>{matchedBatch.batch.title} · {matchedBatch.reason}</span>
           <button type="button" className="secondary-button" disabled={resuming !== undefined || selectionLocked}
             onClick={() => void resume(matchedBatch.id)}>{resuming ? '正在继续…' : '继续整个批次'}</button>
         </div>}
-      </Modal>)}
+    </LibraryTaskDialog>}
     {completion.dialogs}
     {editing?.scheduledAt != null && <EditSchedule timestamp={editing.scheduledAt}
       onClose={() => setEditing(null)} onSave={at => onReschedule(editing.id, at)} />}

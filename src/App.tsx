@@ -4,7 +4,7 @@ import { isTauri } from '@tauri-apps/api/core'
 import { api, batchLinkLimit, mediaIdentity, message, rateLimitedUntil, safeWebUrl } from './api'
 import { FailureDiagnostics } from './FailureDiagnostics'
 import type { Aria2InstallProgress, GuidedRetryRequest } from './api'
-import type { BatchImport, DownloadOptions, EnqueuePreferences, EnqueueResult, ExternalLink, LibraryTaskMatch, LinkAnalysis, LinkFailure, MediaItem, PlaylistPageInfo, QueueSelectionAction, Settings as SettingsValue, Snapshot, SourceInfoImport, SubscriptionOrigin, Task, TaskAction, TaskFileResult, TaskProgress, Tools, WorkbookPreview } from './api'
+import type { BatchImport, DownloadOptions, EnqueuePreferences, EnqueueResult, ExternalLink, LinkAnalysis, LinkFailure, MediaItem, PlaylistPageInfo, QueueSelectionAction, Settings as SettingsValue, Snapshot, SourceInfoImport, SubscriptionOrigin, Task, TaskAction, TaskFileResult, TaskProgress, Tools, WorkbookPreview } from './api'
 import { AnalysisFailures } from './AnalysisFailures'
 import { VideoPasswordDialog } from './VideoPasswordDialog'
 import { WebsiteRecoveryDialog } from './WebsiteRecoveryDialog'
@@ -21,7 +21,7 @@ import type { DownloadDraftEditor } from './download-draft'
 import { displaySchedule } from './SchedulePicker'
 import { PlaylistPages } from './PlaylistPages'
 import { PlaylistCatalog, type PlaylistCatalogSnapshot } from './PlaylistCatalog'
-import { History, Queue } from './Queue'
+import { History, LibraryTaskDialog, Queue, TaskCard } from './Queue'
 import type { Filter } from './Queue'
 import { RetryTime, useRetryClock } from './RetryTime'
 import { Settings } from './Settings'
@@ -29,6 +29,7 @@ import { SourceInfoPicker, type SavedPlaylistRun } from './SourceInfoPicker'
 import { SourceSearch } from './SourceSearch'
 import { TaskFiles } from './TaskFiles'
 import { TaskOutputs } from './TaskOutputs'
+import { TaskPages } from './TaskPages'
 import { TranscriptionPage } from './TranscriptionPage'
 import { belongsToSubscription, canMoveTask, canRestartTask } from './task-origin'
 import type { SubscriptionTaskView } from './task-origin'
@@ -94,7 +95,7 @@ export function App() {
   const [filter, setFilter] = useState<Filter>('all')
   const [queueQuery, setQueueQuery] = useState('')
   const [batchScope, setBatchScope] = useState<string>()
-  const [libraryTask, setLibraryTask] = useState<LibraryTaskMatch>()
+  const [libraryTaskId, setLibraryTaskId] = useState<string>()
   const [transcriptionOutput, setTranscriptionOutput] = useState<{ id: string; versionsOnly: boolean }>()
   const [batchResultsOpen, setBatchResultsOpen] = useState(false)
   const [subscriptionScope, setSubscriptionScope] = useState<SubscriptionOrigin>()
@@ -125,9 +126,9 @@ export function App() {
   const [analyzing, setAnalyzing] = useState(false)
   const [enqueueing, setEnqueueing] = useState(false)
   const [intakeCompletion, setIntakeCompletion] = useState<{ revision: number; scheduled: boolean }>()
-  const [duplicateReport, setDuplicateReport] = useState<{
-    added: number; skipped: MediaItem[]; options: DownloadOptions; preferences?: EnqueuePreferences
-  } | null>(null)
+  const [duplicateReport, setDuplicateReport] = useState<(Pick<EnqueueResult, 'added' | 'skipped'> & {
+    repeat?: { options: DownloadOptions; preferences?: EnqueuePreferences }
+  }) | null>(null)
   const [duplicateError, setDuplicateError] = useState('')
   const [sourceSearchOpen, setSourceSearchOpen] = useState(false)
   const [batchDraft, setBatchDraft] = useState<string | null>(null)
@@ -883,7 +884,7 @@ export function App() {
         notify(details.join(' · '))
       } else {
         if (result.added) await refresh()
-        setDuplicateReport(result.skipped.length ? { ...result, options, preferences } : null)
+        setDuplicateReport(result.skipped.length ? { ...result, repeat: { options, preferences } } : null)
         if (!result.skipped.length) notify(result.added + (preferences?.scheduledAt ? ' 项已计划下载' : ' 项已加入队列'))
       }
       if (result.added || result.mergeId || result.skipped.length) {
@@ -1189,6 +1190,15 @@ export function App() {
     void refresh()
   }
 
+  function openLibraryTask(id: string) {
+    setLibraryTaskId(id)
+    void refresh()
+  }
+
+  function closeLibraryTask() {
+    setLibraryTaskId(undefined)
+  }
+
   function taskFileAdded(result: TaskFileResult) {
     if (result.added) showImportedTasks()
     notify('已加入 ' + result.added + ' 项' + (result.skipped ? ' · 跳过 ' + result.skipped + ' 项' : ''))
@@ -1196,6 +1206,10 @@ export function App() {
 
   function planAdded(result: EnqueueResult, planned: boolean) {
     if (result.added || result.mergeId) showImportedTasks()
+    if (result.skipped.length) {
+      setDuplicateError('')
+      setDuplicateReport(result)
+    }
     if (result.mergeId) {
       notify(['已创建合并任务', result.added ? '新增 ' + result.added + ' 项下载' : '',
         result.reused ? '复用 ' + result.reused + ' 项' : ''].filter(Boolean).join(' · '))
@@ -1236,6 +1250,7 @@ export function App() {
     warnings.some(warning => warning.includes('「设置 → 网络与登录」'))
   const [recoveryUrl] = loginRecovery ? linksInText(link) : []
   const tasks = snapshot?.tasks ?? []
+  const matchedTask = view !== 'queue' && libraryTaskId ? tasks.find(task => task.id === libraryTaskId) : undefined
   const transcriptionTask = transcriptionOutput && tasks.find(task => task.id === transcriptionOutput.id)
   const failedTask = taskError && (tasks.find(task => task.id === taskError.id) ?? taskError)
   const taskRetryAt = failedTask?.rateLimitedUntil ?? undefined
@@ -1278,6 +1293,7 @@ export function App() {
     editorContext: downloadEditorContext,
     onAdded: taskFileAdded,
     onPlanAdded: planAdded,
+    onOpenLibraryTask: openLibraryTask,
     onExported: (count: number) => notify('已导出 ' + count + ' 项下载任务'),
   }
   const queueProps = {
@@ -1487,7 +1503,7 @@ export function App() {
               onLoadSelection={loadPlaylistSelection} />
             {subscriptionBanner}
             {snapshot ? <Queue key={subscriptionScope?.id ?? 'all'} {...queueProps} {...completionProps} filter={filter} onFilter={setFilter} query={queueQuery} onQuery={setQueueQuery} queuePaused={snapshot.paused}
-              libraryTask={libraryTask} onCloseLibraryTask={() => setLibraryTask(undefined)}
+              libraryTaskId={libraryTaskId} onCloseLibraryTask={closeLibraryTask}
               intakeActive={analyzing || hasPreparedItems || playlists.length > 0 || failures.length > 0 || Boolean(linkError)}
               searchRef={searchRef} onReschedule={reschedule} downloadBatches={snapshot.downloadBatches} onResumeBatch={resumeDownloadBatch}
               batchScope={batchScope} onBatchScope={id => {
@@ -1540,7 +1556,7 @@ export function App() {
         <Inspector key={preparedRevision} hidden={!showDownloadOptions} items={items} analyzing={analyzing} enqueueing={analyzing || enqueueing || loadingPlaylist !== null || !snapshot}
           onCollapse={() => { optionsToggleRef.current?.focus(); setOptionsCollapsed(true) }}
           {...downloadEditorContext} onEnqueue={enqueue} onOptionsChange={setCurrentOptions}
-          onOpenLibraryTask={match => { setLibraryTask(match); void refresh() }}
+          onOpenLibraryTask={openLibraryTask}
           onVideoPassword={item => setPasswordPrompt({ url: item.url, label: item.title })}
           initialPreset={initialPreset} quickRequested={quickRequested} onQuickHandled={() => setQuickRequested(false)}
           selectionRequest={selectionRequest} recoveredUnchecked={recoveredUnchecked} restoredDraft={restoredDraft}
@@ -1593,16 +1609,32 @@ export function App() {
     {playlistCatalog && <PlaylistCatalog catalog={playlistCatalog} onClose={() => setPlaylistCatalog(null)}
       onSaved={count => { setPlaylistCatalog(null); notify(`已导出 ${count} 项作品`) }} />}
     {duplicateReport && <Modal title="发现重复下载" onClose={() => { if (!enqueueing) setDuplicateReport(null) }}>
-      {duplicateReport.skipped.length === 1 && <p className="detail-name">{duplicateReport.skipped[0].title}</p>}
-      <p className="detail-text">已加入 {duplicateReport.added} 项，跳过 {duplicateReport.skipped.length} 个重复项。重新下载会另存一份。</p>
+      <p className="detail-text">已加入 {duplicateReport.added} 项，跳过 {duplicateReport.skipped.length} 个重复项。
+        {duplicateReport.repeat && '重新下载会另存一份。'}</p>
+      <TaskPages tasks={duplicateReport.skipped} listTag="ol" listClassName="duplicate-downloads" label="重复下载条目" empty={null}
+        renderTask={item => <li key={item.existingTaskId ?? mediaIdentity(item)}>
+          <span><strong>{item.title}</strong><small>{item.source}{item.playlistIndex ? ' · 选集 ' + item.playlistIndex : ''}</small></span>
+          {item.existingTaskId && <button type="button" className="media-link-button" disabled={enqueueing}
+            aria-label={'查看已有任务 ' + item.title} onClick={() => openLibraryTask(item.existingTaskId)}>查看已有任务</button>}
+        </li>} />
       {duplicateError && <p className="dialog-error" role="alert">{duplicateError}</p>}
       <div className="dialog-actions">
         <button className="secondary-button" type="button" data-autofocus disabled={enqueueing} onClick={() => setDuplicateReport(null)}>完成</button>
-        <button className="primary-button" type="button" disabled={enqueueing} onClick={() => void enqueue(duplicateReport.skipped, duplicateReport.options, duplicateReport.preferences, true)}>
+        {duplicateReport.repeat && <button className="primary-button" type="button" disabled={enqueueing} onClick={() => {
+          const { repeat } = duplicateReport
+          if (repeat) void enqueue(duplicateReport.skipped, repeat.options, repeat.preferences, true)
+        }}>
           <Icon name="retry" />{enqueueing ? '正在添加…' : '重新下载重复项'}
-        </button>
+        </button>}
       </div>
     </Modal>}
+    {view !== 'queue' && libraryTaskId && <LibraryTaskDialog task={matchedTask} {...completionProps} onClose={closeLibraryTask}>
+      {matchedTask && matchedTask.status !== 'done' && <div className="task-list" data-populated="true">
+        <TaskCard {...queueProps} task={matchedTask} busy={busy.has(matchedTask.id)} queuePaused={snapshot?.paused}
+          onError={task => { closeLibraryTask(); queueProps.onError(task) }}
+          onRestart={task => { closeLibraryTask(); openRestart(task) }} />
+      </div>}
+    </LibraryTaskDialog>}
     {replacementTask && <ReplacementSourceDialog task={replacementTask} onClose={() => {
       setTaskError(replacementTask)
       setReplacementTask(null)

@@ -156,7 +156,7 @@ function PlannedFiles({ row }: { row: SimulatedPlanRow }) {
   </div>
 }
 
-export default function DownloadPreview({ draft, defaultDestination, onClose, onConfirm, onReorder, onPreferencesChange, onAdjustAudio, restored }: {
+export default function DownloadPreview({ draft, defaultDestination, onClose, onConfirm, onReorder, onPreferencesChange, onAdjustAudio, onOpenLibraryTask, restored }: {
   draft: EnqueueDraft
   defaultDestination: string
   onClose: () => void
@@ -164,6 +164,7 @@ export default function DownloadPreview({ draft, defaultDestination, onClose, on
   onReorder: (items: MediaItem[]) => void
   onPreferencesChange: (preferences: EnqueuePreferences) => void
   onAdjustAudio: (excluded?: ReadonlySet<string>) => void
+  onOpenLibraryTask?: (id: string) => void
   restored?: {
     filename: string
     transcription?: TranscriptionSettingsValue
@@ -657,6 +658,7 @@ export default function DownloadPreview({ draft, defaultDestination, onClose, on
           const item = draft.items[positions.get(row.key) ?? -1]
           const sourceDuration = item?.duration
           const canCheck = rows.length > 1 && item && reviewKeys.has(row.key) && (!detail || retryKeys.has(row.key))
+          const existingTask = row.existingTaskId
           return <li key={row.key} value={index + 1}>
             {rows.length > 1 && <span className="download-plan-position" aria-hidden="true">{index + 1}</span>}
             <div className="download-plan-entry">
@@ -669,7 +671,7 @@ export default function DownloadPreview({ draft, defaultDestination, onClose, on
               {tagByCollection && <p className="download-plan-path">{(row.mediaTags && mediaTagSummary(row.mediaTags)) || '沿用来源标签'}</p>}
               {detail && <PlannedFiles row={detail} />}
             </div>
-            {(editingOrder || badge || canCheck) && <div className="download-plan-item-controls">
+            {(editingOrder || badge || canCheck || (existingTask && onOpenLibraryTask)) && <div className="download-plan-item-controls">
               {editingOrder && <div className="download-plan-move">
                 {([[-1, '上移'], [1, '下移']] as const).map(([direction, label]) => {
                   const neighbor = rows[index + direction]
@@ -680,6 +682,8 @@ export default function DownloadPreview({ draft, defaultDestination, onClose, on
                 })}
               </div>}
               {badge && <span className="task-badge" data-color={badge.color}>{badge.label}</span>}
+              {existingTask && onOpenLibraryTask && <button type="button" className="media-link-button" disabled={busy || loading}
+                aria-label={'查看已有任务 ' + row.title} onClick={() => onOpenLibraryTask(existingTask)}>查看已有任务</button>}
               {canCheck && <button type="button" className="media-link-button" disabled={!canReorder}
                 aria-label={(detail ? '重试核对 ' : '核对 ') + row.title}
                 onClick={() => void simulate([item])}>
