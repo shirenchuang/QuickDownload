@@ -195,8 +195,9 @@ export function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, o
   const badge = taskStatuses[task.status]
   const transferring = task.status === 'downloading'
   const recording = transferring && task.recordingSeconds != null
-  const checkingLiveStart = transferring && !recording && !task.downloadStep &&
-    task.item.liveStatus === 'is_upcoming' && task.options.advanced?.waitForVideo != null
+  const nextLiveCheckAt = transferring && !recording ? task.nextLiveCheckAt : undefined
+  const checkingLiveStart = nextLiveCheckAt != null || (transferring && !recording && !task.downloadStep &&
+    task.item.liveStatus !== 'is_live' && mayWaitForLiveStart(task.item) && task.options.advanced?.waitForVideo != null)
   const scheduledLiveAt = scheduledBroadcastTime(task.item)
   const recordingLimit = task.options.liveLimitSeconds ? formatDuration(task.options.liveLimitSeconds) : undefined
   const merging = task.status === 'processing' && Boolean(task.batchMerge)
@@ -271,7 +272,7 @@ export function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, o
       <div className="task-actions">
         <span className="task-badge" data-color={checkingLiveStart || waitingForDestination || waitingForSite || siteRetry || waitingForSiteRecovery || retry || batchStopped || heldByQueue ? 'amber' : tint}>
           {checkingLiveStart ? <Icon name="clock" /> : batchStopped || heldByQueue ? <Icon name="pause" /> : waitingForDestination ? <Icon name="folder" /> : 'icon' in badge && <Icon name={badge.icon} />}
-          {recording ? '录制中' : checkingLiveStart ? '检查开播' : batchStopped ? '批次暂停' : waitingForDestination ? '等待保存位置' : waitingForSite || siteRetry ? '站点限流' :
+          {recording ? '录制中' : nextLiveCheckAt != null ? '等待下次检查' : checkingLiveStart ? '检查开播' : batchStopped ? '批次暂停' : waitingForDestination ? '等待保存位置' : waitingForSite || siteRetry ? '站点限流' :
             waitingForSiteRecovery ? '等待站点恢复' : retry ? '等待网络重试' : heldByQueue ? '队列已暂停' : planned ? '已计划' :
             waitingForSiteSlot ? '等待同站下载' : task.status === 'processing' ? processingLabel(task) :
             transferring && part ? '下载' + part :
@@ -313,6 +314,10 @@ export function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, o
           {recording && recordingLimit && ` / ${recordingLimit}`}</div>}
       {!recording && (transferring || task.status === 'waiting') && recordingLimit &&
         <div className="recording-duration">录到 {recordingLimit} 自动保存</div>}
+      {nextLiveCheckAt != null && <div className="task-schedule">
+        <span>下次检查开播 <time dateTime={new Date(nextLiveCheckAt * 1000).toISOString()}>
+          {displaySchedule(nextLiveCheckAt, true)}</time></span>
+      </div>}
       {(task.status === 'waiting' || task.status === 'paused') && progressBeforeWait &&
         <div className="task-held-progress">{progressBeforeWait}</div>}
       {(task.status === 'waiting' || task.status === 'paused') && task.scheduledAt != null &&

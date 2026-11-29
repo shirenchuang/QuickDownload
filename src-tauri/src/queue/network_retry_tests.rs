@@ -56,6 +56,7 @@ fn network_retry_caps_automatic_attempts_and_counts_only_final_failure() {
                     site: None,
                     recovery_deadline: None,
                     network_failure: None,
+                    next_live_check_at: None,
                 },
             );
             task

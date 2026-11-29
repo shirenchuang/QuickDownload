@@ -1,4 +1,8 @@
-use crate::model::{DownloadOptions, MediaItem, Mode};
+use crate::{
+    engine::Update,
+    model::{DownloadOptions, MediaItem, Mode},
+    queue::MAX_SCHEDULED_AT,
+};
 use std::{
     ffi::OsString,
     fs,
@@ -67,6 +71,29 @@ pub fn source_no_longer_live(line: &str) -> bool {
         && line
             .strip_suffix("), skipping ..")
             .is_some_and(|line| line.ends_with(ACTIVE_SOURCE))
+}
+
+pub(crate) fn check_progress(line: &str, now: u64) -> Option<Update> {
+    if matches!(
+        line,
+        "[wait] Wait period ended; Re-extracting data"
+            | "[wait] Interrupted by user; Re-extracting data"
+    ) {
+        return Some(Update::LiveCheckAt(None));
+    }
+    let duration = line
+        .strip_prefix("[wait] Waiting for ")?
+        .strip_suffix(" - Press Ctrl+C to try now")?;
+    let mut parts = duration.split(':');
+    let hours: u64 = parts.next()?.parse().ok()?;
+    let minutes: u64 = parts.next()?.parse().ok()?;
+    let seconds: u64 = parts.next()?.parse().ok()?;
+    if parts.next().is_some() || minutes >= 60 || seconds >= 60 {
+        return None;
+    }
+    let wait = hours.checked_mul(3600)?.checked_add(minutes * 60 + seconds)?;
+    let at = now.checked_add(wait)?;
+    (wait > 0 && at <= MAX_SCHEDULED_AT).then_some(Update::LiveCheckAt(Some(at)))
 }
 
 pub struct LiveRecording(TempDir);

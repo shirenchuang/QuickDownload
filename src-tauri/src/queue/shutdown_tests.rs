@@ -32,6 +32,7 @@ fn shutdown_saves_workers_progress_and_accepts_already_completed_output() {
                     site: None,
                     recovery_deadline: None,
                     network_failure: None,
+                    next_live_check_at: None,
                 },
             );
         }
