@@ -1310,13 +1310,22 @@ export function App() {
     setWebsiteRecovery({ target: 'task', id: task.id, url: task.item.url, label: task.item.title, field })
   }
 
-  async function saveWebsiteRecovery(site: string, setting: WebsiteSetting, retry: boolean) {
+  async function saveWebsiteRecovery(site: string, setting: WebsiteSetting, retry: boolean, relatedIds: string[]) {
     if (!websiteRecovery) return
-    await api.saveWebsiteSetting(site, setting)
+    const taskId = retry && websiteRecovery.target === 'task' ? websiteRecovery.id : undefined
+    const taskIds = taskId ? [taskId, ...relatedIds] : undefined
+    const navigationAtSubmit = navigationRevision.current
+    const result = await api.saveWebsiteSetting(site, setting, taskIds)
     await refresh()
     setWebsiteRecovery(undefined)
-    if (retry && websiteRecovery.target === 'task') {
-      void taskAction(websiteRecovery.id, 'retry')
+    if (taskId) {
+      setTaskError(current => current?.id === taskId ? null : current)
+      if (result.applied && navigationRevision.current === navigationAtSubmit) {
+        if (!relatedIds.length) setLibraryTaskId(taskId)
+        else if (filter === 'attention') setFilter('all')
+      }
+      notify('网站设置已保存' + (result.applied ? ` · ${result.applied} 项已重新排队` : '') +
+        (result.skipped ? ` · ${result.skipped} 项状态已变化` : ''))
       return
     }
     if (retry && websiteRecovery.target === 'link' && websiteRecovery.revision === analysisRevision.current) {
@@ -1857,7 +1866,7 @@ export function App() {
         passwordPrompt.retry?.()
       }} />}
     {websiteRecovery && <WebsiteRecoveryDialog url={websiteRecovery.url} label={websiteRecovery.label}
-      field={websiteRecovery.field} task={websiteRecovery.target === 'task'} retryAt={recoveryRetryAt}
+      field={websiteRecovery.field} taskId={websiteRecovery.target === 'task' ? websiteRecovery.id : undefined} retryAt={recoveryRetryAt}
       initial={snapshot?.settings.connection} onClose={() => setWebsiteRecovery(undefined)} onSave={saveWebsiteRecovery} />}
     {movingTasks && <Suspense fallback={<p className="sr-only" role="status">正在打开保存位置…</p>}>
       <PendingMoveDialog tasks={movingTasks} defaultDestination={destination} onClose={() => setMovingTasks(undefined)}

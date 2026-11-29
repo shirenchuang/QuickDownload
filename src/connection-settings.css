@@ -81,6 +81,10 @@
 
 .website-recovery .detail-name { margin-bottom: 12px; }
 .website-recovery .dialog-actions { flex-wrap: wrap; margin-top: 4px; }
+.website-retry-tasks { display: grid; gap: 7px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
+.website-retry-tasks > .checkline { display: flex; align-items: center; }
+.website-retry-tasks summary { cursor: pointer; font-size: 12px; color: var(--muted); }
+.website-retry-list { margin: 7px 0 0; padding-inline-start: 20px; font-size: 12px; overflow-wrap: anywhere; }
 
 .connection-tuning summary {
   width: fit-content;

@@ -386,6 +386,8 @@ class MediaRequestHandler(SimpleHTTPRequestHandler):
         self.remaining = None
         if self.path == "http://proxy-media.invalid/proxied-fixture.mp4":
             self.path = "/fixture.mp4"
+        if self.path == "http://proxy-media.invalid/proxied-plan.mp4":
+            self.path = "/playlist-second.mp4"
         if self.path in ("/header-protected.mp4", "/header-free.mp4"):
             referer = self.headers.get("Referer")
             agent = self.headers.get("User-Agent")

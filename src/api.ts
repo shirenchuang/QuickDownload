@@ -650,6 +650,7 @@ export type TaskAction = 'pause' | 'resume' | 'retry' | 'retry_archived' | 'retr
 export type QueueSelectionAction = { kind: 'prioritize' | 'pause' | 'resume' | 'retry' | 'retryNetwork' | 'retrySiteOnce' | 'restartFromStart' | 'clearSchedule' } |
   { kind: 'schedule'; scheduledAt: number }
 export type QueueSelectionResult = { applied: number; skipped: number }
+export type WebsiteRetryTask = { id: string; title: string }
 export type PendingMovePlan = { destination: string; token: string; rows: {
   id: string; title: string; oldDestination: string; status: 'waiting' | 'paused' | 'failed'; mode: 'current' | 'fresh' | 'copy' | 'restart';
   files: number; bytes: number; publishPending: boolean
@@ -806,7 +807,9 @@ export const api = {
   analyze: (urls: string[], positions?: number[], inboxIds?: (number | null)[]) =>
     invoke<LinkAnalysis>('analyze_links', { urls, positions, inboxIds }),
   resolveLoginSite: (url: string) => invoke<string>('resolve_login_site', { url }),
-  saveWebsiteSetting: (site: string, setting: WebsiteSetting) => invoke<void>('save_website_setting', { site, setting }),
+  websiteRetryTasks: (id: string, kind: WebsiteSetting['kind']) => invoke<WebsiteRetryTask[]>('website_retry_tasks', { id, kind }),
+  saveWebsiteSetting: (site: string, setting: WebsiteSetting, retryTaskIds?: string[]) =>
+    invoke<QueueSelectionResult>('save_website_setting', { site, setting, retryTaskIds }),
   openSourcePage: (url: string, browser?: ExtensionBrowser) => invoke<void>('open_source_page', { url, browser }),
   checkAppRelease: (allowReinstall = false) => invoke<AppRelease>('check_app_release', { allowReinstall }),
   batchMediaDetails: (items: MediaItem[]) =>

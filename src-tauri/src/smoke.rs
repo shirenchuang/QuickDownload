@@ -2899,6 +2899,7 @@ fn original_exports_keep_the_container_and_copied_audio_packets() {
 #[ignore = "requires yt-dlp, FFmpeg, and a running tests/media_fixture.py"]
 fn restores_a_failed_link_through_the_updated_site_connection() {
     use crate::connection::{Connection, SiteNetwork, WebsiteSetting};
+    use crate::model::MediaItem;
     use std::{collections::BTreeMap, net::TcpListener};
 
     tauri::async_runtime::block_on(async {
@@ -2956,12 +2957,31 @@ fn restores_a_failed_link_through_the_updated_site_connection() {
         assert!(!failure.login_settings);
         assert!(failure.rate_limited_until.is_none());
 
+        let second_url = "http://proxy-media.invalid/proxied-plan.mp4";
+        let failed_items = [failed_url.as_str(), second_url]
+            .into_iter()
+            .map(|url| MediaItem {
+                url: url.into(),
+                archive_keys: Vec::new(),
+                media_id: None,
+                ..original.result.items[0].clone()
+            })
+            .collect();
+        queue
+            .enqueue(failed_items, DownloadOptions::default())
+            .unwrap();
+        let failed = wait_for_finished(&queue).await;
+        assert_eq!(failed.len(), 2);
+        assert!(failed.iter().all(|task| task.status == Status::Failed));
+        let related = queue.website_retry_tasks(&failed[0].id, crate::diagnostics::WebsiteRecovery::Network);
+        assert_eq!(related.len(), 1);
         queue
             .save_website_setting(
                 &site,
                 WebsiteSetting::Network {
                     value: Some(SiteNetwork::Proxy { url: base }),
                 },
+                failed.iter().map(|task| task.id.clone()).collect(),
             )
             .unwrap();
         let recovered = tools
@@ -2976,7 +2996,17 @@ fn restores_a_failed_link_through_the_updated_site_connection() {
         assert!(recovered.failures.is_empty());
         assert_eq!(recovered.item_positions, [2]);
         assert_eq!(recovered.result.items[0].url, failed_url);
-        assert!(queue.snapshot().tasks.is_empty());
+        let saved = wait_for_finished(&queue).await;
+        assert!(
+            saved.iter().all(|task| task.status == Status::Done),
+            "{:?}",
+            saved.iter().map(|task| &task.error).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            saved.iter().map(|task| &task.id).collect::<Vec<_>>(),
+            failed.iter().map(|task| &task.id).collect::<Vec<_>>()
+        );
+        assert!(saved.iter().all(|task| queue.output_path(&task.id).unwrap().is_file()));
     });
 }
 
