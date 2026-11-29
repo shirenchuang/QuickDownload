@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SMOKE_TESTS = (
     'batch_import::tests::imports_real_yt_dlp_shortcuts_and_resolves_the_source',
     'smoke::real_media_queue_and_reopen',
+    'smoke::recovers_source_information_from_an_actual_download_without_the_sidecar',
     'smoke::reports_missing_requested_attachments_while_keeping_the_video',
     'smoke::reports_partial_subtitles_by_language_in_persisted_downloads',
     'smoke::recovers_download_attachments_without_refetching_the_video',

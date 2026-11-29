@@ -7330,6 +7330,94 @@ fn recovers_download_attachments_without_refetching_the_video() {
 
 #[test]
 #[ignore = "requires yt-dlp, FFmpeg, and a running tests/media_fixture.py"]
+fn recovers_source_information_from_an_actual_download_without_the_sidecar() {
+    use crate::{history_merge, output_inventory};
+
+    tauri::async_runtime::block_on(async {
+        let base = std::env::var("QD_TEST_BASE_URL").unwrap();
+        let resources = PathBuf::from(std::env::var_os("QD_TEST_RESOURCES").unwrap());
+        let work = tempfile::tempdir().unwrap();
+        let tools = Tools::discover(&resources, work.path().join("tools-cache"));
+        let (ffmpeg, ffprobe) = tools.ffmpeg_tools().unwrap();
+        let settings = Settings {
+            destination: work.path().join("归档素材").to_string_lossy().into_owned(),
+            concurrency: 1,
+            connection: Default::default(),
+            transcription: Default::default(),
+            folder_by: crate::model::FolderBy::Flat,
+        };
+        let item = tools
+            .analyze(vec![format!("{base}/page.html")], &settings.connection)
+            .await
+            .unwrap();
+        let mut recipe = options(Mode::Video);
+        recipe.container = "mkv".into();
+        recipe.include_subtitles = true;
+        recipe.subtitle_language = Some("en".into());
+        recipe.advanced.embed_subtitles = true;
+        recipe.advanced.embed_info_json = true;
+        let queue = Queue::open(&work.path().join("queue.sqlite3"), settings, tools.clone()).unwrap();
+        queue.enqueue(item.items, recipe).unwrap();
+        let finished = wait_for_finished(&queue).await;
+        let task = &finished[0];
+        assert_eq!(task.status, Status::Done, "{:?}", task.error);
+        let path = Path::new(task.output_path.as_ref().unwrap());
+        let name = path.file_name().unwrap().to_str().unwrap();
+        let (path, kind) = output_inventory::review_file(task, name).unwrap();
+        assert!(kind == output_inventory::ReviewKind::Media);
+        let sidecar = fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.file_name().unwrap().to_string_lossy().ends_with(".info.json"))
+            .unwrap();
+        let expected = fs::read(&sidecar).unwrap();
+        fs::remove_file(&sidecar).unwrap();
+        let original = fs::read(&path).unwrap();
+        let info =
+            serde_json::to_value(history_merge::inspect_output(&path, ffprobe).await.unwrap())
+                .unwrap();
+        assert_eq!(info["embeddedSource"], true);
+        assert!(info["tracks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|track| track["kind"] == "subtitle"));
+        let recovered = history_merge::embedded_source::read(&path, ffmpeg, ffprobe).await.unwrap();
+        assert_eq!(recovered, expected);
+        assert_eq!(fs::read(&path).unwrap(), original);
+        let preview =
+            serde_json::to_value(output_inventory::embedded_source_preview(&recovered).unwrap())
+                .unwrap();
+        assert_eq!(preview["kind"], "source");
+        let source_json: serde_json::Value = serde_json::from_slice(&expected).unwrap();
+        assert_eq!(preview["title"], source_json["title"]);
+        let exported = work.path().join("恢复的资料.info.json");
+        crate::portable_file::write_json(&exported, &recovered, "来源信息 JSON").unwrap();
+        let imported =
+            serde_json::to_value(crate::batch_import::source_info::recover(&[exported]).unwrap())
+                .unwrap();
+        assert!(imported.to_string().contains("/page.html"));
+
+        let audio = work.path().join("音频归档.mka");
+        assert!(Command::new(ffmpeg)
+            .args(["-v", "error", "-i"])
+            .arg(&path)
+            .args(["-map", "0:a:0", "-map", "0:t:0", "-c", "copy"])
+            .arg(&audio)
+            .status()
+            .unwrap()
+            .success());
+        let audio_info = history_merge::inspect_output(&audio, ffprobe).await.unwrap();
+        assert_eq!(serde_json::to_value(audio_info).unwrap()["embeddedSource"], true);
+        assert_eq!(
+            history_merge::embedded_source::read(&audio, ffmpeg, ffprobe).await.unwrap(),
+            expected
+        );
+    });
+}
+
+#[test]
+#[ignore = "requires yt-dlp, FFmpeg, and a running tests/media_fixture.py"]
 fn real_media_queue_and_reopen() {
     tauri::async_runtime::block_on(async {
         let base =

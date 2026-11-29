@@ -494,7 +494,8 @@ export type OutputSourceReview = {
   description: string | null
   descriptionTruncated: boolean
 } | { kind: 'description'; text: string; truncated: boolean }
-export type OutputReview = { kind: 'media'; duration: number | null; tracks: OutputTrack[]; tags?: MediaTags; chapters?: Chapter[]; canEditTags?: boolean }
+export type OutputReview = { kind: 'media'; duration: number | null; tracks: OutputTrack[]; tags?: MediaTags; chapters?: Chapter[];
+  canEditTags?: boolean; embeddedSource?: boolean }
   | OutputSubtitleReview
   | { kind: 'replayChat'; page: ReplayChatPage }
   | OutputSourceReview
@@ -892,6 +893,8 @@ export const api = {
   revealTaskFile: (id: string, name: string) => invoke<void>('reveal_task_file', { id, name }),
   openTaskCover: (id: string, name: string) => invoke<void>('open_task_cover', { id, name }),
   reviewTaskOutput: (id: string, name: string) => invoke<OutputReview>('review_task_output', { id, name }),
+  previewEmbeddedSource: (id: string, name: string) => invoke<OutputSourceReview>('preview_embedded_source', { id, name }),
+  exportEmbeddedSource: (id: string, name: string) => invoke<boolean>('export_embedded_source', { id, name }),
   previewEmbeddedSubtitle: (id: string, name: string, track: number) =>
     invoke<OutputSubtitleReview & { selection: PreviewedSubtitleTrack }>('preview_embedded_subtitle', { id, name, track }),
   readSavedComments: (id: string, name: string, filter: SavedCommentFilter, page: number) =>
