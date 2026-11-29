@@ -1785,10 +1785,9 @@ impl Queue {
     pub(crate) fn record_transcription_files(
         &self,
         id: &str,
-        source: &str,
+        source: crate::model::TranscriptionSource,
         original_path: &Path,
         files: &[&Path],
-        source_stamp: Option<crate::automatic_transcription::SourceStamp>,
         automatic: bool,
         manual_job: Option<Uuid>,
     ) -> Result<(), String> {
@@ -1800,8 +1799,8 @@ impl Queue {
             .find(|task| task.id == id && task.status == Status::Done)
             .ok_or("原下载任务已移除。")?;
         let names =
-            crate::output_inventory::transcription_names(task, source, original_path, files)?;
-        if let Some(stamp) = source_stamp {
+            crate::output_inventory::transcription_names(task, &source.name, original_path, files)?;
+        if let Some(stamp) = source.stamp {
             use crate::automatic_transcription::{Checkpoint, SourceStamp, State};
             let current_stamp = fs::symlink_metadata(original_path)
                 .ok()
@@ -1814,7 +1813,7 @@ impl Queue {
                     return Err("自动转写任务状态已变更。".into());
                 }
                 task.automatic_transcription_checkpoints.insert(
-                    source.to_owned(),
+                    source.name.clone(),
                     Checkpoint {
                         stamp,
                         files: names.clone(),
@@ -1823,13 +1822,7 @@ impl Queue {
             }
         }
         for name in names {
-            task.transcription_sources.insert(
-                name.clone(),
-                crate::model::TranscriptionSource {
-                    name: source.to_owned(),
-                    stamp: source_stamp,
-                },
-            );
+            task.transcription_sources.insert(name.clone(), source.clone());
             if !task.transcription_files.contains(&name) {
                 task.transcription_files.push(name);
             }
@@ -1841,7 +1834,7 @@ impl Queue {
                     job_id,
                     &crate::batch_media::Source::History {
                         task_id: id.to_owned(),
-                        name: source.to_owned(),
+                        name: source.name,
                     },
                     files,
                 )?;
@@ -6836,10 +6829,13 @@ mod tests {
         queue
             .record_transcription_files(
                 &id,
-                "采访第二段.mp4",
+                crate::model::TranscriptionSource {
+                    name: "采访第二段.mp4".into(),
+                    stamp,
+                    audio_stream: Some(2),
+                },
                 &source,
                 &[&version],
-                stamp,
                 false,
                 None,
             )
@@ -6849,6 +6845,15 @@ mod tests {
         let task = queue.finished_task(&id).unwrap();
         let verify = crate::output_inventory::transcription_clip_source;
         assert_eq!(verify(&task, captions, "采访第二段.mp4").unwrap(), source);
+        assert_eq!(task.transcription_sources[captions].audio_stream, Some(2));
+        let inventory = json!(crate::output_inventory::inventory(&task).unwrap());
+        let origin = inventory["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == captions)
+            .unwrap();
+        assert_eq!(origin["transcriptionOrigin"]["audioStream"], 2);
         assert!(verify(&task, captions, "采访第一段.mp4").is_err());
         assert!(task.automatic_transcription_checkpoints.is_empty());
         let mut legacy = task.clone();

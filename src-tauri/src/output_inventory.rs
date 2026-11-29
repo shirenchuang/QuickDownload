@@ -98,6 +98,8 @@ struct TranscriptionOrigin {
     verified: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     video: bool,
+    #[serde(rename = "audioStream", skip_serializing_if = "Option::is_none")]
+    audio_stream: Option<usize>,
 }
 
 #[derive(Serialize)]
@@ -549,14 +551,20 @@ pub fn inventory(task: &Task) -> Result<Inventory, String> {
             let transcription_origin = transcription
                 .then(|| transcription_origin(task, &name))
                 .flatten()
-                .map(|(name, stamp)| {
-                    let verified = verified_transcription_origin(&location, name, stamp).is_some();
-                    let primary = location.primary.as_deref() == Some(name)
-                        || task.media_files.iter().any(|file| file == name);
+                .map(|(source_name, stamp)| {
+                    let verified =
+                        verified_transcription_origin(&location, source_name, stamp).is_some();
+                    let primary = location.primary.as_deref() == Some(source_name)
+                        || task.media_files.iter().any(|file| file == source_name);
                     TranscriptionOrigin {
-                        name: name.to_owned(),
+                        name: source_name.to_owned(),
                         verified,
-                        video: verified && classify(task, name, primary) == FileKind::Video,
+                        video: verified && classify(task, source_name, primary) == FileKind::Video,
+                        audio_stream: task
+                            .transcription_sources
+                            .get(&name)
+                            .filter(|_| verified)
+                            .and_then(|source| source.audio_stream),
                     }
                 });
             let primary = !transcription

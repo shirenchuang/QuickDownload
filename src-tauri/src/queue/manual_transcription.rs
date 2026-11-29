@@ -675,10 +675,13 @@ mod tests {
         queue
             .record_transcription_files(
                 &task.id,
-                chapter_name,
+                crate::model::TranscriptionSource {
+                    name: chapter_name.into(),
+                    stamp: None,
+                    audio_stream: None,
+                },
                 &original,
                 &[&video, &text],
-                None,
                 false,
                 Some(transcription_id),
             )

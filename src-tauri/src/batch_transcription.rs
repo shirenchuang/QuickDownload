@@ -2,7 +2,9 @@ use crate::{
     batch_media::{self, Source},
     editing_video,
     engine::safe_component,
-    history_merge, output_inventory,
+    history_merge,
+    model::TranscriptionSource,
+    output_inventory,
     queue::Queue,
     subtitle_attach,
     subtitle_translation::{self, Translator},
@@ -237,13 +239,7 @@ async fn export_one(
         .ok_or("找不到原文件夹。")?;
     let media = history_merge::inspect_output_cancellable(&path, options.ffprobe, cancel).await?;
     let (index, preferred_audio) = if let Some(index) = options.audio_stream {
-        let position = media
-            .tracks
-            .iter()
-            .filter(|track| track.kind == "audio")
-            .position(|track| track.index == index)
-            .ok_or("选中的音轨已变更，请重新选择文件和音轨。")?;
-        (index, Some(position))
+        (index, Some(audio_position(&media, index)?))
     } else {
         let index = batch_media::default_audio(&media.tracks)
             .map(|track| track.index)
@@ -401,18 +397,11 @@ async fn export_one(
                 &media,
                 preferred_audio,
                 queue.tools.bundled_caption_font(),
-                options.ffmpeg,
+                (options.ffmpeg, options.ffprobe),
                 cancel,
                 &|percent| report(Stage::RenderCaptions, percent),
             )
             .await?;
-            if preferred_audio.is_some() {
-                let rendered =
-                    history_merge::inspect_output_cancellable(&output, options.ffprobe, cancel)
-                        .await?;
-                let audio_count = media.tracks.iter().filter(|track| track.kind == "audio").count();
-                history_merge::check_default_playback_audio(&rendered, audio_count)?;
-            }
             report(Stage::Save, None);
             (output, format!("{base} - 硬字幕.mp4"))
         }
@@ -456,10 +445,13 @@ async fn export_one(
     let saved = match (alongside, source, manual_id) {
         (true, Source::History { task_id, name }, _) => queue.record_transcription_files(
             task_id,
-            name,
+            TranscriptionSource {
+                name: name.clone(),
+                stamp,
+                audio_stream: options.audio_stream,
+            },
             &path,
             &paths,
-            stamp,
             options.automatic_completed.is_some(),
             manual_id,
         ),
@@ -523,6 +515,15 @@ fn check_hard_subtitle_picture(media: &history_merge::OutputMedia) -> Result<(),
     Ok(())
 }
 
+fn audio_position(media: &history_merge::OutputMedia, stream_index: usize) -> Result<usize, String> {
+    media
+        .tracks
+        .iter()
+        .filter(|track| track.kind == "audio")
+        .position(|track| track.index == stream_index)
+        .ok_or_else(|| "选中的音轨已变更，请重新选择文件和音轨。".into())
+}
+
 async fn render_hard_subtitles(
     source: &Path,
     output: &Path,
@@ -530,7 +531,7 @@ async fn render_hard_subtitles(
     media: &history_merge::OutputMedia,
     preferred_audio: Option<usize>,
     font: Option<&Path>,
-    ffmpeg: &Path,
+    (ffmpeg, ffprobe): (&Path, &Path),
     cancel: &mut watch::Receiver<bool>,
     progress: &(dyn Fn(Option<u8>) + Sync),
 ) -> Result<(), String> {
@@ -585,7 +586,13 @@ async fn render_hard_subtitles(
         media.duration,
         progress,
     )
-    .await
+    .await?;
+    if preferred_audio.is_some() {
+        let rendered = history_merge::inspect_output_cancellable(output, ffprobe, cancel).await?;
+        let audio_count = media.tracks.iter().filter(|track| track.kind == "audio").count();
+        history_merge::check_default_playback_audio(&rendered, audio_count)?;
+    }
+    Ok(())
 }
 
 pub(crate) async fn attach_soft_subtitles(
@@ -664,9 +671,18 @@ pub(crate) async fn compatible_playback_copy(
     .await?;
     history_merge::check_cancel(cancel)?;
     let output = publish(draft, &source.with_extension("mp4"))?;
-    if let Err(error) =
-        queue.record_transcription_files(id, name, source, &[&output], stamp, false, None)
-    {
+    if let Err(error) = queue.record_transcription_files(
+        id,
+        TranscriptionSource {
+            name: name.into(),
+            stamp,
+            audio_stream: None,
+        },
+        source,
+        &[&output],
+        false,
+        None,
+    ) {
         let _ = tokio::fs::remove_file(&output).await;
         return Err(error);
     }
@@ -721,12 +737,16 @@ pub(crate) async fn video_from_saved_subtitle(
             return Err(CHANGED.into());
         }
         let stamps = (stamp(&source)?, stamp(&caption)?);
-        Ok::<_, String>((source, caption, stamps))
+        let audio_stream = task
+            .transcription_sources
+            .get(subtitle)
+            .and_then(|origin| origin.audio_stream);
+        Ok::<_, String>((source, caption, stamps, audio_stream))
     };
     history_merge::check_cancel(cancel)?;
     report(Stage::Inspect, None);
     let input = verify()?;
-    let (source, caption, (source_stamp, _)) = &input;
+    let (source, caption, (source_stamp, _), audio_stream) = &input;
     let parent = source.parent().ok_or("无法定位原视频文件夹。")?;
     let name = caption
         .file_stem()
@@ -751,6 +771,7 @@ pub(crate) async fn video_from_saved_subtitle(
     };
     if matches!(mode, VideoMode::Hard) {
         let media = history_merge::inspect_output_cancellable(source, tools.1, cancel).await?;
+        let preferred_audio = audio_stream.map(|index| audio_position(&media, index)).transpose()?;
         check_hard_subtitle_picture(&media)?;
         let caption =
             subtitle_attach::prepare_for_render(track, scratch.path(), tools.1, cancel).await?;
@@ -759,9 +780,9 @@ pub(crate) async fn video_from_saved_subtitle(
             &draft,
             caption,
             &media,
-            None,
+            preferred_audio,
             queue.tools.bundled_caption_font(),
-            tools.0,
+            tools,
             cancel,
             &|percent| report(Stage::RenderCaptions, percent),
         )
@@ -775,7 +796,23 @@ pub(crate) async fn video_from_saved_subtitle(
         };
         let recode = container == subtitle_attach::Container::Mp4
             && editing_video::caption_mp4_needs_conversion(source, tools.1, cancel).await?;
-        attach_soft_subtitles(source, &draft, track, container, recode, None, tools, cancel).await?;
+        let preferred_audio = if let Some(index) = audio_stream {
+            let media = history_merge::inspect_output_cancellable(source, tools.1, cancel).await?;
+            Some(audio_position(&media, *index)?)
+        } else {
+            None
+        };
+        attach_soft_subtitles(
+            source,
+            &draft,
+            track,
+            container,
+            recode,
+            preferred_audio,
+            tools,
+            cancel,
+        )
+        .await?;
     }
     if input != verify()? {
         return Err(CHANGED.into());
@@ -787,10 +824,13 @@ pub(crate) async fn video_from_saved_subtitle(
     let output = publish(draft, &parent.join(format!("{name} - {label}.{extension}")))?;
     if let Err(error) = queue.record_transcription_files(
         task_id,
-        original,
+        TranscriptionSource {
+            name: original.clone(),
+            stamp: Some(*source_stamp),
+            audio_stream: *audio_stream,
+        },
         source,
         &[&output],
-        Some(*source_stamp),
         false,
         manual_job,
     ) {
