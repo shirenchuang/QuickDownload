@@ -128,7 +128,7 @@
 }
 .output-review-tracks small, .output-review-tracks span { color: var(--muted); }
 .saved-source-tracks li { grid-template-columns: minmax(0, 1fr); }
-.saved-source-tracks + .secondary-button { margin-top: 7px; }
+.saved-source-track-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
 .output-review-tags { margin-top: 9px; font-size: 12px; }
 .output-review-tags summary { cursor: pointer; color: var(--muted); }
 .output-review-tags dl {

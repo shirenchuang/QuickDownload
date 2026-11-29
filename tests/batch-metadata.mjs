@@ -10,6 +10,33 @@ const server = await createServer({
 after(() => server.close())
 const { emptyMediaFilters, mediaFilterMatch, mediaKeywordMatcher, sourceResolution } = await server.ssrLoadModule('/src/batch-metadata.ts')
 const { otherDownloads, indexCompletedDownloads } = await server.ssrLoadModule('/src/task-origin.ts')
+const { matchRecordedSourceTracks } = await server.ssrLoadModule('/src/MediaDetails.tsx')
+
+test('saved track restoration uses current literal format IDs and preserves verified track order', () => {
+  const video = { id: 'mp4', width: 1080, height: 1920, fps: 30, videoCodec: 'avc1', audioCodec: 'none' }
+  const english = { id: 'main-en', videoCodec: 'none', audioCodec: 'aac', language: 'en', audioChannels: 2 }
+  const japanese = { ...english, id: 'secondary-ja', language: 'JA' }
+  const item = { formats: [english, video, japanese] }
+  const selected = [
+    { id: 'mp4', kind: 'video', width: 1080, height: 1920, fps: 30, videoCodec: 'AVC1' },
+    { id: 'secondary-ja', kind: 'audio', language: 'ja', audioCodec: 'aac', audioChannels: 2 },
+    { id: 'main-en', kind: 'audio', language: 'en', audioCodec: 'aac' },
+  ]
+  assert.deepEqual(matchRecordedSourceTracks(item, selected, 'video'), {
+    selector: 'b*[format_id=mp4]+secondary-ja+main-en', audioMultistreams: true, videoMultistreams: false, silent: false,
+  })
+  assert.equal(matchRecordedSourceTracks(item, selected.slice(0, 1), 'video').silent, true)
+  assert.equal(matchRecordedSourceTracks(item, selected.slice(2), 'audio').selector, 'main-en')
+  assert.throws(() => matchRecordedSourceTracks(item, selected, 'audio'), /下载方式不兼容/)
+  assert.throws(() => matchRecordedSourceTracks(item, [selected[0], selected[0]], 'video'), /重复格式 ID/)
+  assert.throws(() => matchRecordedSourceTracks({ formats: item.formats.slice(0, 2) }, selected, 'video'), /无法核对原格式 secondary-ja/)
+  assert.throws(() => matchRecordedSourceTracks({ formats: [...item.formats, { ...english, language: 'fr' }] }, selected, 'video'), /无法核对原格式 main-en/)
+  assert.throws(() => matchRecordedSourceTracks({ formats: [video, english, { ...japanese, language: 'fr' }] }, selected, 'video'), /secondary-ja 与保存的规格不同/)
+  assert.throws(() => matchRecordedSourceTracks({ formats: [{ ...video, height: 1080 }, japanese, english] }, selected, 'video'), /mp4 与保存的规格不同/)
+  assert.throws(() => matchRecordedSourceTracks({ formats: [{ ...video, id: 'v/best' }] }, [{ ...selected[0], id: 'v/best' }], 'video'), /无法核对原格式/)
+  assert.equal(matchRecordedSourceTracks({ formats: [video, { ...video, id: 'v-backup' }, english] },
+    [selected[0], { ...selected[0], id: 'v-backup' }, selected[2]], 'video').videoMultistreams, true)
+})
 
 test('explicit original numbers match the source position and keep ordinary title and author searches available', () => {
   const items = [

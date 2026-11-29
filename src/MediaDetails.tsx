@@ -1,6 +1,6 @@
 import { useId, useState } from 'react'
 import type { Ref } from 'react'
-import type { Chapter, ClipRange, MediaFormat, MediaItem, QualityBasis } from './api'
+import type { Chapter, ClipRange, MediaFormat, MediaItem, QualityBasis, SourceTrackDescription } from './api'
 import { mediaFormatLimit } from './api'
 import { ChapterExport } from './ChapterExport'
 import { MAX_CLIP_RANGES } from './clips'
@@ -56,6 +56,42 @@ function uniqueTracks(formats: MediaFormat[]) {
   }
   return [...entries.values()].sort((left, right) => (right.format.height ?? 0) - (left.format.height ?? 0))
     .map(({ format, conflictingId }) => inspectTrack(format, conflictingId))
+}
+
+export type RestoredTrackRecipe = Pick<TrackRecipe, 'selector' | 'audioMultistreams'> & {
+  videoMultistreams: boolean
+  silent: boolean
+}
+
+export function matchRecordedSourceTracks(item: MediaItem, saved: SourceTrackDescription[], mode: 'video' | 'audio'): RestoredTrackRecipe {
+  const current = new Map(uniqueTracks(item.formats ?? []).map(track => [track.format.id, track]))
+  if (!saved.length || new Set(saved.map(track => track.id)).size !== saved.length) {
+    throw new Error('保存的选轨记录不完整或包含重复格式 ID。')
+  }
+  const equalLabel = (expected: string | undefined, current: string | null | undefined) =>
+    expected === undefined || expected.trim().replaceAll('_', '-').toLowerCase() === current?.trim().replaceAll('_', '-').toLowerCase()
+  const choices = saved.map(record => {
+    const track = current.get(record.id)
+    if (!track || track.conflictingId || !track.choice || record.kind === 'unknown' || track.kind !== record.kind) {
+      throw new Error(`当前来源无法核对原格式 ${record.id}。可返回成品清单，另存时重新选轨。`)
+    }
+    const format = track.format
+    if ((record.width !== undefined && record.width !== format.width) || (record.height !== undefined && record.height !== format.height) ||
+      (record.fps !== undefined && (format.fps == null || Math.abs(record.fps - format.fps) > 0.01)) ||
+      (record.audioChannels !== undefined && record.audioChannels !== format.audioChannels) ||
+      !equalLabel(record.videoCodec, format.videoCodec) || !equalLabel(record.audioCodec, format.audioCodec) ||
+      !equalLabel(record.language, format.language) || !equalLabel(record.dynamicRange, format.dynamicRange)) {
+      throw new Error(`当前来源的格式 ${record.id} 与保存的规格不同。可返回成品清单，另存时重新选轨。`)
+    }
+    return track.choice
+  })
+  const videoCount = choices.filter(choice => choice.kind === 'video' || choice.kind === 'muxed').length
+  const audioCount = choices.filter(choice => choice.kind === 'audio' || choice.kind === 'muxed').length
+  const selector = choices.map(choice => choice.selector).join('+')
+  if (selector.length > maxSelectorLength || (mode === 'audio' ? choices.length !== 1 || audioCount !== 1 : videoCount === 0)) {
+    throw new Error('原选轨组合与当前任务的下载方式不兼容。可返回成品清单，另存时重新选轨。')
+  }
+  return { selector, audioMultistreams: audioCount > 1, videoMultistreams: videoCount > 1, silent: audioCount === 0 }
 }
 
 export function videoDownloadSummary(item: MediaItem, { quality, qualityBasis, selector, multistreams = false }: {

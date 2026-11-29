@@ -1,8 +1,8 @@
 import { Fragment, lazy, Suspense, useEffect, useRef, useState } from 'react'
-import { api, message, safeWebUrl } from './api'
+import { api, mediaIdentity, message, safeWebUrl } from './api'
 import type { AttachmentRecoveryStatus, ClipRange, EnqueueResult, MediaItem, OutputFile, OutputReview, OutputTrack, PlaybackCompatibility, PreviewedSubtitleTrack, Task, TaskOutputs as Inventory } from './api'
 import type { DownloadEditorContext } from './Inspector'
-import { formatClipTime } from './MediaDetails'
+import { formatClipTime, matchRecordedSourceTracks } from './MediaDetails'
 import { mediaTagFields } from './media-tags'
 import { formatSize } from './size-limits'
 import { extensionOf } from './subtitle-formats'
@@ -12,7 +12,7 @@ import { EmbeddedSubtitlePreview } from './EmbeddedSubtitlePreview'
 import { AddSubtitles } from './AddSubtitles'
 import { SavedSubtitleVideo } from './SavedSubtitleVideo'
 import { ChapterExport } from './ChapterExport'
-import { EmbeddedSourceOutputReview, SourceOutputReview } from './SourceOutputReview'
+import { EmbeddedSourceOutputReview, SourceOutputReview, type RestoreSourceTracks } from './SourceOutputReview'
 import { SubtitleOutputReview } from './SubtitleOutputReview'
 import { SubtitleTranslation } from './SubtitleTranslation'
 import { SavedComments } from './SavedComments'
@@ -27,6 +27,7 @@ import { describeAttachments, missingAttachmentNotice, taskDownloadSpec, taskSta
 import { captionVersionTitles } from './transcription'
 import type { CaptionVersionsView, TranscriptionSettingsValue } from './transcription'
 import { fpsLabel } from './video-picture'
+import type { RestoredSourceSelection } from './HistoryDownloadAgain'
 import './task-outputs.css'
 
 const HistoryTranscription = lazy(() => import('./HistoryTranscription'))
@@ -196,7 +197,7 @@ function TrackRow({ track }: { track: OutputTrack }) {
     <span>{summary || '规格未知'}</span></li>
 }
 
-function ReviewContents({ taskId, item, file, onBack, locked, transcription, onTranscriptionConfigured, onExporting, onPlay }: {
+function ReviewContents({ taskId, item, file, onBack, locked, transcription, onTranscriptionConfigured, onExporting, onPlay, onRestoreTracks }: {
   taskId: string
   item: MediaItem
   file: OutputFile
@@ -206,6 +207,7 @@ function ReviewContents({ taskId, item, file, onBack, locked, transcription, onT
   onTranscriptionConfigured: (settings: TranscriptionSettingsValue) => void
   onExporting: (busy: boolean) => void
   onPlay: (name: string) => Promise<void>
+  onRestoreTracks?: RestoreSourceTracks
 }) {
   const [result, setResult] = useState<OutputReview | null>(null)
   const [loading, setLoading] = useState(true)
@@ -266,7 +268,7 @@ function ReviewContents({ taskId, item, file, onBack, locked, transcription, onT
         {result.tracks.map(track => <TrackRow key={track.index} track={track} />)}
       </ul>
       {result.embeddedSource && <EmbeddedSourceOutputReview taskId={taskId} name={file.name}
-        locked={locked} onBusyChange={onExporting} />}
+        locked={locked} onBusyChange={onExporting} onRestoreTracks={onRestoreTracks} />}
       {result.canEditTags ? <HistoryTagEditor taskId={taskId} name={file.name} original={result.tags}
         locked={locked} onBusyChange={onExporting} /> : result.tags && <details className="output-review-tags">
         <summary>文件内的媒体标签</summary>
@@ -330,7 +332,8 @@ function ReviewContents({ taskId, item, file, onBack, locked, transcription, onT
       {origin?.verified && clipRange && <SubtitleClipDialog taskId={taskId} name={origin.name} source={{ subtitle: file.name }}
         range={clipRange} onClose={() => setClipRange(undefined)} />}
     </>}
-    {(result?.kind === 'source' || result?.kind === 'description') && <SourceOutputReview review={result} />}
+    {(result?.kind === 'source' || result?.kind === 'description') && <SourceOutputReview review={result}
+      locked={locked} onRestoreTracks={onRestoreTracks} />}
     {file.review === 'source' && !loading &&
       <SavedComments taskId={taskId} name={file.name} locked={locked} onBusyChange={onExporting} />}
     {result?.kind === 'replayChat' &&
@@ -369,7 +372,7 @@ export function TaskOutputs({ task, chooseFile, captionView, transcription, onTr
   const [exporting, setExporting] = useState(false)
   const [showRelink, setShowRelink] = useState(false)
   const [relinking, setRelinking] = useState(false)
-  const [repeating, setRepeating] = useState(false)
+  const [repeating, setRepeating] = useState<{ restored?: RestoredSourceSelection }>()
   const [recoveringAttachments, setRecoveringAttachments] = useState(false)
   const [checkedRecovery, setCheckedRecovery] = useState<{ key: string; status: AttachmentRecoveryStatus }>()
   const reviewOrigin = useRef<HTMLButtonElement>(null)
@@ -442,6 +445,8 @@ export function TaskOutputs({ task, chooseFile, captionView, transcription, onTr
   const locked = exporting
   const canRelink = !loading && Boolean(inventory?.missingPrimary || (!inventory && error) || inventory?.files.length === 0)
   const canRepeat = downloadHistory && !chooseFile && !captionView && !task.batchMerge && safeWebUrl(task.item.url)
+  const canRestoreTracks = canRepeat && reviewing?.id === task.id && (task.options.mode === 'video' ||
+    task.options.mode === 'audio' || (task.options.mode === 'pack' && task.options.packVideo))
   const recovery = recoveryRequest && checkedRecovery?.key === recoveryRequest ? checkedRecovery.status : undefined
   const attachments = task.missingAttachments ?? []
   const remaining = attachments.filter(kind => !recovery?.complete.includes(kind))
@@ -460,12 +465,30 @@ export function TaskOutputs({ task, chooseFile, captionView, transcription, onTr
   const showDownloadHistory = downloadHistory && !chooseFile && !captionView
   const inputs = task.batchMerge?.inputs
 
+  const restoreTracks: RestoreSourceTracks = async (tracks, signal) => {
+    if (tracks.some(track => track.kind === 'unknown')) {
+      throw new Error('原记录缺少可核对的轨道信息。可返回成品清单，另存时重新选轨。')
+    }
+    const key = mediaIdentity(task.item)
+    const report = await api.batchMediaDetails([{ ...task.item, isFlat: true }])
+    if (signal.aborted) return
+    const item = report.items.find(entry => mediaIdentity(entry) === key)
+    if (!item) throw { message: report.warnings.join('\n') || '暂时无法读取当前来源的轨道。',
+      rateLimitedUntil: report.rateLimited?.find(entry => entry.key === key)?.until }
+    if (task.item.mediaId && task.item.mediaId !== item.mediaId) {
+      throw new Error('来源返回了不同的作品，请核对原链接。')
+    }
+    const recipe = matchRecordedSourceTracks(item, tracks, task.options.mode === 'audio' ? 'audio' : 'video')
+    setRepeating({ restored: { item, recipe, tracks } })
+  }
+
   return <><Modal title={reviewing?.file.review ? reviews[reviewing.file.review].title : versionTitle ?? (chooseFile ? '选择播放文件' : '成品文件')}
     className="task-output-dialog" onClose={onClose} closeDisabled={locked || relinking}>
     {reviewing && <ReviewContents key={JSON.stringify([reviewing.id, reviewing.file.name])}
       file={reviewing.file} taskId={reviewing.id} item={reviewing.item} onBack={() => setReviewing(null)}
       locked={locked} transcription={transcription} onTranscriptionConfigured={onTranscriptionConfigured}
-      onExporting={setExporting} onPlay={name => play(name, reviewing.id)} />}
+      onExporting={setExporting} onPlay={name => play(name, reviewing.id)}
+      onRestoreTracks={canRestoreTracks ? restoreTracks : undefined} />}
     <div hidden={reviewing !== null}>
       <p className="detail-name">{task.item.title}</p>
       {task.skippedFragments && <p className="output-notice">{task.batchMerge
@@ -528,7 +551,7 @@ export function TaskOutputs({ task, chooseFile, captionView, transcription, onTr
       <div className="dialog-actions output-actions">
         <span role="status">{loading ? '正在读取成品…' : files ? `${files.length} 个文件` : ''}</span>
         {canRepeat && <button className="secondary-button" type="button" aria-haspopup="dialog"
-          disabled={working || relinking || locked} onClick={() => setRepeating(true)}>
+          disabled={working || relinking || locked} onClick={() => setRepeating({})}>
           <Icon name="tray" tiny />{task.skippedFragments ? '尝试下载完整版本' : '另存下载版本'}
         </button>}
         {(canRelink || showRelink) && <button className="secondary-button" type="button" disabled={working || relinking}
@@ -550,11 +573,11 @@ export function TaskOutputs({ task, chooseFile, captionView, transcription, onTr
         onClose()
         downloadHistory.onOpenTask(id)
       }} />}
-    {repeating && downloadHistory && <Suspense fallback={<Modal title="另存下载版本" onClose={() => setRepeating(false)}>
+    {repeating && downloadHistory && <Suspense fallback={<Modal title="另存下载版本" onClose={() => setRepeating(undefined)}>
       <p className="detail-text" role="status">正在打开下载选项…</p>
     </Modal>}>
-      <HistoryDownloadAgain task={task} editorContext={downloadHistory.editorContext}
-        onClose={() => setRepeating(false)} onPlanAdded={(result, planned) => {
+      <HistoryDownloadAgain task={task} editorContext={downloadHistory.editorContext} restoredSelection={repeating.restored}
+        onClose={() => setRepeating(undefined)} onPlanAdded={(result, planned) => {
           downloadHistory.onPlanAdded(result, planned)
           onClose()
         }} />
