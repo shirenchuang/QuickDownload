@@ -20,6 +20,7 @@
 .batch-task-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
 .batch-task-filters .batch-results-search { flex: 1 1 180px; }
 .batch-task-filters > label:last-child { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.batch-task-result-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .batch-task-error { margin: 8px 0 2px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .batch-task-open { margin-top: 8px; }
 .batch-task-actions { flex-wrap: wrap; }

@@ -5,7 +5,10 @@ use crate::{
     output_inventory, portable_file, site_limits,
     subscriptions::now_seconds,
 };
-use std::{collections::HashMap, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+};
 
 pub(crate) fn delivery_manifest(
     snapshot: &Snapshot,
@@ -64,11 +67,36 @@ pub(crate) fn delivery_manifest(
     Ok(output)
 }
 
-pub(crate) fn export(snapshot: &Snapshot, id: &str, path: &Path) -> Result<usize, String> {
+pub(crate) fn export(
+    snapshot: &Snapshot,
+    id: &str,
+    task_ids: Option<&[String]>,
+    path: &Path,
+) -> Result<usize, String> {
     let batch = snapshot
         .download_batches
         .get(id)
         .ok_or("此批次已移除，请刷新批次结果。")?;
+    let selection = task_ids.map(|ids| ids.iter().map(String::as_str).collect::<HashSet<_>>());
+    let tasks: Vec<_> = snapshot
+        .tasks
+        .iter()
+        .filter(|task| {
+            task.batch_id.as_deref() == Some(id)
+                && selection
+                    .as_ref()
+                    .is_none_or(|ids| ids.contains(task.id.as_str()))
+        })
+        .collect();
+    if selection
+        .as_ref()
+        .is_some_and(|ids| ids.len() != tasks.len())
+    {
+        return Err("所选任务已变化，请核对批次明细后重新导出。".into());
+    }
+    if tasks.is_empty() {
+        return Err("此批次没有可导出的任务。".into());
+    }
     let mut output = vec![0xef, 0xbb, 0xbf];
     csv_row(
         &mut output,
@@ -84,13 +112,9 @@ pub(crate) fn export(snapshot: &Snapshot, id: &str, path: &Path) -> Result<usize
         ],
     )
     .map_err(|error| format!("无法生成批次结果。{error}"))?;
-    let mut count = 0;
+    let count = tasks.len();
     let now = now_seconds();
-    for task in snapshot
-        .tasks
-        .iter()
-        .filter(|task| task.batch_id.as_deref() == Some(id))
-    {
+    for task in tasks {
         let link = output_inventory::source_page(&task.item.url).and_then(|(_, link)| link);
         let completed_at = task
             .completed_at
@@ -125,10 +149,6 @@ pub(crate) fn export(snapshot: &Snapshot, id: &str, path: &Path) -> Result<usize
             ],
         )
         .map_err(|error| format!("无法生成批次结果。{error}"))?;
-        count += 1;
-    }
-    if count == 0 {
-        return Err("此批次没有可导出的任务。".into());
     }
     portable_file::write_csv(path, &output, "批次结果")?;
     Ok(count)

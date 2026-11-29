@@ -803,7 +803,7 @@ export const api = {
   taskDiagnostics: (id: string) => invoke<TaskDiagnostics>('task_diagnostics', { id }),
   rescheduleTask: (id: string, scheduledAt: number) => invoke<void>('reschedule_task', { id, scheduledAt }),
   retryFailed: (subscriptionId?: string) => invoke<number>('retry_failed', { subscriptionId }),
-  exportBatchResult: (id: string) => invoke<number | null>('export_batch_result', { id }),
+  exportBatchResult: (id: string, taskIds?: string[]) => invoke<number | null>('export_batch_result', { id, taskIds }),
   previewGuidedRetries: (ids: string[]) => invoke<GuidedRetryPreview>('preview_guided_retries', { ids }),
   applyGuidedRetries: (requests: GuidedRetryRequest[]) => invoke<GuidedRetryResult>('apply_guided_retries', { requests }),
   retryWithOptions: (id: string, item: MediaItem, options: DownloadOptions, preferences?: EnqueuePreferences, useDefaultDestination = false, replaceSource?: true) =>
