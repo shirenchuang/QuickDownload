@@ -6,7 +6,7 @@ import { displaySchedule } from './SchedulePicker'
 import { TaskPages } from './TaskPages'
 import { taskDownloadSpec, taskStatuses } from './task-download-summary'
 import { otherDownloads } from './task-origin'
-import { Icon } from './ui'
+import { Icon, Modal } from './ui'
 import './task-outputs.css'
 
 export function TaskDownloadVersions({ task, tasks, disabled, onOpen }: {
@@ -24,7 +24,19 @@ export function TaskDownloadVersions({ task, tasks, disabled, onOpen }: {
   </details>
 }
 
-export function TaskDownloadVersionList({ versions, label = '其他下载', disabled, onOpen }: {
+export function SavedDownloadVersionsDialog({ title, versions, onOpen, onClose }: {
+  title?: string
+  versions: Task[]
+  onOpen: (id: string) => void
+  onClose: () => void
+}) {
+  return <Modal title="已下载版本" className="task-output-dialog" onClose={onClose}>
+    {title && <p className="detail-name">{title}</p>}
+    <TaskDownloadVersionList versions={versions} label="已下载版本" onOpen={onOpen} />
+  </Modal>
+}
+
+function TaskDownloadVersionList({ versions, label = '其他下载', disabled, onOpen }: {
   versions: Task[]
   label?: string
   disabled?: boolean

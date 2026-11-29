@@ -95,7 +95,7 @@ function TaskFileDialog({ tasks, editorContext, onAdded, onPlanAdded, onOpenLibr
     return <Suspense fallback={<Modal title="打开下载计划" onClose={() => setRestored(undefined)}>
       <p className="detail-text" role="status">正在打开下载计划…</p>
     </Modal>}>
-      <DownloadPreview key={revision} draft={draft} defaultDestination={editorContext.defaultDestination}
+      <DownloadPreview key={revision} draft={draft} context={editorContext}
         onOpenLibraryTask={onOpenLibraryTask}
         restored={{ filename, transcription: editorContext.transcription, editing: Boolean(editing), onEdit: startEditing }}
         onAdjustAudio={excluded => startEditing(excluded, 'audio')}

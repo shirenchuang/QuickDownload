@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ReactNode, Ref } from 'react'
 import { open } from '@tauri-apps/plugin-dialog'
-import type { BatchMergeRequest, ClipRange, DownloadOptions, DownloadStorage, EnqueuePreferences, HlsSection, LinkTime, MediaItem, PlannedVideoAudio, QualityBasis, Settings, SourceCover, SubtitleChoice } from './api'
+import type { BatchMergeRequest, ClipRange, DownloadOptions, DownloadStorage, EnqueuePreferences, HlsSection, LinkTime, MediaItem, PlannedVideoAudio, QualityBasis, Settings, SourceCover, SubtitleChoice, Task } from './api'
 import { api, mediaIdentity, message, rateLimitedUntil } from './api'
 import { AdvancedOptionsPanel } from './AdvancedOptions'
 import { advancedDefaults, advancedOptionsForTarget, chapterSidecarFormats, thumbnailFormats, thumbnailSelections, writesAdvancedSidecars } from './advanced'
@@ -138,6 +138,7 @@ type Props = {
   onDraftSubmitted?: (items: MediaItem[], editor: DownloadDraftEditor) => Promise<void>
   onVideoPassword?: (item: MediaItem) => void
   onOpenLibraryTask?: (id: string) => void
+  libraryTasks?: Task[]
   analyzing: boolean
   enqueueing: boolean
   defaultDestination: string
@@ -156,7 +157,7 @@ type Props = {
 }
 
 export type DownloadEditorContext = Pick<Props, 'defaultDestination' | 'folderBy' | 'presets' |
-  'onPresetsChanged' | 'transcription' | 'onTranscriptionInstalled' | 'aria2Available' | 'aria2InstallState'>
+  'onPresetsChanged' | 'transcription' | 'onTranscriptionInstalled' | 'aria2Available' | 'aria2InstallState' | 'libraryTasks'>
 
 type PlanEdit = {
   draft: EnqueueDraft
@@ -212,7 +213,7 @@ function removalFields(options?: DownloadOptions): ClipDraft[] {
 
 function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked, analyzing, enqueueing, defaultDestination, folderBy, onEnqueue, onOptionsChange,
   transcription, aria2Available, aria2InstallState, onTranscriptionInstalled, recovery, initialPreset, presets, onPresetsChanged, quickRequested, onQuickHandled, planEdit,
-  restoredDraft, onDraftChange, onDraftSubmitted, onVideoPassword, onOpenLibraryTask }: PreparedProps) {
+  restoredDraft, onDraftChange, onDraftSubmitted, onVideoPassword, onOpenLibraryTask, libraryTasks }: PreparedProps) {
   const durationHintId = useId()
   const downloadChoiceId = useId()
   const [moreSettingsOpen, setMoreSettingsOpen] = useState(Boolean(recovery || (planEdit && !planEdit.fromHistory)))
@@ -1475,7 +1476,8 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
         </div>}
       </div>
       {preview && <Suspense fallback={<p className="field-hint" role="status">正在打开下载计划…</p>}>
-        <DownloadPreview draft={preview} onReorder={changePreviewOrder} defaultDestination={defaultDestination}
+        <DownloadPreview draft={preview} onReorder={changePreviewOrder}
+          context={{ defaultDestination, libraryTasks, transcription, onTranscriptionInstalled }}
           onOpenLibraryTask={onOpenLibraryTask}
           onAdjustAudio={excluded => {
             if (excluded?.size) setUnchecked(previous => new Set([...previous, ...excluded]))

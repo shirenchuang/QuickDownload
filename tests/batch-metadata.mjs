@@ -41,6 +41,7 @@ test('other downloads include verified aliases and exclude ambiguous sources or 
   assert.deepEqual(indexCompletedDownloads(stable)(tasks[2]).map(task => task.id), ['subtitle', 'original'])
   assert.deepEqual(completed({ ...original, id: 'in-queue', status: 'waiting' }).map(task => task.id),
     ['subtitle', 'audio', 'original'])
+  assert.deepEqual(completed({ item }).map(task => task.id), ['subtitle', 'audio', 'original'])
   const playlist = 'https://example.com/playlist'
   const indexed = candidate('playlist-work', { url: playlist, playlistIndex: 2, archiveKeys: [] })
   const collection = [
