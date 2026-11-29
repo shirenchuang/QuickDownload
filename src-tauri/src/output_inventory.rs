@@ -84,6 +84,8 @@ pub(crate) struct OutputFile {
     transcription_origin: Option<TranscriptionOrigin>,
     #[serde(skip_serializing_if = "Option::is_none")]
     translation_source: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    bilingual_translation: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     review: Option<ReviewKind>,
 }
@@ -574,6 +576,8 @@ pub fn inventory(task: &Task) -> Result<Inventory, String> {
                 source_track: !transcription && source_track_kind(task, &name).is_some(),
                 transcription,
                 transcription_origin,
+                bilingual_translation: translation_source.is_some()
+                    && task.bilingual_subtitle_translations.contains(&name),
                 translation_source,
                 name,
                 bytes: metadata.len(),
@@ -654,10 +658,11 @@ pub(crate) fn is_transcribed_mkv(task: &Task, name: &str) -> bool {
         && task.transcription_files.iter().any(|file| file == name)
 }
 
-pub(crate) fn untranslated_subtitles(task: &Task) -> Result<Vec<String>, String> {
+pub(crate) fn untranslated_subtitles(task: &Task, bilingual: bool) -> Result<Vec<String>, String> {
     let files = inventory(task)?.files;
     let existing: std::collections::HashSet<&str> = files
         .iter()
+        .filter(|file| file.bilingual_translation == bilingual)
         .filter_map(|file| file.translation_source.as_deref())
         .collect();
     Ok(files
@@ -672,12 +677,16 @@ pub(crate) fn untranslated_subtitles(task: &Task) -> Result<Vec<String>, String>
         .collect())
 }
 
-pub(crate) fn available_subtitle_translation(task: &Task, source: &str) -> Option<PathBuf> {
+pub(crate) fn available_subtitle_translation(
+    task: &Task,
+    source: &str,
+    bilingual: bool,
+) -> Option<PathBuf> {
     let location = Location::of(task).ok()?;
     task.subtitle_translations
         .iter()
         .find_map(|(name, original)| {
-            (source == original)
+            (source == original && task.bilingual_subtitle_translations.contains(name) == bilingual)
                 .then(|| location.file(name))
                 .flatten()
                 .map(|(path, _)| path)

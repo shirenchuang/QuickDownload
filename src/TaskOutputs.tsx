@@ -96,11 +96,12 @@ function FileRow({ file, disabled, showTime, showPrimary, onLocate, onReview, on
   const extension = file.kind === 'subtitle' || file.kind === 'audio' ? extensionOf(file.name) : undefined
   const review = file.review && reviews[file.review]
   const filename = file.name.slice(file.name.lastIndexOf('/') + 1)
+  const translationLabel = file.bilingualTranslation ? '双语译文' : '简体中文译文'
   return <li className="output-file">
     <span className="output-file-icon"><Icon name={icon} /></span>
     <div className="output-file-info">
       <strong title={file.name}>{filename}</strong>
-      <small>{(file.translationSource ? '简体中文译文' : transcriptionLabel(file)) ?? (file.editingSource ? '转换前媒体' : file.sourceTrack ?
+      <small>{(file.translationSource ? translationLabel : transcriptionLabel(file)) ?? (file.editingSource ? '转换前媒体' : file.sourceTrack ?
         (file.kind === 'audio' ? '原始音轨' : '原始画面轨') : label)}{extension && ' · ' + extension} · {formatSize(file.bytes)}
         {file.videoAudioTracks !== undefined && <> · <span className={file.videoAudioTracks === 0 ? 'task-audio-warning' : undefined}>
           {file.videoAudioTracks === 0 ? '无音轨' : `${file.videoAudioTracks} 条音轨`}
@@ -246,7 +247,7 @@ function ReviewContents({ taskId, item, file, onBack, locked, transcription, onT
     </>}
     {result?.kind === 'subtitle' && <>
       {file.translationSource && <p className="detail-text output-transcription-source" title={file.translationSource}>
-        原字幕 · {file.translationSource}
+        {file.bilingualTranslation && '双语译文 · '}原字幕 · {file.translationSource}
       </p>}
       {origin && <p className="detail-text output-transcription-source" title={origin.name}>
         原文件 · {origin.name}{!origin.verified && ' · 已变更或暂不可用'}

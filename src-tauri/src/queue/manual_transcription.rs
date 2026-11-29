@@ -34,6 +34,8 @@ pub(crate) enum Work {
     },
     Translation {
         skip_existing: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        bilingual: bool,
     },
 }
 
@@ -409,8 +411,9 @@ impl Queue {
                         .transcription_sources
                         .get(&relative)
                         .is_some_and(|source| source.name == *name),
-                    Work::Translation { .. } => {
+                    Work::Translation { bilingual, .. } => {
                         task.subtitle_translations.get(&relative) == Some(name)
+                            && task.bilingual_subtitle_translations.contains(&relative) == bilingual
                     }
                 };
                 if registered {
@@ -581,6 +584,7 @@ mod tests {
                     translation_id,
                     Work::Translation {
                         skip_existing: true,
+                        bilingual: false,
                     },
                     vec![source],
                     &HashMap::new(),
@@ -600,6 +604,7 @@ mod tests {
                 &caption,
                 stamp,
                 translated_text,
+                false,
                 Some(translation_id),
             )
             .unwrap();

@@ -9,7 +9,7 @@ import './batch-media.css'
 
 type Work =
   | { kind: 'transcription'; output: BatchTranscriptionOutput }
-  | { kind: 'translation'; skipExisting: boolean }
+  | { kind: 'translation'; skipExisting: boolean; bilingual: boolean }
 
 type Job = {
   id: string
@@ -28,7 +28,7 @@ function jobName(sources: BatchMediaSource[]) {
 type Background = {
   active: boolean
   start: (sources: BatchMediaSource[], output: BatchTranscriptionOutput) => void
-  translate: (sources: HistorySubtitle[], skipExisting: boolean) => void
+  translate: (sources: HistorySubtitle[], skipExisting: boolean, bilingual: boolean) => void
   show: () => void
   showAutomatic: (id: string) => void
   jobs: Job[]
@@ -115,8 +115,8 @@ export function BackgroundTranscriptionProvider({ children, tasks, onOpenOutput 
     launch(sources, { kind: 'transcription', output })
   }
 
-  function translate(sources: HistorySubtitle[], skipExisting: boolean) {
-    launch(sources, { kind: 'translation', skipExisting })
+  function translate(sources: HistorySubtitle[], skipExisting: boolean, bilingual: boolean) {
+    launch(sources, { kind: 'translation', skipExisting, bilingual })
   }
 
   function launch(sources: BatchMediaSource[], work: Work) {
@@ -125,7 +125,7 @@ export function BackgroundTranscriptionProvider({ children, tasks, onOpenOutput 
       state: 'starting', versionsInHistory: work.kind === 'transcription', error: null }
     track(job, update => work.kind === 'transcription' ? api.transcribeHistoryBatch(sources, work.output, id, update) :
       api.translateHistorySubtitles(sources.filter((source): source is HistorySubtitle => 'taskId' in source),
-        work.skipExisting, id, update))
+        work.skipExisting, work.bilingual, id, update))
   }
 
   function track(job: Job, run: (update: (progress: BatchTranscriptionProgress) => void) => Promise<unknown>) {

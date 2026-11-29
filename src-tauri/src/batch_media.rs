@@ -61,11 +61,15 @@ pub(crate) fn discover_from(
     discover_named(queue, ids, media, "可用的音视频主成品")
 }
 
-pub(crate) fn discover_subtitles(queue: &Queue, ids: Vec<String>) -> Result<Discovery, String> {
+pub(crate) fn discover_subtitles(
+    queue: &Queue,
+    ids: Vec<String>,
+    bilingual: bool,
+) -> Result<Discovery, String> {
     discover_named(
         queue,
         ids,
-        |task| output_inventory::untranslated_subtitles(task).map(|names| (names, false)),
+        |task| output_inventory::untranslated_subtitles(task, bilingual).map(|names| (names, false)),
         "可翻译的未处理字幕",
     )
 }
