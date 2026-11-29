@@ -315,20 +315,21 @@ export function App() {
 
   const hasPreparedItems = items.length > 0
   const showDownloadOptions = view === 'queue' && hasPreparedItems && !optionsCollapsed && !recoveryTask
+  const hasSingleLink = desktop && linksInText(link).length === 1
   const parsingCount = retryingLinks.length || analysisInputs.length
   const intakeUrl = safeWebUrl(analysisInputs.length === 1 ? analysisInputs[0] : null)
   const intakeHost = intakeUrl ? new URL(intakeUrl).host.replace(/^www\./i, '') : undefined
   const preparedCount = items.filter(item => !submittedItems.current.has(mediaIdentity(item))).length
   const completedIntake = intakeCompletion?.revision === analysisRevision.current ? intakeCompletion : undefined
   useEffect(() => {
-    if (!showDownloadOptions || quickRequested || restoredDraft) return
+    if (!showDownloadOptions || quickRequested || enqueueing || restoredDraft) return
     const options = document.getElementById('download-options')
     const active = document.activeElement
     if (options && (active === document.body || active === optionsToggleRef.current || active?.closest('.intake'))) {
       options.focus({ preventScroll: true })
       if (window.matchMedia('(max-width: 730px)').matches) options.scrollIntoView({ block: 'start' })
     }
-  }, [showDownloadOptions, preparedRevision, quickRequested, restoredDraft])
+  }, [showDownloadOptions, preparedRevision, quickRequested, enqueueing, restoredDraft])
 
   function notify(text: string, error = false) {
     window.clearTimeout(toastTimer.current)
@@ -530,7 +531,7 @@ export function App() {
         const needsReview = result.items.length !== 1 || Boolean(result.playlists?.length || result.failures?.length) ||
           Boolean(defaultPreset?.options.recordLive && defaultPreset.options.liveLimitSeconds) ||
           result.warnings.length > 0 || item.isFlat || ['is_live', 'is_upcoming', 'post_live'].includes(item.liveStatus ?? '')
-        if (needsReview) notify('请在下载选项中核对条目和预设后加入队列。')
+        if (needsReview) notify('请在下载选项中确认要保存的内容。')
         else setQuickRequested(true)
       }
     } catch (failure) {
@@ -830,7 +831,7 @@ export function App() {
   }
 
   function processLink(quick = false) {
-    if (!desktop || analyzing || enqueueing || (quick && (!defaultPreset || !snapshot))) return
+    if (!desktop || analyzing || enqueueing || (quick && !snapshot)) return
     const urls = linksInText(link)
     if (!urls.length) {
       setLinkError('请粘贴视频或播放列表的链接，也可以粘贴带链接的分享文字。')
@@ -853,6 +854,7 @@ export function App() {
   async function enqueue(selected: MediaItem[], options: DownloadOptions, preferences?: EnqueuePreferences, allowDuplicate?: true) {
     const revision = analysisRevision.current
     const navigationAtSubmit = navigationRevision.current
+    const revealQueue = !quickRequested || view === 'queue'
     const selectedKeys = selected.map(mediaIdentity)
     const processed = new Set([...submittedItems.current, ...selectedKeys])
     const inboxIds = new Set<number>()
@@ -873,7 +875,7 @@ export function App() {
     setDuplicateError('')
     try {
       const result = await api.enqueue(selected, options, { ...preferences, allowDuplicate })
-      if (navigationRevision.current === navigationAtSubmit) {
+      if (revealQueue && navigationRevision.current === navigationAtSubmit) {
         setView('queue')
         setFilter('all')
         setQueueQuery('')
@@ -1486,16 +1488,16 @@ export function App() {
               </div>}
               <div className="intake-footer">
                 <div className="intake-actions">
+                  {hasSingleLink && <button className="batch-link" type="button"
+                    disabled={!snapshot || analyzing || enqueueing}
+                    title={defaultPreset ? '使用「' + defaultPreset.name + '」下载' : '使用推荐设置下载视频或音频，分轨时自动合并'}
+                    onClick={() => processLink(true)}><Icon name="tray" />快速下载</button>}
                   <button className="batch-link" type="button" disabled={!desktop || analyzing || enqueueing} title={shortcut + 'Shift+L'} aria-keyshortcuts="Meta+Shift+L Control+Shift+L" onClick={() => openBatch()}><Icon name="batch" />批量添加</button>
                   <button className="batch-link" type="button" disabled={!desktop || analyzing || enqueueing} onClick={() => setSourceSearchOpen(true)}><Icon name="search" />站内搜索</button>
                   <button className="batch-link" type="button" disabled={!desktop || externalBusy} onClick={() => {
                     const urls = linksInText(link)
                     setExtractorCatalog({ url: urls.length === 1 ? urls[0] : undefined })
                   }}><Icon name="link" />网站支持</button>
-                  {defaultPreset && <button className="batch-link" type="button"
-                    disabled={!desktop || !snapshot || !link.trim() || analyzing || enqueueing}
-                    title={'使用「' + defaultPreset.name + '」下载输入框中的链接'}
-                    onClick={() => processLink(true)}><Icon name="tray" />快速下载</button>}
                 </div>
                 {defaultPreset && <p className="intake-default-preset">默认下载方案 <strong>{defaultPreset.name}</strong></p>}
               </div>

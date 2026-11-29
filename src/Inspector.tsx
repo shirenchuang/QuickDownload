@@ -914,9 +914,14 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
     // Consume the request before enqueueing so a render or retry cannot repeat it.
     handledQuick.current = true
     onQuickHandled?.()
+    if (choosingVideo && (videoSummary.silent || needsSilentFallback)) {
+      setError(videoSummary.silent
+        ? '来源只有无声视频，请确认是否仍要保存画面。'
+        : '当前画质没有可用声音，请选择有声画质或确认保存画面。')
+      return
+    }
     const draft = prepareDraft()
-    if (draft && choosingVideo && (videoSummary.silent || needsSilentFallback)) setError('此视频将以无声形式保存，请确认后下载。')
-    else if (draft) void submit(draft)
+    if (draft) void submit(draft)
     else if (!canEnqueue) setError('请核对下载内容和画质，或展开更多设置。')
   })
 
