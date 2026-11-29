@@ -803,6 +803,8 @@ export const api = {
   readDownloadDraft: () => invoke<string | null>('read_download_draft'),
   storeDownloadDraft: (payload: string | null) => invoke<void>('store_download_draft', { payload }),
   listParkedDownloadDrafts: () => invoke<ParkedDownloadDraft[]>('list_parked_download_drafts'),
+  removeParkedDownloadDrafts: (ids: number[]) =>
+    invoke<{ removed: number; parked: ParkedDownloadDraft[] }>('remove_parked_download_drafts', { ids }),
   switchDownloadDraft: (target: number | null, current: string | null) =>
     invoke<{ active: string | null; parked: ParkedDownloadDraft[] }>('switch_download_draft', { target, current }),
   enqueue: (items: MediaItem[], options: DownloadOptions, preferences?: EnqueuePreferences & { allowDuplicate?: true }) =>

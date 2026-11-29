@@ -31,6 +31,7 @@ import { SourceSearch } from './SourceSearch'
 import { TaskFiles } from './TaskFiles'
 import { TaskOutputs } from './TaskOutputs'
 import { TaskPages } from './TaskPages'
+import { ParkedDraftDialog } from './ParkedDraftDialog'
 import { TranscriptionPage } from './TranscriptionPage'
 import { belongsToSubscription, canMoveTask, canRestartTask } from './task-origin'
 import type { SubscriptionTaskView } from './task-origin'
@@ -185,7 +186,7 @@ export function App() {
   const toastTimer = useRef<number | undefined>(undefined)
   const desktop = isTauri()
   const { saved: savedDownloadDraft, parked: parkedDrafts, save: saveDownloadDraft, error: draftError,
-    cancelScheduledRetries, switchTo: switchDownloadDraft } = useDownloadDraft(desktop)
+    cancelScheduledRetries, switchTo: switchDownloadDraft, removeParked: removeParkedDrafts } = useDownloadDraft(desktop)
   const hasSnapshot = snapshot !== null
   const shortcut = /Mac/i.test(navigator.platform) ? '⌘' : 'Ctrl+'
 
@@ -1691,19 +1692,9 @@ export function App() {
           }
         }} />
     </Suspense>}
-    {draftLibraryOpen && <Modal title="暂存的下载草稿" closeDisabled={switchingDraft} onClose={() => setDraftLibraryOpen(false)}>
-      <TaskPages tasks={parkedDrafts} listTag="ol" label="暂存草稿" listClassName="parked-drafts" empty="暂无暂存草稿。"
-        renderTask={draft => <li key={draft.id}>
-          <span>
-            <strong>{draft.title}</strong>
-            <small>{[draft.items ? `${draft.items} 项待入队` : '', draft.failures ? `${draft.failures} 条待重试` : '',
-              draft.playlists ? `${draft.playlists} 个合集` : '', displaySchedule(draft.parkedAt)].filter(Boolean).join(' · ')}</small>
-          </span>
-          <button type="button" className="secondary-button" aria-label={'恢复 ' + draft.title} disabled={externalBusy}
-            onClick={() => void resumeParkedDraft(draft.id)}>{switchingDraft ? '正在切换…' : '恢复'}</button>
-        </li>} />
-      {switchDraftError && <p className="dialog-error" role="alert">{switchDraftError}</p>}
-    </Modal>}
+    {draftLibraryOpen && <ParkedDraftDialog drafts={parkedDrafts} disabled={externalBusy}
+      restoring={switchingDraft} restoreError={switchDraftError} onRestore={id => void resumeParkedDraft(id)}
+      onRemove={removeParkedDrafts} onClose={() => setDraftLibraryOpen(false)} />}
     {inboxDialog && <Suspense fallback={<p className="sr-only" role="status">正在打开收件箱…</p>}>
       <ExternalLinkDialog initial={inboxDialog} disabled={externalBusy} onRemove={dismissExternalLinks} onImported={refresh}
         switchingDraft={switchingDraft} draftError={switchDraftError}

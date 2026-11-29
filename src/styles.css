@@ -616,6 +616,13 @@ dialog::backdrop { background: #25213b59; }
 :is(.duplicate-downloads, .parked-drafts) :is(strong, small) { display: block; }
 :is(.duplicate-downloads, .parked-drafts) small { color: var(--muted); }
 :is(.duplicate-downloads, .parked-drafts) button { flex: none; }
+.parked-draft-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+.parked-draft-toolbar .task-search { flex: 1 1 160px; }
+.parked-draft-selection { justify-content: space-between; color: var(--muted); font-size: 12px; }
+.parked-draft-choice { display: flex; align-items: center; gap: 8px; width: 100%; cursor: pointer; }
+.parked-draft-choice span { min-width: 0; overflow-wrap: anywhere; }
+.parked-draft-choice input { flex: none; accent-color: var(--accent); }
+.parked-draft-confirm { margin: 0; font-size: 14px; color: var(--amber); }
 .detail-name { margin-bottom: 5px; font-weight: 680; overflow-wrap: anywhere; }
 .diagnostic-recovery { margin-top: 6px; color: var(--muted); font-size: 12px; }
 .diagnostic-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-top: 8px; }

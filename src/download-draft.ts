@@ -129,6 +129,13 @@ export function useDownloadDraft(enabled: boolean) {
     }
   }, [])
 
+  async function removeParked(ids: number[]) {
+    switchRevision.current++
+    const result = await api.removeParkedDownloadDrafts(ids)
+    setParked(result.parked)
+    return result.removed
+  }
+
   useEffect(() => {
     if (!enabled) return
     let active = true
@@ -162,5 +169,5 @@ export function useDownloadDraft(enabled: boolean) {
     }
   }, [save])
 
-  return { saved, parked, save, error, cancelScheduledRetries, switchTo }
+  return { saved, parked, save, error, cancelScheduledRetries, switchTo, removeParked }
 }
