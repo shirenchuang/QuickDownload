@@ -70,30 +70,40 @@ export default function HistoryDelivery({ tasks, batch, onClose }: {
     setFilesChecked(deliveryFileKeys(preview.groups, choice))
   }
 
-  async function inspect(keepSelection = false) {
+  function changeFileSelection(keys: readonly string[], checked: boolean) {
+    setFileChoice('manual')
+    setFilesChecked(previous => {
+      const next = new Set(previous)
+      for (const key of keys) {
+        if (checked) next.add(key)
+        else next.delete(key)
+      }
+      return next
+    })
+  }
+
+  async function inspect(rechecking = false) {
     if (!selectedIds.length || busy) return
     setLoading(true)
-    setNeedsRecheck(keepSelection)
+    setNeedsRecheck(rechecking)
     setError('')
     setSaveError('')
     setStatus('')
     try {
       const result = await api.prepareHistoryDelivery(selectedIds, batch?.id)
       setPreview(result)
-      if (keepSelection && fileChoice === 'manual') {
+      if (fileChoice === 'manual') {
         const available = deliveryFileKeys(result.groups, 'all')
         setFilesChecked(previous => new Set([...previous].filter(key => available.has(key))))
         setStatus('已重新核对成品并保留仍可用的勾选。可按需加入新找到的文件。')
       } else {
-        const choice = fileChoice === 'manual' ? 'common' : fileChoice
-        setFileChoice(choice)
-        setFilesChecked(deliveryFileKeys(result.groups, choice))
-        if (keepSelection) setStatus('已重新核对成品并按所选内容更新文件。')
+        setFilesChecked(deliveryFileKeys(result.groups, fileChoice))
+        if (rechecking) setStatus('已重新核对成品并按所选内容更新文件。')
       }
-      if (!keepSelection) setFileQuery('')
+      if (!rechecking) setFileQuery('')
       setNeedsRecheck(false)
     } catch (failure) {
-      if (keepSelection) setSaveError(message(failure))
+      if (rechecking) setSaveError(message(failure))
       else setError(message(failure))
     } finally {
       setLoading(false)
@@ -255,26 +265,25 @@ export default function HistoryDelivery({ tasks, batch, onClose }: {
             onClick={() => { setFileChoice('manual'); setFilesChecked(new Set()) }}>清空选择</button>
         </div>
         <TaskPages key={search} tasks={visibleGroups} label="按任务查看成品" listClassName="delivery-groups"
-          empty={search ? '没有找到匹配的文件。' : '当前没有可打包的成品。'} renderTask={group =>
-          <details className="delivery-group" key={group.taskId} open={Boolean(search) || group === visibleGroups[0]}>
-          <summary><strong>{group.title}</strong><span>{group.files.filter(file => filesChecked.has(deliveryFileKey(group.taskId, file.name))).length} / {group.files.length}</span></summary>
-          <ul className="batch-media-list" aria-label={group.title + '的成品'}>{group.files.map(file => {
-            const key = deliveryFileKey(group.taskId, file.name)
-            return <li key={key}><label>
-              <input type="checkbox" checked={filesChecked.has(key)} disabled={busy} onChange={event => {
-                const checked = event.currentTarget.checked
-                setFileChoice('manual')
-                setFilesChecked(previous => {
-                  const next = new Set(previous)
-                  if (checked) next.add(key)
-                  else next.delete(key)
-                  return next
-                })
-              }} />
-              <span><strong>{file.name}</strong><small>{fileLabel(file)} · {formatSize(file.bytes)}</small></span>
-            </label></li>
-          })}</ul>
-        </details>} />
+          empty={search ? '没有找到匹配的文件。' : '当前没有可打包的成品。'} renderTask={group => {
+            const keys = group.files.map(file => deliveryFileKey(group.taskId, file.name))
+            const checkedCount = keys.filter(key => filesChecked.has(key)).length
+            const allChecked = keys.length === checkedCount
+            const groupAction = (allChecked ? '取消勾选' : '勾选') + `这组的 ${keys.length} 个文件`
+            return <details className="delivery-group" key={group.taskId} open={Boolean(search) || group === visibleGroups[0]}>
+              <summary><strong>{group.title}</strong><span>{checkedCount} / {keys.length}</span></summary>
+              {keys.length > 1 && <button type="button" className="media-link-button delivery-group-toggle" disabled={busy}
+                aria-label={groupAction + ' · ' + group.title} onClick={() => changeFileSelection(keys, !allChecked)}>{groupAction}</button>}
+              <ul className="batch-media-list" aria-label={group.title + '的成品'}>{group.files.map((file, index) => {
+                const key = keys[index]
+                return <li key={key}><label>
+                  <input type="checkbox" checked={filesChecked.has(key)} disabled={busy}
+                    onChange={event => changeFileSelection([key], event.currentTarget.checked)} />
+                  <span><strong>{file.name}</strong><small>{fileLabel(file)} · {formatSize(file.bytes)}</small></span>
+                </label></li>
+              })}</ul>
+            </details>
+          }} />
         {preview.groups.length > 0 && <>
           <p className="field-hint">ZIP 按任务分文件夹，附 CSV 成品清单和 SHA-256 校验清单。</p>
           <label className="checkline"><input type="checkbox" disabled={busy} checked={includeLinks}

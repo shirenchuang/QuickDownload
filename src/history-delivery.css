@@ -13,6 +13,7 @@
 .delivery-group { border-top: 1px solid var(--line); }
 .delivery-group summary { padding: 8px 3px; font-size: 12px; cursor: pointer; overflow-wrap: anywhere; }
 .delivery-group summary > span { margin-left: 8px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.delivery-group-toggle { margin-bottom: 4px; }
 .delivery-group .batch-media-list { margin-top: 0; }
 .delivery-warnings { margin-bottom: 9px; }
 .delivery-warnings li { overflow-wrap: anywhere; }
