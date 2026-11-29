@@ -102,6 +102,10 @@ def smoke_media_files(root: Path, port: int, ffmpeg_program="ffmpeg") -> None:
             'bandwidth="100000" codecs="mp4a.40.2"><BaseURL>geometry-audio.m4a</BaseURL>'
             '</Representation></AdaptationSet></Period></MPD>\n', encoding="utf-8",
         )
+    probe_manifest = (root / "geometry-choices.mpd").read_text(encoding="utf-8")
+    (root / "geometry-probe.mpd").write_text(
+        probe_manifest.replace(">geometry-over.mp4<", ">geometry-unavailable.mp4<"), encoding="utf-8",
+    )
     for stream, disable in (("video", "-an"), ("audio", "-vn")):
         ffmpeg("-i", "fixture.mp4", disable, "-c", "copy",
                "-f", "hls", "-hls_playlist_type", "vod", "-hls_time", "2", f"{stream}.m3u8")

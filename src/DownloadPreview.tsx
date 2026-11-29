@@ -32,7 +32,7 @@ import { TaskOutputs } from './TaskOutputs'
 import { taskDownloadSpec } from './task-download-summary'
 import { indexCompletedDownloads } from './task-origin'
 import type { DownloadEditorContext } from './Inspector'
-import { trackDimensions, videoAudioLabels, videoAudioSummary } from './plan-media'
+import { planFormatCheckLabels, trackDimensions, videoAudioLabels, videoAudioSummary } from './plan-media'
 import './download-preview.css'
 
 export type EnqueueDraft = { items: MediaItem[]; options: DownloadOptions; preferences: EnqueuePreferences; orderLabel?: string }
@@ -109,6 +109,7 @@ function PlannedFiles({ row }: { row: SimulatedPlanRow }) {
   const audio = videoAudioSummary(row.videoAudio)
   const showFileAudio = (row.videoAudio?.length ?? 0) > 1
   return <div className="download-plan-files">
+    {row.formatCheck && <p>{planFormatCheckLabels[row.formatCheck]}</p>}
     {audio && <p className="download-plan-audio" data-no-audio={row.videoAudio?.includes('silent')}>
       <Icon name="audio" tiny />{audio}
     </p>}
@@ -493,6 +494,7 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
     const item = draft.items[positions.get(row.key) ?? -1]
     const tracks = detail?.tracks?.length ? detail.tracks.map(trackDescription) :
       detail?.formatIds.length ? ['格式 ID ' + detail.formatIds.join(' + ')] : []
+    if (detail?.formatCheck) tracks.unshift(planFormatCheckLabels[detail.formatCheck])
     const audio = videoAudioSummary(detail?.videoAudio)
     if (audio) tracks.unshift(audio)
     if (detail?.videoAudio && detail.videoAudio.length > 1) {

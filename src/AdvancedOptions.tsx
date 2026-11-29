@@ -130,7 +130,9 @@ export function AdvancedOptionsPanel({ value: input, onChange, target, disabled,
         <Toggle checked={active.preferFreeFormats} onChange={next => set('preferFreeFormats', next)}>优先开放格式</Toggle>
         <Choice label="格式可用性检查" defaultLabel="引擎默认" choices={formatCheckModes}
           value={active.formatCheck ?? null} onChange={next => onChange({ ...value, checkFormats: false, formatCheck: next })} />
-        {active.formatCheck === 'all' && <p className="expert-note">全部检查会在下载前向各格式发出请求，可能延长准备时间。</p>}
+        {(active.formatCheck === 'selected' || active.formatCheck === 'all') && <p className="expert-note">
+          核对下载计划时会先试读轨道。{active.formatCheck === 'all' && '检查全部候选会增加请求和等待时间。'}
+        </p>}
         <Choice label="媒体兼容性检查" defaultLabel="自动修复常见问题" choices={mediaFixupModes}
           value={active.mediaFixup ?? null} onChange={next => set('mediaFixup', next)} />
         {active.mediaFixup === 'warn' && <p className="expert-note">发现画面比例、容器或时间戳问题时，在「成品文件」中显示提示。</p>}
