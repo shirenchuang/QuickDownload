@@ -6033,6 +6033,12 @@ fn soft_subtitle_mp4_and_legacy_copy_keep_captions_and_originals() {
             assert_eq!(subtitle.language.as_deref(), Some("zho"));
             assert!(subtitle.default);
             assert_eq!(captions_in(&new).trim(), caption.trim());
+            let preview = crate::subtitle_export::preview(&new, subtitle.index, ffmpeg, ffprobe)
+                .await
+                .unwrap();
+            let preview = serde_json::to_value(preview).unwrap();
+            assert_eq!(preview["cues"][0]["startMillis"], 120);
+            assert_eq!(preview["cues"][1]["text"], "中文字幕第二行");
             assert_eq!(fs::read(&source).unwrap(), source_bytes);
             if recode {
                 continue;

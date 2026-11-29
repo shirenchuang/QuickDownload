@@ -5,6 +5,8 @@
 .embedded-track-controls, .embedded-track-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: end; }
 .embedded-track-controls label:not(.checkline) { display: grid; gap: 2px; color: var(--muted); font-size: 11px; }
 .embedded-track-controls .transcription-text-option { flex-basis: 100%; }
+.embedded-subtitle-preview-track { min-width: 0; flex: 1 1 160px; }
+.embedded-subtitle-preview-track select { width: 100%; }
 .embedded-track-controls select {
   min-height: 30px;
   padding-inline: 6px;

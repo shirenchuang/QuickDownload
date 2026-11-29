@@ -7,6 +7,7 @@ import { formatSize } from './size-limits'
 import { extensionOf } from './subtitle-formats'
 import { Icon, Modal } from './ui'
 import { EmbeddedTrackExport } from './EmbeddedTrackExport'
+import { EmbeddedSubtitlePreview } from './EmbeddedSubtitlePreview'
 import { AddSubtitles } from './AddSubtitles'
 import { ChapterExport } from './ChapterExport'
 import { SourceOutputReview } from './SourceOutputReview'
@@ -64,9 +65,13 @@ function ModifiedTime({ seconds }: { seconds?: number }) {
 function transcriptionLabel(file: OutputFile) {
   if (!file.transcription) return
   if (file.kind === 'subtitle') return extensionOf(file.name) === 'TXT' ? '纯文字稿' : '独立字幕文件'
-  if (/ - 软字幕(?: \(\d+\))*\.(?:mkv|mp4)$/i.test(file.name)) return '软字幕视频 · 播放时可开关字幕'
+  if (isSoftSubtitleVideo(file)) return '软字幕视频 · 播放时可开关字幕'
   if (/ - 硬字幕(?: \(\d+\))?\.mp4$/i.test(file.name)) return '硬字幕视频 · 字幕固定在画面上'
   return '转写视频'
+}
+
+function isSoftSubtitleVideo(file: OutputFile) {
+  return file.transcription === true && file.kind === 'video' && / - 软字幕(?: \(\d+\))*\.(?:mkv|mp4)$/i.test(file.name)
 }
 
 const outputSections = [
@@ -101,6 +106,7 @@ function FileRow({ file, disabled, showTime, showPrimary, onLocate, onReview, on
   const { label, icon } = kinds[file.kind]
   const extension = file.kind === 'subtitle' || file.kind === 'audio' ? extensionOf(file.name) : undefined
   const review = file.review && reviews[file.review]
+  const subtitleVideo = isSoftSubtitleVideo(file)
   const filename = file.name.slice(file.name.lastIndexOf('/') + 1)
   const translationLabel = file.bilingualTranslation ? '双语译文' : '简体中文译文'
   const translationSource = translationOrigin(file)
@@ -121,8 +127,8 @@ function FileRow({ file, disabled, showTime, showPrimary, onLocate, onReview, on
       {file.review === 'media' && <button className="secondary-button output-play-button" type="button"
         aria-label={'播放 ' + file.name} disabled={disabled} onClick={onPlay}><Icon name="play" tiny />播放</button>}
       {review && <button className="secondary-button" type="button"
-        aria-label={review.aria + file.name} disabled={disabled}
-        onClick={event => onReview(event.currentTarget)}>{review.action}</button>}
+        aria-label={(subtitleVideo ? '查看字幕与规格 ' : review.aria) + file.name} disabled={disabled}
+        onClick={event => onReview(event.currentTarget)}>{subtitleVideo ? '字幕与规格' : review.action}</button>}
       <button className="secondary-button" type="button" aria-label={'定位 ' + file.name} disabled={disabled} onClick={onLocate}>
         <Icon name="folder" tiny />定位
       </button>
@@ -206,6 +212,9 @@ function ReviewContents({ taskId, item, file, onBack, locked, transcription, onT
         {result.duration !== null && `时长 ${formatClipTime(result.duration)} · `}
         {audio.length ? `${audio.length} 条音轨` : '无音轨'}
       </p>
+      {subtitles.some(track => track.subtitleExport?.text) && <EmbeddedSubtitlePreview taskId={taskId}
+        name={file.name} tracks={subtitles.filter(track => track.subtitleExport?.text)} locked={locked}
+        expanded={isSoftSubtitleVideo(file)} />}
       <ul className="output-review-tracks" aria-label="成品轨道">
         {result.tracks.map(track => <TrackRow key={track.index} track={track} />)}
       </ul>
