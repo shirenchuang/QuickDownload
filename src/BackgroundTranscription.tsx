@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import { api, message } from './api'
 import type { BatchMediaSource, BatchTranscriptionOutput, BatchTranscriptionProgress, HistorySubtitle, ManualTranscriptionJob, Task } from './api'
 import { historyJobId } from './history-operation'
+import { TaskPages } from './TaskPages'
 import { captionVersionTitles, isAutomaticTranscriptionResumable } from './transcription'
 import type { CaptionVersionsView } from './transcription'
 import { Icon, Modal } from './ui'
@@ -25,8 +26,33 @@ type Job = {
   error: string | null
 }
 
+type JobGroup = 'active' | 'attention' | 'finished'
+type JobFilter = 'all' | JobGroup
+type JobRow = { kind: 'automatic'; task: Task } | { kind: 'manual'; job: Job }
+const jobGroupLabels: Record<JobGroup, string> = { active: '进行中', attention: '待继续', finished: '已完成' }
+const jobGroupPriority: Record<JobGroup, number> = { active: 2, attention: 1, finished: 3 }
+
 function jobName(sources: BatchMediaSource[]) {
   return sources.length === 1 ? sources[0].name : `${sources.length} 个文件`
+}
+
+function manualGroup(job: Job): JobGroup {
+  if (isActiveTranscriptionJob(job)) return 'active'
+  return job.state === 'finished' ? 'finished' : 'attention'
+}
+
+function automaticGroup(task: Task): JobGroup {
+  if (isAutomaticTranscriptionResumable(task)) return 'attention'
+  return task.automaticTranscription?.kind === 'finished' ? 'finished' : 'active'
+}
+
+function jobGroup(row: JobRow) {
+  return row.kind === 'automatic' ? automaticGroup(row.task) : manualGroup(row.job)
+}
+
+function jobOrder(row: JobRow) {
+  const running = row.kind === 'automatic' ? row.task.automaticTranscription?.kind === 'running' : isActiveTranscriptionJob(row.job)
+  return running ? 0 : jobGroupPriority[jobGroup(row)]
 }
 
 type Background = {
@@ -84,16 +110,17 @@ export function BackgroundTranscriptionProvider({ children, tasks, onOpenOutput,
   const [attempt, setAttempt] = useState<Job>()
   const [open, setOpen] = useState(false)
   const [focus, setFocus] = useState<{ kind: 'automatic' | 'manual'; id: string }>()
+  const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState<JobFilter>('all')
   const [updatingAutomatic, setUpdatingAutomatic] = useState<string>()
   const [automaticError, setAutomaticError] = useState('')
   const [jobError, setJobError] = useState<{ text: string; historyId?: string }>()
   const [choosingLocal, setChoosingLocal] = useState<{ jobId: string; localId: string }>()
   const activeId = useRef<string | undefined>(undefined)
   const refreshNumber = useRef(0)
+  const searchInput = useRef<HTMLInputElement>(null)
   const automatic = tasks.filter(task => task.options.afterDownloadTranscription)
   const runningAutomatic = automatic.find(task => task.automaticTranscription?.kind === 'running')
-  const automaticList = focus?.kind === 'manual' ? [] : focus ? automatic.filter(task => task.id === focus.id) :
-    [...automatic].reverse().sort((left, right) => Number(right === runningAutomatic) - Number(left === runningAutomatic)).slice(0, 12)
   const jobs = useMemo<Job[]>(() => {
     const records = saved.map<Job>(job => ({ ...job, state: job.phase }))
     if (!attempt) return records
@@ -113,7 +140,6 @@ export function BackgroundTranscriptionProvider({ children, tasks, onOpenOutput,
     }
     return index
   }, [jobs])
-  const manualList = focus?.kind === 'automatic' ? [] : focus ? jobs.filter(job => job.id === focus.id) : jobs
   const savedRunning = saved.some(job => job.phase === 'running')
 
   const refresh = useCallback(async () => {
@@ -129,6 +155,7 @@ export function BackgroundTranscriptionProvider({ children, tasks, onOpenOutput,
   }, [])
 
   useEffect(() => { void refresh() }, [refresh])
+  useEffect(() => { if (open && !focus) searchInput.current?.focus() }, [open, focus])
   useEffect(() => {
     if (!open && !savedRunning) return
     const timer = window.setInterval(() => void refresh(), 2000)
@@ -255,7 +282,25 @@ export function BackgroundTranscriptionProvider({ children, tasks, onOpenOutput,
   }
 
   const active = Boolean(runningAutomatic) || jobs.some(isActiveTranscriptionJob)
-  const historyIds = open ? new Set(tasks.filter(task => task.status === 'done').map(task => task.id)) : undefined
+  const history = new Map(open ? tasks.filter(task => task.status === 'done').map(task => [task.id, task.item.title]) : [])
+  const rows: JobRow[] = open ? [
+    ...jobs.map(job => ({ kind: 'manual' as const, job })),
+    ...automatic.map(task => ({ kind: 'automatic' as const, task })).reverse(),
+  ] : []
+  const counts = { active: 0, attention: 0, finished: 0 }
+  const search = query.trim().normalize('NFKC').toLocaleLowerCase()
+  const matchesText = (value?: string) => value?.normalize('NFKC').toLocaleLowerCase().includes(search)
+  const visible = rows.filter(row => {
+    if (focus) return row.kind === focus.kind && (row.kind === 'automatic' ? row.task.id : row.job.id) === focus.id
+    const group = jobGroup(row)
+    counts[group]++
+    if (filter !== 'all' && group !== filter) return false
+    if (!search) return true
+    if (row.kind === 'automatic') return matchesText(row.task.item.title) ||
+      row.task.mediaFiles?.some(matchesText) || row.task.audioFiles?.some(matchesText) || row.task.transcriptionFiles?.some(matchesText)
+    return row.job.sources.some(source => matchesText(source.name) || source.files.some(matchesText) ||
+      ('taskId' in source && matchesText(history.get(source.taskId))))
+  }).sort((left, right) => jobOrder(left) - jobOrder(right))
   function openOutput(id: string, captionView?: CaptionVersionsView) {
     setOpen(false)
     setJobError(undefined)
@@ -275,115 +320,134 @@ export function BackgroundTranscriptionProvider({ children, tasks, onOpenOutput,
   }
   function show() {
     setFocus(undefined)
+    setQuery('')
+    setFilter('all')
     setAutomaticError('')
     setOpen(true)
     void refresh()
   }
+  function renderAutomatic(task: Task) {
+    const state = task.automaticTranscription
+    const progress = task.automaticTranscriptionProgress
+    const running = state?.kind === 'running'
+    return <article className="transcription-job" key={'automatic:' + task.id}>
+      <h3>{task.item.title}</h3>
+      {!state && <p role="status">{task.status === 'done' ? '已下载，等待转写' : '等待下载完成'}</p>}
+      {running && (progress ? <CurrentProgress progress={progress} /> : <p role="status">正在准备转写…</p>)}
+      {state?.kind === 'finished' && <p role="status">转写完成</p>}
+      {state?.kind === 'cancelled' && <p role="status">已停止自动转写</p>}
+      {state?.kind === 'interrupted' && <p role="status">转写已中断</p>}
+      {state?.kind === 'failed' && <p className="dialog-error" role="alert">{state.error}</p>}
+      {!!task.transcriptionFiles?.length && <button type="button" className="secondary-button"
+        aria-label={'查看转写版本 ' + task.item.title} onClick={() => openOutput(task.id, 'transcription')}>查看转写版本</button>}
+      {(!state || running) && <button type="button" className="media-link-button" disabled={Boolean(updatingAutomatic)}
+        onClick={() => void updateAutomatic(task.id, 'stop')}>{running ? '停止转写' : '取消自动转写'}</button>}
+      {isAutomaticTranscriptionResumable(task) && <div className="transcription-job-result">
+        <button type="button" className="secondary-button" disabled={Boolean(updatingAutomatic)}
+          onClick={() => void updateAutomatic(task.id, 'resume')}>{task.status === 'done' ? '继续转写' : '恢复下载后转写'}</button>
+        {task.status === 'done' && task.options.afterDownloadTranscription?.translateToChinese &&
+          <button type="button" className="media-link-button" disabled={Boolean(updatingAutomatic)}
+            onClick={() => void updateAutomatic(task.id, 'original')}>保留原声继续</button>}
+      </div>}
+    </article>
+  }
+
+  function renderManual(job: Job) {
+    const subtitleVideo = job.kind === 'savedSubtitleVideo'
+    const captionView = job.kind === 'translation' ? 'translation' : 'transcription'
+    const viewVersions = '查看' + captionVersionTitles[captionView]
+    const outputs = job.sources.flatMap((source, sourceIndex) => {
+      const taskId = job.versionsInHistory && 'taskId' in source && history.has(source.taskId) ? source.taskId : undefined
+      return source.files.map((name, fileIndex) => ({ name, sourceIndex, fileIndex, taskId }))
+    })
+    const versionTasks = [...new Set(outputs.flatMap(file => file.taskId ? [file.taskId] : []))]
+    const failures = job.sources.filter(source => source.error)
+    const completed = job.sources.filter(source => source.files.length).length
+    const remaining = job.sources.length - completed
+    const progress = job.progress
+    const verb = subtitleVideo ? '生成字幕视频' : job.kind === 'translation' ? '翻译' : '转写'
+    const working = isActiveTranscriptionJob(job)
+    const result = job.state === 'finished' ? '已完成' : job.state === 'stopped' ? '已停止' :
+      job.state === 'interrupted' ? '应用关闭前已中断' : '有文件待处理'
+    return <article className="transcription-job" key={'manual:' + job.id}>
+      <h3>{jobName(job.sources)}</h3>
+      {job.state === 'starting' && <p role="status">正在准备{verb}…</p>}
+      {job.state === 'running' && !progress && <p role="status">正在{verb} · 已保存 {completed} / {job.sources.length} 个文件</p>}
+      {progress && (job.state === 'running' || job.state === 'stopping') &&
+        <CurrentProgress progress={progress} stopping={job.state === 'stopping'} />}
+      {job.state === 'running' && <button type="button" className="media-link-button" onClick={() => void stop(job)}>停止{verb}</button>}
+      {!working && <div className="transcription-job-result">
+        <p role="status">{result} · 已保存 {completed} / {job.sources.length} 个文件{remaining > 0 && ` · 剩余 ${remaining} 个`}</p>
+        {versionTasks.length === 1 && <button type="button" className="secondary-button"
+          onClick={() => openOutput(versionTasks[0], captionView)}>{viewVersions}</button>}
+      </div>}
+      {outputs.length > 0 && <details>
+        <summary>查看生成的文件</summary>
+        <ul>{outputs.map(file => <li key={`${file.sourceIndex}:${file.fileIndex}`}>
+          <span>{file.name}</span>
+          <button type="button" className="media-link-button" aria-label={'定位 ' + file.name}
+            onClick={() => void reveal(job, file.sourceIndex, file.fileIndex)}>定位</button>
+          {versionTasks.length > 1 && file.taskId && <button type="button" className="media-link-button"
+            aria-label={viewVersions + ' ' + file.name} onClick={() => openOutput(file.taskId!, captionView)}>{viewVersions}</button>}
+        </li>)}</ul>
+      </details>}
+      {!working && remaining > 0 && <details open={focus?.kind === 'manual' || undefined}>
+        <summary>查看待处理文件{failures.length > 0 && ` · ${failures.length} 项失败`}</summary>
+        <ul>{job.sources.map((source, index) => source.files.length ? null :
+          <li key={index}>
+            <span>{source.name}{source.error && ` · ${source.error}`}</span>
+            {'localId' in source && <button type="button" className="media-link-button" disabled={Boolean(choosingLocal)}
+              aria-label={'重新选择文件 ' + source.name} onClick={() => void replaceLocal(job.id, source.localId)}>
+              {choosingLocal?.jobId === job.id && choosingLocal.localId === source.localId ? '正在选择…' : '重新选择文件'}
+            </button>}
+            {'taskId' in source && source.error && history.has(source.taskId) &&
+              <button type="button" className="media-link-button" aria-label={'查看原成品 ' + source.name}
+                onClick={() => openOutput(source.taskId)}>查看原成品</button>}
+          </li>)}</ul>
+      </details>}
+      {job.error && !working && <p className="dialog-error" role="alert">{job.error}</p>}
+      {!working && <div className="transcription-job-result">
+        {remaining > 0 && <button type="button" className="secondary-button" disabled={active || Boolean(choosingLocal)}
+          onClick={() => retry(job)}>{subtitleVideo ? '继续生成字幕视频' : `继续${verb}剩余文件`}</button>}
+        {remaining > 0 && job.canKeepOriginalLanguage && <button type="button" className="media-link-button"
+          disabled={active || Boolean(choosingLocal)} onClick={() => retry(job, true)}>保留原声继续</button>}
+        <button type="button" className="media-link-button" title="移除任务记录，保留已生成的文件" disabled={Boolean(choosingLocal)}
+          onClick={() => void remove(job.id)}>移除记录</button>
+      </div>}
+    </article>
+  }
+
   return <BackgroundContext.Provider value={{ active, start, translate, saveSubtitleVideo, show, showAutomatic, showManual, jobs,
     manualByTask, automatic, hasError: !!jobError }}>
     {children}
     {open && <Modal title="转写与翻译任务" className="batch-media-dialog" onClose={() => setOpen(false)} closeDisabled={Boolean(choosingLocal)}>
+      {!focus && rows.length > 0 && <div className="transcription-job-toolbar">
+        <label className="task-search">
+          <Icon name="search" tiny />
+          <input ref={searchInput} type="search" aria-label="搜索标题或文件名" placeholder="搜索标题或文件名"
+            data-autofocus value={query} onChange={event => setQuery(event.currentTarget.value)} />
+        </label>
+        <label>任务状态
+          <select value={filter} onChange={event => setFilter(event.currentTarget.value as JobFilter)}>
+            <option value="all">全部 · {rows.length}</option>
+            {Object.entries(jobGroupLabels).map(([group, label]) => <option key={group} value={group}>
+              {label} · {counts[group as JobGroup]}
+            </option>)}
+          </select>
+        </label>
+      </div>}
       <div className="batch-media-body transcription-jobs">
         {focus && <button type="button" className="media-link-button" onClick={show}>查看全部转写与翻译任务</button>}
-        {manualList.length === 0 && automaticList.length === 0 &&
-          <p className="field-hint">{focus ? '找不到这项任务记录。' : '提交转写或翻译后，可以在这里查看进度和文件。'}</p>}
-        {automaticList.map(task => {
-          const state = task.automaticTranscription
-          const progress = task.automaticTranscriptionProgress
-          const running = state?.kind === 'running'
-          return <article className="transcription-job" key={task.id}>
-            <h3>{task.item.title}</h3>
-            {!state && <p role="status">{task.status === 'done' ? '已下载，等待转写' : '等待下载完成'}</p>}
-            {running && (progress ? <CurrentProgress progress={progress} /> : <p role="status">正在准备转写…</p>)}
-            {state?.kind === 'finished' && <div className="transcription-job-result">
-              <p role="status">转写完成</p>
-              {!!task.transcriptionFiles?.length && <button type="button" className="secondary-button"
-                aria-label={'查看转写版本 ' + task.item.title} onClick={() => openOutput(task.id, 'transcription')}>查看转写版本</button>}
-            </div>}
-            {state?.kind === 'cancelled' && <p role="status">已停止自动转写</p>}
-            {state?.kind === 'interrupted' && <p role="status">转写已中断</p>}
-            {state?.kind === 'failed' && <p className="dialog-error" role="alert">{state.error}</p>}
-            {(!state || running) && <button type="button" className="media-link-button" disabled={Boolean(updatingAutomatic)}
-              onClick={() => void updateAutomatic(task.id, 'stop')}>{running ? '停止转写' : '取消自动转写'}</button>}
-            {isAutomaticTranscriptionResumable(task) && <div className="transcription-job-result">
-              <button type="button" className="secondary-button" disabled={Boolean(updatingAutomatic)}
-                onClick={() => void updateAutomatic(task.id, 'resume')}>{task.status === 'done' ? '继续转写' : '恢复下载后转写'}</button>
-              {task.status === 'done' && task.options.afterDownloadTranscription?.translateToChinese &&
-                <button type="button" className="media-link-button" disabled={Boolean(updatingAutomatic)}
-                  onClick={() => void updateAutomatic(task.id, 'original')}>保留原声继续</button>}
-            </div>}
-          </article>
-        })}
         {automaticError && <p className="dialog-error" role="alert">{automaticError}</p>}
         {focus?.kind !== 'automatic' && jobError && <div className="transcription-job-result">
           <p className="dialog-error" role="alert">{jobError.text}</p>
-          {jobError.historyId && historyIds?.has(jobError.historyId) && <button type="button" className="secondary-button"
+          {jobError.historyId && history.has(jobError.historyId) && <button type="button" className="secondary-button"
             onClick={() => openOutput(jobError.historyId!)}>查看原成品</button>}
         </div>}
-        {manualList.map(job => {
-          const subtitleVideo = job.kind === 'savedSubtitleVideo'
-          const captionView = job.kind === 'translation' ? 'translation' : 'transcription'
-          const viewVersions = '查看' + captionVersionTitles[captionView]
-          const outputs = job.sources.flatMap((source, sourceIndex) => {
-            const taskId = job.versionsInHistory && 'taskId' in source && historyIds?.has(source.taskId) ? source.taskId : undefined
-            return source.files.map((name, fileIndex) => ({ name, sourceIndex, fileIndex, taskId }))
-          })
-          const versionTasks = [...new Set(outputs.flatMap(file => file.taskId ? [file.taskId] : []))]
-          const failures = job.sources.filter(source => source.error)
-          const completed = job.sources.filter(source => source.files.length).length
-          const remaining = job.sources.length - completed
-          const progress = job.progress
-          const verb = subtitleVideo ? '生成字幕视频' : job.kind === 'translation' ? '翻译' : '转写'
-          const working = isActiveTranscriptionJob(job)
-          const result = job.state === 'finished' ? '已完成' : job.state === 'stopped' ? '已停止' :
-            job.state === 'interrupted' ? '应用关闭前已中断' : '有文件待处理'
-          return <article className="transcription-job" key={job.id}>
-            <h3>{jobName(job.sources)}</h3>
-            {job.state === 'starting' && <p role="status">正在准备{verb}…</p>}
-            {job.state === 'running' && !progress && <p role="status">正在{verb} · 已保存 {completed} / {job.sources.length} 个文件</p>}
-            {progress && (job.state === 'running' || job.state === 'stopping') &&
-              <CurrentProgress progress={progress} stopping={job.state === 'stopping'} />}
-            {job.state === 'running' && <button type="button" className="media-link-button" onClick={() => void stop(job)}>停止{verb}</button>}
-            {!working && <div className="transcription-job-result">
-              <p role="status">{result} · 已保存 {completed} / {job.sources.length} 个文件{remaining > 0 && ` · 剩余 ${remaining} 个`}</p>
-              {versionTasks.length === 1 && <button type="button" className="secondary-button"
-                onClick={() => openOutput(versionTasks[0], captionView)}>{viewVersions}</button>}
-            </div>}
-            {outputs.length > 0 && <details>
-              <summary>查看生成的文件</summary>
-              <ul>{outputs.map(file => <li key={`${file.sourceIndex}:${file.fileIndex}`}>
-                <span>{file.name}</span>
-                <button type="button" className="media-link-button" aria-label={'定位 ' + file.name}
-                  onClick={() => void reveal(job, file.sourceIndex, file.fileIndex)}>定位</button>
-                {versionTasks.length > 1 && file.taskId && <button type="button" className="media-link-button"
-                  aria-label={viewVersions + ' ' + file.name} onClick={() => openOutput(file.taskId!, captionView)}>{viewVersions}</button>}
-              </li>)}</ul>
-            </details>}
-            {!working && remaining > 0 && <details open={focus?.kind === 'manual' || undefined}>
-              <summary>查看待处理文件{failures.length > 0 && ` · ${failures.length} 项失败`}</summary>
-              <ul>{job.sources.map((source, index) => source.files.length ? null :
-                <li key={index}>
-                  <span>{source.name}{source.error && ` · ${source.error}`}</span>
-                  {'localId' in source && <button type="button" className="media-link-button" disabled={Boolean(choosingLocal)}
-                    aria-label={'重新选择文件 ' + source.name} onClick={() => void replaceLocal(job.id, source.localId)}>
-                    {choosingLocal?.jobId === job.id && choosingLocal.localId === source.localId ? '正在选择…' : '重新选择文件'}
-                  </button>}
-                  {'taskId' in source && source.error && historyIds?.has(source.taskId) &&
-                    <button type="button" className="media-link-button" aria-label={'查看原成品 ' + source.name}
-                      onClick={() => openOutput(source.taskId)}>查看原成品</button>}
-                </li>)}</ul>
-            </details>}
-            {job.error && !working && <p className="dialog-error" role="alert">{job.error}</p>}
-            {!working && <div className="transcription-job-result">
-              {remaining > 0 && <button type="button" className="secondary-button" disabled={active || Boolean(choosingLocal)}
-                onClick={() => retry(job)}>{subtitleVideo ? '继续生成字幕视频' : `继续${verb}剩余文件`}</button>}
-              {remaining > 0 && job.canKeepOriginalLanguage && <button type="button" className="media-link-button"
-                disabled={active || Boolean(choosingLocal)} onClick={() => retry(job, true)}>保留原声继续</button>}
-              <button type="button" className="media-link-button" title="移除任务记录，保留已生成的文件" disabled={Boolean(choosingLocal)}
-                onClick={() => void remove(job.id)}>移除记录</button>
-            </div>}
-          </article>
-        })}
+        <TaskPages key={focus ? focus.kind + ':' + focus.id : filter + ':' + search} tasks={visible} pageSize={12}
+          label="转写与翻译记录" listClassName="transcription-job-list"
+          empty={focus ? '找不到这项任务记录。' : rows.length ? '没有匹配的任务。' : '提交转写或翻译后，可以在这里查看进度和文件。'}
+          renderTask={row => row.kind === 'automatic' ? renderAutomatic(row.task) : renderManual(row.job)} />
       </div>
     </Modal>}
   </BackgroundContext.Provider>
@@ -401,7 +465,7 @@ export function TranscriptionStatus() {
     `${progress.stage === 'renderCaptions' ? '硬字幕' : subtitleVideo ? '字幕视频' : verb} · ${progress.finished}/${progress.total}${progress.percent == null ? '' : ` · ${progress.percent}%`}` :
     (latest?.state === 'stopping' ? '正在停止' : '正在准备') + (subtitleVideo ? '字幕视频' : verb)) :
     pending ? `等待转写 · ${pending} 项` :
-    hasError || jobs.some(job => job.state === 'failed' || job.state === 'interrupted') ? '转写或翻译待处理' :
+    hasError || automatic.some(isAutomaticTranscriptionResumable) || jobs.some(job => manualGroup(job) === 'attention') ? '转写或翻译待处理' :
       latest?.state === 'finished' ? (subtitleVideo ? '字幕视频' : verb) + '已完成' : '转写与翻译任务'
   return <button className="media-link-button transcription-status" type="button" aria-haspopup="dialog" onClick={show}>
     <Icon name="subs" tiny />{label}
