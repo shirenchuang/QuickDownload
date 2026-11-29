@@ -79,23 +79,25 @@ def smoke_media_files(root: Path, port: int, ffmpeg_program="ffmpeg") -> None:
         'bandwidth="100000" codecs="opus"><BaseURL>quality-audio.webm</BaseURL>'
         '</Representation></AdaptationSet></Period></MPD>\n', encoding="utf-8",
     )
-    geometry = []
+    geometry = {}
     for name, width, height in (("lower", 540, 960), ("wide", 1280, 720),
                                 ("portrait", 1080, 1920), ("over", 1440, 2560),
-                                ("over-wide", 1620, 2400)):
+                                ("over-wide", 1620, 2400), ("square", 360, 360)):
         file = f"geometry-{name}.mp4"
         ffmpeg("-i", "fixture.mp4", "-t", "1", "-vf", f"scale={width}:{height},fps=5",
                "-an", "-c:v", "libx264", "-preset", "ultrafast", "-movflags", "+faststart", file)
-        geometry.append(f'<AdaptationSet mimeType="video/mp4">'
-                        f'<Representation id="geometry-{name}" bandwidth="800000" width="{width}" height="{height}" '
-                        f'codecs="avc1.64001f"><BaseURL>{file}</BaseURL></Representation></AdaptationSet>')
+        geometry[name] = (f'<AdaptationSet mimeType="video/mp4">'
+                          f'<Representation id="geometry-{name}" bandwidth="800000" width="{width}" height="{height}" '
+                          f'codecs="avc1.64001f"><BaseURL>{file}</BaseURL></Representation></AdaptationSet>')
     ffmpeg("-i", "fixture.mp4", "-t", "1", "-vn", "-c:a", "copy", "geometry-audio.m4a")
     ffmpeg("-i", "fixture.mp4", "-t", "1", "-vn", "-c:a", "aac", "-f", "adts", "audio-adts.aac")
-    for name, tracks in (("choices", geometry[:-1]), ("over", geometry[-2:])):
+    for name, tracks in (("choices", ("lower", "wide", "portrait", "over")),
+                         ("over", ("over", "over-wide")), ("portrait", ("portrait",)), ("square", ("square",))):
+        variants = "".join(geometry[track] for track in tracks)
         (root / f"geometry-{name}.mpd").write_text(
             '<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" '
             'profiles="urn:mpeg:dash:profile:isoff-on-demand:2011" minBufferTime="PT1S" '
-            f'mediaPresentationDuration="PT1S"><Period>{"".join(tracks)}'
+            f'mediaPresentationDuration="PT1S"><Period>{variants}'
             '<AdaptationSet mimeType="audio/mp4"><Representation id="geometry-audio" '
             'bandwidth="100000" codecs="mp4a.40.2"><BaseURL>geometry-audio.m4a</BaseURL>'
             '</Representation></AdaptationSet></Period></MPD>\n', encoding="utf-8",

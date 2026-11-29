@@ -544,6 +544,8 @@ mod tests {
             let mut download = options(Mode::Video);
             download.include_subtitles = true;
             download.audio_preference.channels = Some(2);
+            download.selection.orientation = Some(crate::model::video_picture::Orientation::Portrait);
+            download.selection.allow_unknown_orientation = true;
             let preferences = PlanPreferences {
                 scheduled_at: Some(now_seconds() + 3600),
                 batch_merge: Some(BatchMergeRequest {
@@ -566,6 +568,11 @@ mod tests {
             let restored = imported.plan.unwrap();
             assert!(restored.options.include_subtitles);
             assert_eq!(restored.options.audio_preference.channels, Some(2));
+            assert_eq!(
+                restored.options.selection.orientation,
+                Some(crate::model::video_picture::Orientation::Portrait)
+            );
+            assert!(restored.options.selection.allow_unknown_orientation);
             assert_eq!(restored.items[0].playlist_index, Some(2));
             assert_eq!(restored.items[1].playlist_index, Some(1));
             assert_eq!(restored.items[0].url, url);

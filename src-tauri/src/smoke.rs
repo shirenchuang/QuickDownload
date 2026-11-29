@@ -5819,6 +5819,130 @@ fn copies_aac_into_m4a_without_changing_the_audio() {
 
 #[test]
 #[ignore = "requires yt-dlp, FFmpeg, and a running tests/media_fixture.py"]
+fn filters_source_orientation_consistently_in_preview_and_queue() {
+    use crate::model::{video_picture::Orientation, QualityBasis};
+    use crate::selection::Rejection;
+
+    tauri::async_runtime::block_on(async {
+        let root = tempfile::tempdir().unwrap();
+        let resources = PathBuf::from(std::env::var_os("QD_TEST_RESOURCES").unwrap());
+        let tools = Tools::discover(&resources, root.path().join("cache"));
+        let base = std::env::var("QD_TEST_BASE_URL").unwrap();
+        let settings = Settings {
+            destination: root.path().join("Downloads").to_string_lossy().into_owned(),
+            concurrency: 2,
+            connection: Default::default(),
+            transcription: Default::default(),
+            folder_by: Default::default(),
+        };
+        let sources = [
+            "master.m3u8",
+            "geometry-portrait.mpd",
+            "geometry-square.mpd",
+            "fixture.mp4",
+            "geometry-audio.m4a",
+        ];
+        let links = sources
+            .iter()
+            .map(|source| format!("{base}/{source}"))
+            .collect();
+        let analysis = tools.analyze(links, &settings.connection).await.unwrap();
+        let [landscape, portrait, square, unknown, audio] = analysis.items.as_slice() else {
+            panic!("{:?}", analysis.warnings);
+        };
+        assert_eq!(landscape.video_orientation(), Some(Orientation::Landscape));
+        assert_eq!(portrait.video_orientation(), Some(Orientation::Portrait));
+        assert_eq!(square.video_orientation(), Some(Orientation::Square));
+        assert_eq!(unknown.video_orientation(), None);
+        let queue = Queue::open(
+            &root.path().join("queue.sqlite3"),
+            settings.clone(),
+            tools.clone(),
+        )
+        .unwrap();
+        queue.set_paused(true).unwrap();
+
+        let mut strict = options(Mode::Video);
+        strict.selection.orientation = Some(Orientation::Portrait);
+        strict.quality = Some(1080);
+        strict.quality_basis = QualityBasis::ShortEdge;
+        let mut optional = options(Mode::Video);
+        optional.selection.orientation = Some(Orientation::Portrait);
+        optional.selection.allow_unknown_orientation = true;
+        let mut square_only = options(Mode::Video);
+        square_only.selection.orientation = Some(Orientation::Square);
+        square_only.selection.title_contains = Some("geometry".into());
+        square_only.selection.filters =
+            vec!["!is_live".into(), "title='An alternate title'".into()];
+        let scenarios = [
+            (
+                strict,
+                vec![
+                    (landscape, false),
+                    (portrait, true),
+                    (square, false),
+                    (unknown, false),
+                    (audio, false),
+                ],
+                Rejection::Orientation,
+            ),
+            (
+                optional,
+                vec![(unknown, true), (audio, false), (landscape, false)],
+                Rejection::Orientation,
+            ),
+            (
+                square_only,
+                vec![(square, true), (portrait, false)],
+                Rejection::OrientationAndRules,
+            ),
+        ];
+        let mut outcomes = Vec::new();
+        for (recipe, expected, rejection) in scenarios {
+            let items: Vec<_> = expected.iter().map(|(item, _)| (*item).clone()).collect();
+            let plan = tools
+                .simulate_download_plan(
+                    items.clone(),
+                    recipe.clone(),
+                    settings.connection.clone(),
+                    None,
+                )
+                .await
+                .unwrap();
+            let plan = serde_json::to_value(plan).unwrap();
+            let rows = plan["rows"].as_array().unwrap();
+            assert_eq!(rows.len(), expected.len(), "{plan}");
+            for ((item, passes), row) in expected.into_iter().zip(rows) {
+                assert_eq!(row["key"], item.identity(), "{row}");
+                if passes {
+                    assert_eq!(row["files"].as_array().unwrap().len(), 1, "{row}");
+                } else {
+                    assert_eq!(row["filtered"], true, "{row}");
+                    assert_eq!(row["warning"], rejection.message(), "{row}");
+                }
+                outcomes.push((passes, rejection));
+            }
+            let count = items.len();
+            assert_eq!(queue.enqueue(items, recipe).unwrap().added, count);
+        }
+        queue.set_paused(false).unwrap();
+        let tasks = wait_for_finished(&queue).await;
+        assert_eq!(tasks.len(), outcomes.len());
+        for (task, (passes, rejection)) in tasks.iter().zip(outcomes) {
+            if passes {
+                assert_eq!(task.status, Status::Done, "{:?}", task.error);
+                assert!(queue.output_path(&task.id).unwrap().is_file());
+            } else {
+                assert_eq!(task.status, Status::Filtered, "{:?}", task.error);
+                assert_eq!(task.error.as_deref(), Some(rejection.message()));
+                assert!(!crate::engine::published_dir(task).exists());
+            }
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires yt-dlp, FFmpeg, and a running tests/media_fixture.py"]
 fn named_quality_caps_select_portrait_video_and_merge_its_audio() {
     use crate::model::QualityBasis;
 

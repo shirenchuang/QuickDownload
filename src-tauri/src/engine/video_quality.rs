@@ -3,7 +3,7 @@ use tempfile::{Builder, TempDir};
 use tokio::process::Command;
 
 pub(super) fn configure(command: &mut Command) -> Result<TempDir, String> {
-    let error = |error| format!("无法准备视频画质筛选。{error}");
+    let error = |error| format!("无法准备画面筛选。{error}");
     let plugin = Builder::new()
         .prefix("quickdownload-postprocessor-")
         .tempdir()
