@@ -525,7 +525,11 @@ export type BatchVideoReceipt = {
 }
 export type EmbeddedSubtitleFormat = 'original' | 'srt' | 'vtt' | 'ass'
 export type TranscriptionFormat = 'srt' | 'vtt' | 'ass' | 'lrc' | 'txt'
-export type AutomaticTranscriptionOptions = { output: 'srt' | 'soft' | 'softMp4' | 'hard' | 'txt'; translateToChinese: boolean }
+export type AutomaticTranscriptionOptions = {
+  output: 'srt' | 'soft' | 'softMp4' | 'hard' | 'txt'
+  translateToChinese: boolean
+  bilingual?: boolean
+}
 export type AutomaticTranscriptionState = { kind: 'running' | 'finished' | 'cancelled' | 'interrupted' } | { kind: 'failed'; error: string }
 export type QueuedTranscriptionTarget = { id: string; expected: AutomaticTranscriptionOptions | null; wasCancelled: boolean }
 export type QueuedTranscriptionResult = { updated: number; unchanged: number; readyNow: number; skipped: { id: string; title: string; reason: string }[] }
@@ -533,6 +537,7 @@ type TranscriptionOutput = { format: TranscriptionFormat; includeTranscript?: bo
 export type BatchTranscriptionOutput = TranscriptionOutput & {
   video?: 'soft' | 'softMp4' | 'hard'
   translateToChinese?: boolean
+  bilingual?: boolean
   audioStream?: number
 }
 export type BatchMediaSource = { name: string } & ({ taskId: string } | { localId: string })

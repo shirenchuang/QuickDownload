@@ -10,6 +10,21 @@ export const automaticTranscriptionOutputs: Record<AutomaticTranscriptionOptions
 
 export const softMp4Hint = '兼容的音视频轨道会直接复制，其余 SDR 音视频可能需要重新编码。要保留 HDR、透明画面或原字幕样式，请选择 MKV。'
 
+export const transcriptionOutputLanguages = {
+  zh: '简体中文',
+  bilingual: '双语（中文和原文）',
+  original: '原声语言',
+} as const
+export type TranscriptionOutputLanguage = keyof typeof transcriptionOutputLanguages
+
+export function transcriptionOutputLanguage(options: AutomaticTranscriptionOptions): TranscriptionOutputLanguage {
+  return options.translateToChinese ? options.bilingual ? 'bilingual' : 'zh' : 'original'
+}
+
+export function transcriptionTranslationOptions(choice: TranscriptionOutputLanguage) {
+  return { translateToChinese: choice !== 'original', bilingual: choice === 'bilingual' ? true : undefined }
+}
+
 export function automaticTranscriptionLabel(task: Task) {
   switch (task.automaticTranscription?.kind) {
     case 'running': return '正在转写'

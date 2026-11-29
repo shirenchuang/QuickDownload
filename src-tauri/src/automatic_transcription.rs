@@ -19,6 +19,8 @@ use uuid::Uuid;
 pub(crate) struct Options {
     output: Output,
     translate_to_chinese: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    bilingual: bool,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
@@ -177,7 +179,7 @@ async fn transcribe(
             .await
             .map_err(|_| "无法读取 DeepSeek 配置。")??
             .ok_or("请先配置 DeepSeek API 密钥，再从原任务发起简体中文转写。")?;
-        Some(Translator::new(key)?)
+        Some(Translator::new(key)?.with_bilingual(options.bilingual))
     } else {
         None
     };
@@ -338,6 +340,7 @@ mod tests {
             let automatic = Options {
                 output: Output::Soft,
                 translate_to_chinese: false,
+                bilingual: false,
             };
             queue
                 .enqueue(

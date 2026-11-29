@@ -252,13 +252,18 @@ async fn export_one(
         .and_then(|name| name.to_str())
         .unwrap_or("成品");
     let stem = safe_component(stem);
+    let bilingual = options.translator.is_some_and(Translator::is_bilingual);
     let base = if alongside {
-        let label = if options.translator.is_some() {
+        let label = if bilingual {
+            "双语转写"
+        } else if options.translator.is_some() {
             "中文转写"
         } else {
             "转写"
         };
         format!("{stem} - {label}")
+    } else if bilingual {
+        format!("{position:03} - {stem} - 双语转写")
     } else {
         format!("{position:03} - {stem}")
     };
@@ -352,7 +357,9 @@ async fn export_one(
             };
             let extension = container.extension();
             let output = scratch.path().join(format!("video.{extension}"));
-            let (language, title) = if options.translator.is_some() {
+            let (language, title) = if bilingual {
+                ("mul", "中外双语")
+            } else if options.translator.is_some() {
                 ("zho", "简体中文")
             } else {
                 match options.settings.language {
@@ -618,6 +625,142 @@ mod tests {
         assert!(matches!(source, Source::Local { local_id, .. } if local.contains_key(&local_id)));
         let duplicate: Source = serde_json::from_value(view).unwrap();
         assert!(validate_sources(&[source, duplicate]).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires bundled FFmpeg and tests/run_media_smoke.py"]
+    fn bilingual_outputs_keep_original_and_timing() {
+        tauri::async_runtime::block_on(async {
+            let work = tempfile::tempdir().unwrap();
+            let root = work.path().canonicalize().unwrap();
+            let resources = PathBuf::from(std::env::var_os("QD_TEST_RESOURCES").unwrap());
+            let tools = Tools::discover(&resources, root.join("cache"));
+            let (ffmpeg, ffprobe) = tools.ffmpeg_tools().unwrap();
+            let queue = Queue::open(
+                &root.join("queue.sqlite3"),
+                Settings {
+                    destination: root.to_string_lossy().into_owned(),
+                    concurrency: 1,
+                    folder_by: Default::default(),
+                    connection: Default::default(),
+                    transcription: Default::default(),
+                },
+                tools.clone(),
+            )
+            .unwrap();
+            let video = root.join("采访.mp4");
+            fs::copy(std::env::var_os("QD_TEST_FIXTURE_MEDIA").unwrap(), &video).unwrap();
+            let original_video = fs::read(&video).unwrap();
+            let executable = root.join("whisper-fixture");
+            let model = root.join("model-fixture");
+            fs::write(&executable, b"cached test input").unwrap();
+            fs::write(&model, b"cached test input").unwrap();
+            let settings = TranscriptionSettings {
+                executable: Some(executable.to_string_lossy().into_owned()),
+                model: Some(model.to_string_lossy().into_owned()),
+                language: Language::En,
+                ..Default::default()
+            };
+            let original = root.join("recognized.srt");
+            fs::write(&original, "1\n00:00:01,150 --> 00:00:02,500\nHello.\n\n2\n00:00:02,750 --> 00:00:03,800\n已经是中文。\n").unwrap();
+            let expected_srt = "1\n00:00:01,150 --> 00:00:02,500\n你好。\nHello.\n\n2\n00:00:02,750 --> 00:00:03,800\n已经是中文。\n\n";
+            let endpoint = std::env::var("QD_TEST_BASE_URL").unwrap() + "/caption-fixture";
+            let translator = Translator::for_test(endpoint).with_bilingual(true);
+            let (_stop, cancel) = watch::channel(false);
+            let draft =
+                recovery::Draft::for_source(tools.data_dir(), &video, 1, &settings).unwrap();
+            for (format, video_mode, suffix) in [
+                (transcription::Format::Srt, None, ".srt"),
+                (transcription::Format::Vtt, None, ".vtt"),
+                (transcription::Format::Ass, None, ".ass"),
+                (transcription::Format::Lrc, None, ".lrc"),
+                (transcription::Format::Txt, None, ".txt"),
+                (
+                    transcription::Format::Srt,
+                    Some(VideoMode::Soft),
+                    " - 软字幕.mkv",
+                ),
+                (
+                    transcription::Format::Srt,
+                    Some(VideoMode::SoftMp4),
+                    " - 软字幕.mp4",
+                ),
+                (
+                    transcription::Format::Srt,
+                    Some(VideoMode::Hard),
+                    " - 硬字幕.mp4",
+                ),
+            ] {
+                draft.save(&original).unwrap();
+                let (plan, local) = discover_local(vec![video.clone()]).unwrap();
+                let sources = plan.files.into_iter().map(|file| file.source).collect();
+                let result = export(
+                    &queue,
+                    sources,
+                    ExportOptions {
+                        destination: None,
+                        automatic_completed: None,
+                        manual_job: None,
+                        settings: &settings,
+                        output: OutputOptions {
+                            format,
+                            include_transcript: false,
+                        },
+                        video: video_mode,
+                        translator: Some(&translator),
+                        audio_stream: None,
+                        ffmpeg,
+                        ffprobe,
+                        local: &local,
+                    },
+                    cancel.clone(),
+                    |_| {},
+                )
+                .await
+                .unwrap();
+                let output = root.join(format!("采访 - 双语转写{suffix}"));
+                assert_eq!(
+                    result.files.as_slice(),
+                    std::slice::from_ref(&output),
+                    "{:?}",
+                    result.results[0].error
+                );
+                assert!(!draft.restore(&root.join("already-saved.srt")));
+                if let Some(mode) = video_mode {
+                    let media = history_merge::inspect_output(&output, ffprobe)
+                        .await
+                        .unwrap();
+                    let caption = media.tracks.iter().find(|track| track.kind == "subtitle");
+                    if matches!(mode, VideoMode::Hard) {
+                        assert!(caption.is_none());
+                        continue;
+                    }
+                    assert_eq!(caption.unwrap().language.as_deref(), Some("mul"));
+                    let extracted = Command::new(ffmpeg)
+                        .args(["-v", "error", "-i"])
+                        .arg(&output)
+                        .args(["-map", "0:s:0", "-f", "srt", "-"])
+                        .output()
+                        .unwrap();
+                    assert!(extracted.status.success());
+                    assert_eq!(
+                        String::from_utf8(extracted.stdout).unwrap().trim(),
+                        expected_srt.trim()
+                    );
+                } else {
+                    let contents = fs::read_to_string(output).unwrap();
+                    assert!(
+                        contents.contains("你好。") && contents.contains("Hello."),
+                        "{contents}"
+                    );
+                    assert_eq!(contents.matches("已经是中文。").count(), 1, "{contents}");
+                    if matches!(format, transcription::Format::Srt) {
+                        assert_eq!(contents, expected_srt);
+                    }
+                }
+            }
+            assert_eq!(fs::read(video).unwrap(), original_video);
+        });
     }
 
     #[test]

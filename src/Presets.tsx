@@ -181,7 +181,8 @@ function readPresets(): Preset[] {
       if (opts.transcribeFallback !== undefined && typeof opts.transcribeFallback !== 'boolean') return false
       if (opts.afterDownloadTranscription !== undefined && (!opts.afterDownloadTranscription ||
         !Object.hasOwn(automaticTranscriptionOutputs, opts.afterDownloadTranscription.output) ||
-        typeof opts.afterDownloadTranscription.translateToChinese !== 'boolean')) return false
+        typeof opts.afterDownloadTranscription.translateToChinese !== 'boolean' ||
+        (opts.afterDownloadTranscription.bilingual !== undefined && typeof opts.afterDownloadTranscription.bilingual !== 'boolean'))) return false
       if (opts.recordLive !== undefined && typeof opts.recordLive !== 'boolean') return false
       if (opts.liveLimitSeconds !== undefined && !isValidLiveLimit(opts.liveLimitSeconds)) return false
       if (opts.editCompatibleMp4 !== undefined && typeof opts.editCompatibleMp4 !== 'boolean') return false

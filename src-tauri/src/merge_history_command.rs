@@ -1514,6 +1514,8 @@ pub struct BatchTranscriptionRequest {
     video: Option<batch_transcription::VideoMode>,
     #[serde(default)]
     translate_to_chinese: bool,
+    #[serde(default)]
+    bilingual: bool,
     audio_stream: Option<usize>,
     language: transcription::Language,
     job_id: Uuid,
@@ -1749,6 +1751,7 @@ pub async fn transcribe_history_batch(
         output,
         video,
         translate_to_chinese,
+        bilingual,
         audio_stream,
         language,
         job_id,
@@ -1801,6 +1804,7 @@ pub async fn transcribe_history_batch(
         output,
         video,
         translate_to_chinese,
+        bilingual,
         audio_stream,
         language,
     };
@@ -1988,6 +1992,7 @@ async fn process_manual_transcription(
             output,
             video,
             translate_to_chinese,
+            bilingual,
             audio_stream,
             language,
         } => {
@@ -1998,7 +2003,7 @@ async fn process_manual_transcription(
             }
             whisper.validate()?;
             let translator = if translate_to_chinese {
-                Some(translator(true).await?)
+                Some(translator(true).await?.with_bilingual(bilingual))
             } else {
                 None
             };
