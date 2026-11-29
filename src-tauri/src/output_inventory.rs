@@ -70,6 +70,8 @@ pub(crate) struct OutputFile {
     bytes: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     modified_at: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    video_audio_tracks: Option<usize>,
     kind: FileKind,
     primary: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -561,6 +563,10 @@ pub fn inventory(task: &Task) -> Result<Inventory, String> {
             let kind = classify(task, &name, primary);
             let primary = primary
                 || (task.options.mode == crate::model::Mode::Cover && kind == FileKind::Cover);
+            let video_audio_tracks = task.video_audio.get(&name).and_then(|check| {
+                (kind == FileKind::Video && SourceStamp::from_metadata(&metadata) == Some(check.stamp))
+                    .then_some(check.tracks)
+            });
             Some(OutputFile {
                 review: review_kind(&kind, &name),
                 kind,
@@ -575,6 +581,7 @@ pub fn inventory(task: &Task) -> Result<Inventory, String> {
                     .modified()
                     .ok()
                     .and_then(crate::file_times::seconds_since_epoch),
+                video_audio_tracks,
                 primary,
             })
         })

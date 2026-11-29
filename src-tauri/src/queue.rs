@@ -1221,6 +1221,7 @@ impl Queue {
                 task.size_result = None;
                 task.publication_time = None;
                 task.media_issues.clear();
+                task.video_audio.clear();
                 task.media_files.clear();
                 task.audio_files.clear();
                 task.subtitle_files.clear();
@@ -2207,6 +2208,7 @@ impl Queue {
                         || current.audio_files != artifacts.audio_files
                         || current.publication_time != artifacts.publication_time
                         || current.media_issues != artifacts.media_issues
+                        || current.video_audio != artifacts.video_audio
                     {
                         let current = &mut next.tasks[index];
                         current.media_files.clone_from(&artifacts.media_files);
@@ -2214,6 +2216,7 @@ impl Queue {
                         current.audio_files.clone_from(&artifacts.audio_files);
                         current.publication_time = artifacts.publication_time;
                         current.media_issues.clone_from(&artifacts.media_issues);
+                        current.video_audio.clone_from(&artifacts.video_audio);
                         if let Err(error) = runtime.commit(next.clone()) {
                             result = Err(error);
                         }
@@ -3313,6 +3316,7 @@ fn new_task(
         completed_at: None,
         publication_time: None,
         media_issues: Vec::new(),
+        video_audio: BTreeMap::new(),
         ignore_archive: false,
         media_files: Vec::new(),
         subtitle_files: Vec::new(),

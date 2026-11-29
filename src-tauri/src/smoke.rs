@@ -5537,12 +5537,15 @@ fn named_quality_caps_select_portrait_video_and_merge_its_audio() {
             }
         }
         let path = root.path().join("queue.sqlite3");
+        let mut picture_only = named.clone();
+        picture_only.advanced.format_selector = Some("geometry-portrait".into());
         let queue = Queue::open(&path, settings.clone(), tools.clone()).unwrap();
         queue.set_paused(true).unwrap();
-        assert_eq!(queue.enqueue(vec![mixed], named.clone()).unwrap().added, 1);
+        assert_eq!(queue.enqueue(vec![mixed.clone()], named.clone()).unwrap().added, 1);
         assert_eq!(queue.enqueue(vec![over], named).unwrap().added, 1);
+        assert_eq!(queue.enqueue(vec![mixed], picture_only).unwrap().added, 1);
         drop(queue);
-        let queue = Queue::open(&path, settings, tools.clone()).unwrap();
+        let queue = Queue::open(&path, settings.clone(), tools.clone()).unwrap();
         queue.set_paused(false).unwrap();
         let tasks = wait_for_finished(&queue).await;
         assert_eq!(tasks[0].status, Status::Done, "{:?}", tasks[0].error);
@@ -5574,6 +5577,20 @@ fn named_quality_caps_select_portrait_video_and_merge_its_audio() {
             );
         };
         assert_output(&tasks[0], 1080, 1920);
+        let check_saved_tracks = |task: &Task, count: usize| {
+            let (name, output) = crate::output_inventory::playback_selection(task)
+                .unwrap()
+                .unwrap();
+            assert_eq!(task.video_audio[&name].tracks, count);
+            let files = serde_json::to_value(crate::output_inventory::inventory(task).unwrap()).unwrap();
+            let file = files["files"].as_array().unwrap().iter()
+                .find(|file| file["name"].as_str() == Some(&name)).unwrap();
+            assert_eq!(file["videoAudioTracks"], count);
+            (name, output)
+        };
+        check_saved_tracks(&tasks[0], 1);
+        assert_eq!(tasks[2].status, Status::Done, "{:?}", tasks[2].error);
+        check_saved_tracks(&tasks[2], 0);
         assert_eq!(tasks[1].status, Status::Failed);
         assert_eq!(
             tasks[1].error.as_deref(),
@@ -5622,6 +5639,15 @@ fn named_quality_caps_select_portrait_video_and_merge_its_audio() {
         let retried = wait_for_finished(&queue).await;
         assert_eq!(retried[1].status, Status::Done, "{:?}", retried[1].error);
         assert_output(&retried[1], 1620, 2400);
+        drop(queue);
+        let queue = Queue::open(&path, settings, tools).unwrap();
+        let saved = queue.snapshot();
+        let (name, output) = check_saved_tracks(&saved.tasks[2], 0);
+        fs::write(output, b"file replaced in the same location").unwrap();
+        let files = serde_json::to_value(crate::output_inventory::inventory(&saved.tasks[2]).unwrap()).unwrap();
+        let file = files["files"].as_array().unwrap().iter()
+            .find(|file| file["name"].as_str() == Some(&name)).unwrap();
+        assert!(file.get("videoAudioTracks").is_none());
     });
 }
 

@@ -200,6 +200,11 @@ impl Queue {
             }
             _ => return Err("无法访问合并暂存成品".into()),
         }
+        let video_audio =
+            crate::saved_video_audio::inspect(&staging, vec![output], ffprobe, &mut cancel).await;
+        if *cancel.borrow() {
+            return Err("任务已暂停".into());
+        }
         Ok(DownloadOutcome::Published(DownloadArtifacts {
             entries: Vec::new(),
             media_files: vec![name],
@@ -207,6 +212,7 @@ impl Queue {
             audio_files: Vec::new(),
             publication_time: None,
             media_issues: Vec::new(),
+            video_audio,
         }))
     }
 }
