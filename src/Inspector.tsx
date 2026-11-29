@@ -56,6 +56,7 @@ import { folderGroupingLabel } from './FolderOrganization'
 import { formatSortPresets } from './format-sort'
 import { isLiveCandidate, isValidLiveLimit } from './live-recording'
 import { SourceCoverPicker } from './SourceCoverPicker'
+import { SourceSizeCheck } from './SourceSizeCheck'
 import { storageLabel, storageNeedsAttention } from './download-storage'
 import { DownloadTranscriptionOptions } from './DownloadTranscriptionOptions'
 
@@ -660,6 +661,12 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
     }
   }
 
+  function downloadOptions(): DownloadOptions | null {
+    const prepared = optionsWithClip()
+    return prepared && { ...prepared, advanced, includeSubtitles, packSubtitles, transcribeFallback, recordLive,
+      audioPreference: mediaAudioPreference, hlsSections: hlsSections.length ? hlsSections : undefined }
+  }
+
   function changeRecordingDuration(value: string) {
     setRecordingDuration(value)
     setActivePreset('')
@@ -796,7 +803,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
   function prepareDraft(): EnqueueDraft | null {
     setError('')
     if (!canEnqueue) return null
-    const prepared = optionsWithClip()
+    const prepared = downloadOptions()
     if (!prepared) {
       const invalid = clips.findIndex(range => !isValidRange(range))
       setError(invalid >= 0 ? '请填写片段 ' + (invalid + 1) + ' 的起止时间，结束须晚于开始。' : '请检查下载选项。')
@@ -821,8 +828,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
     return {
       items: orderBatch(candidates, batchOrder, mediaSort, batchOrder === 'random' ? randomRanks : manualRanks),
       orderLabel: candidates.length > 1 ? orderLabel : undefined,
-      options: { ...prepared, advanced, includeSubtitles, packSubtitles, transcribeFallback, recordLive, audioPreference: mediaAudioPreference,
-        hlsSections: hlsSections.length ? hlsSections : undefined },
+      options: prepared,
       preferences: { destinationOverride, scheduledAt,
         batchMerge: batchMerge ? { mode: batchMerge.mode, title: mergeTitle || undefined } : undefined,
         batchFailureLimit: !recovery && candidates.length > 1 ? batchFailureLimit : undefined,
@@ -921,6 +927,10 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
       {subtitleFormats.map(format => <option key={format.id} value={format.id}>{format.label}</option>)}
     </SelectField>
   )
+  const sizeOptions = selected.length === 1 && (choosingVideo || options.mode === 'audio') && !hasKnownLive &&
+    selected[0].liveStatus !== 'post_live' && !recordLive && advanced?.waitForVideo == null &&
+    !advanced?.liveFromStart && !hasClip && !hasRemoval && !advanced?.chapterFilter && !hlsSections.length
+    ? downloadOptions() : null
   const subtitlePicker = choosingSubtitles && (hasSubtitles || options.subtitleLanguage || options.subtitlePreference || Boolean(options.subtitleTracks?.length))
     ? <SubtitlePicker items={selected} options={options} disabled={enqueueing}
       clip={selected.length === 1 && !hasKnownLive && selected[0].liveStatus !== 'post_live' && !recordLive ? {
@@ -1080,6 +1090,8 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
             <button type="button" className="media-link-button" disabled={enqueueing}
               onClick={() => useQuality(null)}>改用最高可用</button>
           </p>}
+          {sizeOptions && <SourceSizeCheck key={JSON.stringify([mediaIdentity(selected[0]), sizeOptions])}
+            item={selected[0]} options={sizeOptions} disabled={enqueueing || refreshingDetails} />}
         </section>
 
         <details className="download-more" open={moreSettingsOpen} onToggle={event => setMoreSettingsOpen(event.currentTarget.open)}>
