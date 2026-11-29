@@ -77,6 +77,7 @@ export type MediaItem = {
   chapters?: Chapter[]
   linkTimes?: LinkTime[]
   liveStatus?: string | null
+  scheduledLiveAt?: number
   playlistIndex?: number | null
 }
 

@@ -359,6 +359,7 @@ mod tests {
                 chapters: Vec::new(),
                 link_times: Vec::new(),
                 live_status: None,
+                scheduled_live_at: None,
                 playlist_index: None,
             },
             options: options(Mode::Video),

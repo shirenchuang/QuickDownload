@@ -19,7 +19,7 @@ import type { CaptionVersionsView, TranscriptionSettingsValue } from './transcri
 import { clipRanges } from './clips'
 import { ActionMenu, formatDuration, formatSpeed, Icon, MediaThumbnail, Modal, Platform } from './ui'
 import { belongsToSubscription, canMoveTask, canRestartTask, indexCompletedDownloads, needsTaskAttention } from './task-origin'
-import { isLiveCandidate, mayWaitForLiveStart } from './live-recording'
+import { isLiveCandidate, mayWaitForLiveStart, scheduledBroadcastTime } from './live-recording'
 import type { DownloadPreset } from './Presets'
 
 const HistoryMerge = lazy(() => import('./HistoryMerge').then(module => ({ default: module.HistoryMerge })))
@@ -197,6 +197,7 @@ export function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, o
   const recording = transferring && task.recordingSeconds != null
   const checkingLiveStart = transferring && !recording && !task.downloadStep &&
     task.item.liveStatus === 'is_upcoming' && task.options.advanced?.waitForVideo != null
+  const scheduledLiveAt = scheduledBroadcastTime(task.item)
   const recordingLimit = task.options.liveLimitSeconds ? formatDuration(task.options.liveLimitSeconds) : undefined
   const merging = task.status === 'processing' && Boolean(task.batchMerge)
   const waitingForSite = task.status === 'waiting' && limitedUntil !== undefined
@@ -318,6 +319,8 @@ export function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, o
         <div className="task-schedule">
           <span>计划开始 <time dateTime={new Date(task.scheduledAt * 1000).toISOString()}>{displaySchedule(task.scheduledAt)}</time>
             {task.status === 'paused' && ' · 继续任务后生效'}</span>
+          {scheduledLiveAt !== undefined && <span>来源预计开播{' '}
+            <time dateTime={new Date(scheduledLiveAt * 1000).toISOString()}>{displaySchedule(scheduledLiveAt)}</time></span>}
           {planned && <button type="button" className="media-link-button" disabled={busy} onClick={onEditSchedule}
             aria-label={'修改计划开始时间 ' + name}>修改时间</button>}
         </div>}

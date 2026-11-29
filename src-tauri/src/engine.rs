@@ -3736,6 +3736,22 @@ fn media_with_url(
             .as_u64()
             .filter(|&value| value <= MAX_SAFE_JSON_INTEGER)
     };
+    let live_status = field(document, "live_status").or_else(|| {
+        if document["is_live"].as_bool() == Some(true) {
+            Some("is_live")
+        } else if document["was_live"].as_bool() == Some(true) {
+            Some("was_live")
+        } else {
+            None
+        }
+    });
+    let scheduled_live_at = document["release_timestamp"]
+        .as_f64()
+        .filter(|at| {
+            live_status == Some("is_upcoming")
+                && (1.0..=crate::queue::MAX_SCHEDULED_AT as f64).contains(at)
+        })
+        .map(|at| at.ceil() as u64);
     MediaItem {
         title: field(document, "title")
             .unwrap_or(UNTITLED_MEDIA)
@@ -3782,17 +3798,8 @@ fn media_with_url(
         formats,
         chapters,
         link_times: Vec::new(),
-        live_status: field(document, "live_status")
-            .map(str::to_owned)
-            .or_else(|| {
-                if document["is_live"].as_bool() == Some(true) {
-                    Some("is_live".into())
-                } else if document["was_live"].as_bool() == Some(true) {
-                    Some("was_live".into())
-                } else {
-                    None
-                }
-            }),
+        live_status: live_status.map(str::to_owned),
+        scheduled_live_at,
         url,
         playlist_index,
     }
@@ -5203,6 +5210,53 @@ esac
                 .short_edge_upper_bound,
             Some(0)
         );
+    }
+
+    #[test]
+    fn scheduled_live_times_use_release_metadata_for_upcoming_broadcasts_only() {
+        let read = |document: Value| {
+            media_with_url(
+                &document,
+                "https://example.test/broadcast".into(),
+                None,
+                false,
+                None,
+            )
+        };
+        let upcoming = read(json!({
+            "live_status": "is_upcoming", "release_timestamp": 1800000000.25, "timestamp": 1799999000,
+        }));
+        assert_eq!(upcoming.scheduled_live_at, Some(1800000001));
+        let mut serialized = serde_json::to_value(upcoming).unwrap();
+        assert_eq!(serialized["scheduledLiveAt"], 1800000001);
+        serialized.as_object_mut().unwrap().remove("scheduledLiveAt");
+        let restored: MediaItem = serde_json::from_value(serialized).unwrap();
+        assert_eq!(restored.live_status.as_deref(), Some("is_upcoming"));
+        assert_eq!(restored.scheduled_live_at, None);
+
+        for state in ["is_live", "was_live", "post_live", "not_live"] {
+            assert_eq!(
+                read(json!({ "live_status": state, "release_timestamp": 1800000000 }))
+                    .scheduled_live_at,
+                None,
+            );
+        }
+        for invalid in [
+            json!(null),
+            json!(0),
+            json!(-1),
+            json!("1800000000"),
+            json!(253402300800_u64),
+        ] {
+            assert_eq!(
+                read(json!({
+                    "live_status": "is_upcoming",
+                    "release_timestamp": invalid,
+                    "timestamp": 1800000000,
+                })).scheduled_live_at,
+                None,
+            );
+        }
     }
 
     #[test]

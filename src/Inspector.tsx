@@ -10,7 +10,7 @@ import { defaultOptions, PresetControls } from './Presets'
 import type { DownloadPreset } from './Presets'
 import { formatClipTime, LiveBadge, MediaDetails, videoDownloadSummary } from './MediaDetails'
 import type { TrackRecipe } from './MediaDetails'
-import { parseSchedule, scheduleInputValue, SchedulePicker } from './SchedulePicker'
+import { displaySchedule, parseSchedule, scheduleInputValue, SchedulePicker } from './SchedulePicker'
 import { RetryTime, useRetryClock } from './RetryTime'
 import { hasSelectedSubtitles, SubtitlePicker } from './SubtitlePicker'
 import { BatchSelection } from './BatchSelection'
@@ -56,7 +56,7 @@ import { folderGroupingLabel } from './FolderOrganization'
 import { formatSortPresets } from './format-sort'
 import {
   defaultLiveCheckInterval, isLiveCandidate, isValidLiveCheckInterval, isValidLiveLimit,
-  maxLiveCheckInterval, mayWaitForLiveStart, minLiveCheckInterval,
+  maxLiveCheckInterval, mayWaitForLiveStart, minLiveCheckInterval, scheduledBroadcastTime, suggestedBroadcastCheckAt,
 } from './live-recording'
 import { SourceCoverPicker } from './SourceCoverPicker'
 import { SourceDetailsCheck } from './SourceDetailsCheck'
@@ -471,6 +471,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
   const hasKnownLive = selected.some(isLiveCandidate)
   const allCandidatesLive = candidates.length > 0 && candidates.every(isLiveCandidate)
   const hasUpcoming = candidates.some(item => item.liveStatus === 'is_upcoming')
+  const scheduledLiveAt = candidates.length === 1 ? scheduledBroadcastTime(candidates[0]) : undefined
   const recordLive = canRecordLive && options.recordLive === true
   const target = useMemo<AdvancedTarget>(() => choosingVideo ? {
     kind: 'video', container: options.container, subtitleFormat: options.subtitleFormat, clipping: hasClip,
@@ -1016,12 +1017,32 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
     </div>
   ) : null
   const liveSetupInPrimary = canRecordLive && hasKnownLive
+  const scheduleInLiveSetup = liveSetupInPrimary && candidates.length === 1 && hasUpcoming && !recovery
+  const checkAt = scheduledLiveAt === undefined ? undefined : suggestedBroadcastCheckAt(scheduledLiveAt)
+  const proposedSchedule = checkAt !== undefined && checkAt > Date.now() / 1000 ? scheduleInputValue(checkAt) : undefined
+  const canProposeSchedule = proposedSchedule !== undefined && parseSchedule(proposedSchedule) === checkAt
+  const scheduleControls = <SchedulePicker value={schedule} disabled={enqueueing} openWhenScheduled={scheduleInLiveSetup}
+    onChange={value => { setSchedule(value); setError('') }} />
   const liveSetup = canRecordLive && <details className="advanced live-options" data-primary={liveSetupInPrimary}
     open={liveSetupInPrimary || recordLive || waitingForLive || Boolean(recordingDuration) || advanced?.liveFromStart}>
     <summary>{liveSetupInPrimary && <Icon name="clock" tiny />}
       <span>直播录制{liveLimitSeconds ? ` · ${formatDuration(liveLimitSeconds)} 自动保存` : ''}</span>
       {liveSetupInPrimary && <Icon name="chevron" tiny />}
     </summary>
+    {scheduledLiveAt !== undefined && <p className="field-hint live-broadcast-time">
+      来源预计开播 <time dateTime={new Date(scheduledLiveAt * 1000).toISOString()}>{displaySchedule(scheduledLiveAt)}</time>
+      {' · 本机时间'}
+    </p>}
+    {scheduleInLiveSetup && items.length === 1 && schedule === null && canProposeSchedule && <button type="button" className="secondary-button live-schedule-suggestion"
+      disabled={enqueueing} onClick={() => {
+        if (parseSchedule(proposedSchedule) !== checkAt) {
+          setError('建议的检查时间已过。可以现在排队等待开播。')
+          return
+        }
+        setSchedule(proposedSchedule)
+        if (!waitingForLive) assign('advanced', { ...advancedDefaults, ...options.advanced, waitForVideo: defaultLiveCheckInterval })
+        setError('')
+      }}>开播前开始检查</button>}
     {(!hasKnownLive || recordLive) && <>
       <Check label="将所选链接作为直播流录制" checked={recordLive} disabled={enqueueing} onChange={value => assign('recordLive', value)} />
       <p className="field-hint">适用于直接粘贴的 HLS 等直播流地址。</p>
@@ -1040,6 +1061,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
       </label></div>}
       {liveCheckError && <p id={liveCheckHintId} className="dialog-error" role="alert">{liveCheckError}</p>}
     </>}
+    {scheduleInLiveSetup && scheduleControls}
     <Check label="尝试从直播开头录制" checked={advanced?.liveFromStart === true} disabled={enqueueing}
       onChange={liveFromStart => assign('advanced', { ...advancedDefaults, ...options.advanced, liveFromStart })} />
     {advanced?.liveFromStart && <p className="field-hint">是否能补录开头取决于来源站点和直播回看范围。</p>}
@@ -1420,7 +1442,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
               target={target} hasSubtitles={hasSubtitles} disabled={enqueueing}
               onVideoPassword={selected.length === 1 && onVideoPassword ? () => onVideoPassword(selected[0]) : undefined}
               filenamePreview={{ item: selected[0], quality: options.quality, extension: filenameExtension }} /></div>
-            <SchedulePicker value={schedule} disabled={enqueueing} onChange={value => { setSchedule(value); setError('') }} />
+            {!scheduleInLiveSetup && scheduleControls}
             {schedule && schedule === restoredDraft?.schedule && parseSchedule(schedule) === null &&
               <p className="field-hint" role="status">草稿里的计划时间已过期。请更改时间或取消定时后继续。</p>}
             {!recovery && candidates.length > 1 && <details className="advanced batch-failure-options">
@@ -1530,7 +1552,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
           }}><Icon name={recovery ? 'retry' : 'tray'} />{recovery
             ? enqueueing ? '正在重新排队…' : recovery.replacingSource ? '更换链接并重试' : '保存并重试'
             : analyzing ? '正在解析…' : enqueueing ? '正在加入…' : batchMerge ? '安排合并 · ' + candidates.length + ' 项' :
-              schedule ? '预约下载' : allCandidatesLive && canRecordLive
+              schedule ? (allCandidatesLive && canRecordLive ? '预约录制' : '预约下载') : allCandidatesLive && canRecordLive
                 ? (hasUpcoming && waitingForLive ? '等待开播并录制' : '录制直播') + (candidates.length > 1 ? ` · ${candidates.length} 项` : '')
                 : candidates.length > 1 ? '下载 ' + candidates.length + (coverOnly ? ' 项封面' : ' 项') :
                 options.mode === 'video' && (videoSummary.silent || needsSilentFallback) ? '下载无声视频' :

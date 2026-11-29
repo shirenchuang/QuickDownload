@@ -68,11 +68,11 @@ export function EditSchedule({ timestamp, title = '修改计划开始时间', on
   </Modal>
 }
 
-type Props = { value: string | null; onChange: (value: string | null) => void; disabled: boolean }
+type Props = { value: string | null; onChange: (value: string | null) => void; disabled: boolean; openWhenScheduled?: boolean }
 
-export function SchedulePicker({ value, onChange, disabled }: Props) {
+export function SchedulePicker({ value, onChange, disabled, openWhenScheduled }: Props) {
   const descriptionId = useId()
-  return <details className="advanced">
+  return <details className="advanced" open={openWhenScheduled ? value !== null : undefined}>
     <summary>{value === null ? '计划开始' : '计划开始 · 已启用'}</summary>
     <label className="checkline schedule-toggle">
       <input type="checkbox" checked={value !== null} disabled={disabled}
