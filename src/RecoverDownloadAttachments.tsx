@@ -108,10 +108,7 @@ export default function RecoverDownloadAttachments({ task, onClose, onAdded, onO
     }
 
     try {
-      const result = await api.enqueue([item], recipe, {
-        destinationOverride: destination || undefined,
-        allowDuplicate: kind === 'video' ? true : undefined,
-      })
+      const result = await api.enqueueAttachmentRecovery(task.id, item, recipe)
       if (result.added) onAdded(result)
       else if (result.skipped[0]?.existingTaskId) setExistingTask(result.skipped[0].existingTaskId)
       else setError('任务未能加入队列，请稍后再试。')
@@ -128,7 +125,7 @@ export default function RecoverDownloadAttachments({ task, onClose, onAdded, onO
     {!item && <p className="detail-text">先检查来源当前能提供哪些字幕和附件。</p>}
     {item && <>
       {showFiles && <>
-        <p className="detail-text">所选附件将保存为单独的任务，原文件保留。</p>
+        <p className="detail-text">补下载进度和文件可从原成品详情查看。</p>
         <div className="attachment-recovery-choices" role="group" aria-label="选择要补下载的附件">
           {showSubtitleFile && <label className="checkline">
             <input type="checkbox" checked={subtitle && sourceHasSubtitles} disabled={!sourceHasSubtitles || Boolean(busy)}

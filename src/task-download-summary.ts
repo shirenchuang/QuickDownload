@@ -26,7 +26,7 @@ function outputExtensions(files?: string[]) {
   }))].join(' / ')
 }
 
-export function taskDownloadSpec(task: Pick<Task, 'options' | 'batchMerge' | 'mediaFiles' | 'audioFiles' | 'subtitleFiles'> & { item?: Task['item'] }) {
+export function taskDownloadSpec(task: Pick<Task, 'options' | 'batchMerge' | 'mediaFiles' | 'audioFiles' | 'subtitleFiles' | 'attachmentRecoverySources'> & { item?: Task['item'] }) {
   if (task.batchMerge) return '合并视频 · ' + mergeModes[task.batchMerge.mode].format
   const options = task.options
   const actualFormats = outputExtensions(task.mediaFiles)
@@ -40,6 +40,7 @@ export function taskDownloadSpec(task: Pick<Task, 'options' | 'batchMerge' | 'me
   const hlsSuffix = hls ? ' · ' + hls : ''
   const rate = audioRateLabel(options)
   if (options.mode === 'pack') {
+    if (!options.packVideo && task.attachmentRecoverySources?.length) return describeContent(options)
     const audio = includesPackAudio(options)
       ? ' · 独立音轨' + (task.audioFiles?.length ? ' · ' + task.audioFiles.length + ' 个文件' : '') +
         ' · ' + (outputExtensions(task.audioFiles) || audioFormats[options.audioFormat].label) + (rate ? ' · ' + rate : '')

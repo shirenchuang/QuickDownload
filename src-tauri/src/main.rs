@@ -757,6 +757,16 @@ fn enqueue(
 }
 
 #[tauri::command]
+fn enqueue_attachment_recovery(
+    queue: State<'_, Queue>,
+    source_id: String,
+    item: MediaItem,
+    options: DownloadOptions,
+) -> Result<EnqueueResult, String> {
+    queue.enqueue_attachment_recovery(&source_id, item, options)
+}
+
+#[tauri::command]
 async fn check_library_matches(
     queue: State<'_, Queue>,
     items: Vec<queue::library_matches::Source>,
@@ -2133,6 +2143,7 @@ fn main() {
             remove_parked_download_drafts,
             switch_download_draft,
             enqueue,
+            enqueue_attachment_recovery,
             preview_enqueue,
             check_library_matches,
             output_folders::storage::check_download_destination,
