@@ -1,5 +1,6 @@
 import { lazy, Suspense, useState } from 'react'
 import type { DownloadOptions, MediaItem, Subtitle, SubtitleChoice } from './api'
+import type { SourceSubtitleClip } from './SourceSubtitlePreview'
 import { SubtitlePreferencePicker } from './LanguagePreferencePicker'
 import { normalizedSubtitlePreference, preferredSubtitles, subtitleLanguageCode } from './subtitle-preference'
 import { Icon } from './ui'
@@ -27,10 +28,11 @@ export function hasSelectedSubtitles(item: MediaItem, options: SubtitleOptions) 
   })
 }
 
-export function SubtitlePicker({ items, options, onChange, disabled }: {
+export function SubtitlePicker({ items, options, onChange, clip, disabled }: {
   items: MediaItem[]
   options: SubtitleOptions
   onChange: (options: SubtitleOptions) => void
+  clip?: SourceSubtitleClip
   disabled?: boolean
 }) {
   const [query, setQuery] = useState('')
@@ -124,7 +126,7 @@ export function SubtitlePicker({ items, options, onChange, disabled }: {
     </div>
   </details>
   {preview && <Suspense fallback={<p className="sr-only" role="status">正在打开字幕预览…</p>}>
-    <SourceSubtitlePreview {...preview} onClose={() => setPreview(undefined)} />
+    <SourceSubtitlePreview {...preview} clip={clip} onClose={() => setPreview(undefined)} />
   </Suspense>}
   </>
 }

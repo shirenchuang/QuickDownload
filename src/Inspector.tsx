@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ReactNode, Ref } from 'react'
 import { open } from '@tauri-apps/plugin-dialog'
-import type { BatchMergeRequest, DownloadOptions, DownloadStorage, EnqueuePreferences, HlsSection, LinkTime, MediaItem, QualityBasis, Settings, SourceCover } from './api'
+import type { BatchMergeRequest, ClipRange, DownloadOptions, DownloadStorage, EnqueuePreferences, HlsSection, LinkTime, MediaItem, QualityBasis, Settings, SourceCover } from './api'
 import { api, mediaIdentity, message } from './api'
 import { AdvancedOptionsPanel } from './AdvancedOptions'
 import { advancedDefaults, advancedOptionsForTarget, chapterSidecarFormats, thumbnailFormats, thumbnailSelections, writesAdvancedSidecars } from './advanced'
@@ -715,23 +715,43 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
     const chosen = { id: nextClipId.current++, start: formatClipTime(start), end: end === null ? '' : formatClipTime(end) }
     const parsedStart = parseClipTime(chosen.start)
     const parsedEnd = parseClipTime(chosen.end)
+    const sameRange = (draft: ClipDraft) => parseClipTime(draft.start) === parsedStart && Object.is(parseClipTime(draft.end), parsedEnd)
+    const editId = clipDrafts.find(sameRange)?.id ??
+      clipDrafts.find(draft => !draft.start.trim() && !draft.end.trim())?.id ?? chosen.id
     changeClipDrafts(previous => {
-      const existing = previous.find(draft =>
-        parseClipTime(draft.start) === parsedStart && Object.is(parseClipTime(draft.end), parsedEnd))
+      const existing = previous.find(sameRange)
       if (existing) {
         if (!toggle) return previous
         const remaining = previous.filter(draft => draft.id !== existing.id)
         return remaining.length ? remaining : [{ id: chosen.id, start: '', end: '' }]
       }
       const empty = previous.find(draft => !draft.start.trim() && !draft.end.trim())
-      if (empty) return previous.map(draft => draft.id === empty.id ? chosen : draft)
+      if (empty) return previous.map(draft => draft.id === empty.id ? { ...chosen, id: empty.id } : draft)
       return previous.length < MAX_CLIP_RANGES ? [...previous, chosen] : previous
     })
     if (!toggle) {
       requestAnimationFrame(() => clipRef.current?.querySelector<HTMLInputElement>(
-        `[data-clip-id="${chosen.id}"] input[name="${end === null ? 'clip-end' : 'clip-start'}"]`,
+        `[data-clip-id="${editId}"] input[name="${end === null ? 'clip-end' : 'clip-start'}"]`,
       )?.focus())
     }
+  }
+
+  function addSourceSubtitleClip(range: ClipRange) {
+    if (hlsSections.length) return '请先恢复整条下载，再按字幕时间截取。'
+    if (hasRemoval) return '请先清空「移除片段」中的时间段，再按字幕时间截取。'
+    const duration = selected[0]?.duration
+    const end = typeof duration === 'number' && Number.isFinite(duration) && duration > 0
+      ? Math.min(duration, range.end) : range.end
+    if (!isValidRange({ start: range.start, end })) return '这段字幕的时间超出了作品时长。'
+    const startTime = formatClipTime(range.start)
+    const endTime = formatClipTime(end)
+    const hasMatch = clipDrafts.some(draft =>
+      parseClipTime(draft.start) === parseClipTime(startTime) && parseClipTime(draft.end) === parseClipTime(endTime))
+    if (!hasMatch && clipDrafts.length >= MAX_CLIP_RANGES && clipDrafts.every(draft => draft.start.trim() || draft.end.trim())) {
+      return `每条媒体最多导出 ${MAX_CLIP_RANGES} 个片段。`
+    }
+    setMoreSettingsOpen(true)
+    applyClip({ start: range.start, end }, false)
   }
 
   function openManualTracks() {
@@ -891,7 +911,11 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
     </SelectField>
   )
   const subtitlePicker = choosingSubtitles && (hasSubtitles || options.subtitleLanguage || options.subtitlePreference || Boolean(options.subtitleTracks?.length))
-    ? <SubtitlePicker items={selected} options={options} disabled={enqueueing} onChange={value => {
+    ? <SubtitlePicker items={selected} options={options} disabled={enqueueing}
+      clip={selected.length === 1 && !hasKnownLive && selected[0].liveStatus !== 'post_live' && !recordLive ? {
+        label: knownAudioOnly(selected[0]) ? '加入音频片段' : '加入视频片段',
+        add: addSourceSubtitleClip,
+      } : undefined} onChange={value => {
       setOptions(previous => ({ ...previous, ...value }))
       setActivePreset('')
       setError('')
