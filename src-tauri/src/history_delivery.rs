@@ -1,8 +1,11 @@
 use crate::{
     batch_result,
     engine::{safe_component, safe_component_limited, INPUT_LIMIT},
-    history_export::{csv_row, fragment_warning, FRAGMENT_WARNING_COLUMN},
-    model::{Task, MAX_SAFE_JSON_INTEGER},
+    history_export::{
+        attachment_warning, csv_row, fragment_warning, FRAGMENT_WARNING_COLUMN,
+        MISSING_ATTACHMENT_COLUMN,
+    },
+    model::{MissingAttachment, Task, MAX_SAFE_JSON_INTEGER},
     output_folders::storage::{inspect_destination, Storage},
     output_inventory::{self, OutputFile},
     queue::Queue,
@@ -37,6 +40,8 @@ pub(crate) struct PreviewGroup {
     title: String,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     skipped_fragments: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    missing_attachments: Vec<MissingAttachment>,
     files: Vec<OutputFile>,
 }
 
@@ -171,6 +176,7 @@ pub(crate) fn preview(
                     task_id: id,
                     title: title.clone(),
                     skipped_fragments: task.skipped_fragments,
+                    missing_attachments: task.missing_attachments,
                     files: inventory.files,
                 });
             }
@@ -256,7 +262,11 @@ pub(crate) fn export(
     if include_links {
         columns.push("来源链接");
     }
-    columns.extend([FRAGMENT_WARNING_COLUMN, CHECKSUM_COLUMN]);
+    columns.extend([
+        FRAGMENT_WARNING_COLUMN,
+        MISSING_ATTACHMENT_COLUMN,
+        CHECKSUM_COLUMN,
+    ]);
     csv_row(&mut manifest, &columns).map_err(zip_error)?;
     for (index, file) in files.into_iter().enumerate() {
         if *cancel.borrow() {
@@ -340,6 +350,8 @@ pub(crate) fn export(
             record.push(link.as_deref().unwrap_or_default());
         }
         record.push(fragment_warning(task.skipped_fragments));
+        let missing = attachment_warning(&task.missing_attachments);
+        record.push(&missing);
         let digest = hex::encode(hash.finalize());
         record.push(&digest);
         csv_row(&mut manifest, &record).map_err(zip_error)?;

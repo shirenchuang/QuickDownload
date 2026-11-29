@@ -1,6 +1,6 @@
 {
   "name": "quickdownload",
-  "version": "0.192.111",
+  "version": "0.192.112",
   "private": true,
   "type": "module",
   "scripts": {

@@ -14,6 +14,12 @@ pub(crate) struct Check {
     pub(crate) stamp: SourceStamp,
 }
 
+#[derive(Default)]
+pub(crate) struct Inspection {
+    pub(crate) audio: BTreeMap<String, Check>,
+    pub(crate) video_without_subtitles: bool,
+}
+
 fn stamp(path: &Path) -> Option<SourceStamp> {
     let metadata = fs::symlink_metadata(path).ok()?;
     metadata
@@ -27,8 +33,8 @@ pub(crate) async fn inspect(
     videos: Vec<PathBuf>,
     ffprobe: &Path,
     cancel: &mut watch::Receiver<bool>,
-) -> BTreeMap<String, Check> {
-    let mut checked = BTreeMap::new();
+) -> Inspection {
+    let mut checked = Inspection::default();
     // A slow or unreadable output must not hold up saving the finished download.
     let _ = tokio::time::timeout(Duration::from_secs(8), async {
         for path in videos {
@@ -50,7 +56,9 @@ pub(crate) async fn inspect(
                     .iter()
                     .filter(|track| track.kind == "audio")
                     .count();
-                checked.insert(
+                checked.video_without_subtitles |=
+                    !media.tracks.iter().any(|track| track.kind == "subtitle");
+                checked.audio.insert(
                     relative.replace('\\', "/"),
                     Check {
                         tracks,

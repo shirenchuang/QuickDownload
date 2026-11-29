@@ -22,7 +22,7 @@ import { HistoryClips, SubtitleClipDialog } from './HistoryClips'
 import { HistoryTagEditor } from './HistoryTagEditor'
 import { RelinkOutputs } from './RelinkOutputs'
 import { TaskDownloadVersions } from './TaskDownloadVersions'
-import { taskDownloadSpec, taskStatuses } from './task-download-summary'
+import { missingAttachmentNotice, taskDownloadSpec, taskStatuses } from './task-download-summary'
 import { captionVersionTitles } from './transcription'
 import type { CaptionVersionsView, TranscriptionSettingsValue } from './transcription'
 import { fpsLabel } from './video-picture'
@@ -433,6 +433,7 @@ export function TaskOutputs({ task, chooseFile, captionView, transcription, onTr
         ? '合并来源曾跳过缺失分片，成品可能缺少部分内容。'
         : '下载时跳过了无法取得的分片，成品可能缺少部分内容。'}</p>}
       {!!task.mediaIssues?.length && <p className="output-notice">媒体兼容性提示 · {task.mediaIssues.map(issue => compatibilityIssues[issue]).join('；')}</p>}
+      {!!task.missingAttachments?.length && <p className="output-notice">{missingAttachmentNotice(task.missingAttachments)}。</p>}
       {task.publicationTime?.issue === 'unavailable' && <p className="output-notice">未取得来源发布日期，文件采用保存时间。</p>}
       {task.publicationTime?.issue === 'couldNotSet' && <p className="output-notice">部分文件或目录未能设置发布日期。</p>}
       {inventory && <p className="output-directory" title={inventory.directory}>{inventory.directory}</p>}

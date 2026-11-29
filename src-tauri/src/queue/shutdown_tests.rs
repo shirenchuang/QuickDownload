@@ -68,6 +68,7 @@ fn shutdown_saves_workers_progress_and_accepts_already_completed_output() {
             audio_files: Vec::new(),
             publication_time: None,
             media_issues: Vec::new(),
+            missing_attachments: Vec::new(),
             video_audio: BTreeMap::new(),
         })),
         false,

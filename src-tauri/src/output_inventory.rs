@@ -5,7 +5,8 @@ pub(crate) use subtitle::retime_lyrics_as_srt;
 pub(crate) use subtitle::timed_text_as_srt;
 
 use crate::{
-    automatic_transcription::SourceStamp, engine::published_dir, history_merge, model::Task,
+    automatic_transcription::SourceStamp, engine::published_dir, history_merge,
+    model::{MissingAttachment, Task},
 };
 use serde::Serialize;
 use std::{
@@ -464,6 +465,51 @@ fn classify(task: &Task, name: &str, primary: bool) -> FileKind {
         | "wma" => FileKind::Audio,
         _ => FileKind::Other,
     }
+}
+
+pub(crate) fn missing_file_attachments(
+    task: &Task,
+    files: &[PathBuf],
+    reported_subtitles: &[String],
+) -> Vec<MissingAttachment> {
+    let options = &task.options;
+    let mut subtitle = !reported_subtitles.is_empty();
+    let mut cover = false;
+    let mut description = false;
+    for file in files {
+        let Some(name) = file.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        let extension = file
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .unwrap_or_default();
+        match classify(task, name, false) {
+            FileKind::Subtitle => {
+                subtitle |= options.saves_native_subtitles()
+                    || extension.eq_ignore_ascii_case(&options.subtitle_format);
+            }
+            FileKind::Cover => cover = true,
+            FileKind::Details if extension.eq_ignore_ascii_case("description") => {
+                description = true;
+            }
+            _ => {}
+        }
+    }
+    [
+        (
+            options.saves_subtitle_sidecars() && !subtitle,
+            MissingAttachment::Subtitle,
+        ),
+        (options.wants_cover() && !cover, MissingAttachment::Cover),
+        (
+            options.wants_description() && !description,
+            MissingAttachment::Description,
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(missing, kind)| missing.then_some(kind))
+    .collect()
 }
 
 fn source_track_kind(task: &Task, name: &str) -> Option<FileKind> {

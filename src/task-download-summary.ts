@@ -1,4 +1,4 @@
-import type { Task } from './api'
+import type { MissingAttachment, Task } from './api'
 import { audioFormats, audioRateLabel, includesPackAudio } from './audio-formats'
 import { clipRanges } from './clips'
 import { describeContent } from './download-content'
@@ -7,6 +7,17 @@ import { formatClipTime } from './MediaDetails'
 import { mergeModes } from './merge-modes'
 import { extensionOf, subtitleOutputLabel } from './subtitle-formats'
 import { qualityLabel } from './ui'
+
+const attachmentLabels: Record<MissingAttachment, string> = {
+  subtitle: '字幕文件',
+  embeddedSubtitles: '内嵌字幕',
+  cover: '封面文件',
+  description: '简介',
+}
+
+export function missingAttachmentNotice(missing: MissingAttachment[]) {
+  return '保存时缺少' + missing.map(kind => attachmentLabels[kind]).join('、')
+}
 
 function outputExtensions(files?: string[]) {
   return [...new Set(files?.flatMap(file => {

@@ -7018,6 +7018,76 @@ fn soft_subtitle_mp4_and_legacy_copy_keep_captions_and_originals() {
 
 #[test]
 #[ignore = "requires yt-dlp, FFmpeg, and a running tests/media_fixture.py"]
+fn reports_missing_requested_attachments_while_keeping_the_video() {
+    use crate::model::MissingAttachment::{Cover, Description, EmbeddedSubtitles, Subtitle};
+
+    tauri::async_runtime::block_on(async {
+        let work = tempfile::tempdir().unwrap();
+        let resources = std::env::var_os("QD_TEST_RESOURCES").unwrap();
+        let base = std::env::var("QD_TEST_BASE_URL").unwrap();
+        let tools = Tools::discover(Path::new(&resources), work.path().join("cache"));
+        let database = work.path().join("queue.sqlite3");
+        let settings = Settings {
+            destination: work.path().join("downloads").to_string_lossy().into_owned(),
+            concurrency: 2,
+            connection: Default::default(),
+            transcription: Default::default(),
+            folder_by: Default::default(),
+        };
+        let queue = Queue::open(&database, settings.clone(), tools.clone()).unwrap();
+        let cases = [
+            (
+                "fixture.mp4",
+                "en",
+                &[Subtitle, Cover, Description, EmbeddedSubtitles][..],
+            ),
+            ("page.html", "en", &[][..]),
+            ("page.html", "de", &[Subtitle, EmbeddedSubtitles][..]),
+        ];
+        for (path, language, _) in cases {
+            let items = tools
+                .analyze(vec![format!("{base}/{path}")], &settings.connection)
+                .await
+                .unwrap()
+                .items;
+            assert_eq!(items.len(), 1);
+            let mut pack = options(Mode::Pack);
+            pack.pack_video = true;
+            pack.pack_subtitles = true;
+            pack.pack_cover = true;
+            pack.pack_description = true;
+            pack.subtitle_format = "srt".into();
+            pack.subtitle_language = Some(language.into());
+            pack.advanced.embed_subtitles = true;
+            queue.enqueue(items, pack).unwrap();
+        }
+        let results = wait_for_finished(&queue).await;
+        assert_eq!(results.len(), cases.len());
+        drop(queue);
+        let reopened = Queue::open(&database, settings, tools).unwrap();
+        for ((result, task), (path, language, missing)) in results
+            .iter()
+            .zip(reopened.snapshot().tasks)
+            .zip(cases)
+        {
+            assert_eq!(
+                result.status,
+                Status::Done,
+                "{path}/{language}: {:?}",
+                result.error
+            );
+            assert_eq!(task.status, Status::Done);
+            assert_eq!(task.missing_attachments, missing, "{path}/{language}");
+            let output = reopened.output_path(&task.id).unwrap();
+            assert!(output.read_dir().unwrap().any(|file| {
+                file.unwrap().path().extension().is_some_and(|ext| ext == "mp4")
+            }));
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires yt-dlp, FFmpeg, and a running tests/media_fixture.py"]
 fn real_media_queue_and_reopen() {
     tauri::async_runtime::block_on(async {
         let base =
