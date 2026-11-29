@@ -1,20 +1,24 @@
 import { useEffect, useState } from 'react'
 import { api, message, rateLimitedUntil } from './api'
-import type { MediaItem, OutputSubtitleReview, Subtitle } from './api'
+import type { ClipRange, MediaItem, OutputSubtitleReview, Subtitle } from './api'
 import { RetryTime, useRetryClock } from './RetryTime'
 import { SubtitleOutputReview } from './SubtitleOutputReview'
 import { Modal } from './ui'
 import './batch-media.css'
 import './task-outputs.css'
 
-export default function SourceSubtitlePreview({ item, track, onClose }: {
+export type SourceSubtitleClip = { label: string; add: (range: ClipRange) => string | undefined }
+
+export default function SourceSubtitlePreview({ item, track, clip, onClose }: {
   item: MediaItem
   track: Subtitle
+  clip?: SourceSubtitleClip
   onClose: () => void
 }) {
   const [attempt, setAttempt] = useState(0)
   const [review, setReview] = useState<OutputSubtitleReview>()
   const [failure, setFailure] = useState<{ text: string; until?: number }>()
+  const [clipError, setClipError] = useState<string>()
   const now = useRetryClock([failure?.until])
   const until = failure?.until
   const coolingDown = until !== undefined && until > now
@@ -34,7 +38,13 @@ export default function SourceSubtitlePreview({ item, track, onClose }: {
     <div className="batch-media-body">
       <p className="detail-name">{item.title}</p>
       <p className="field-hint">{label} · {track.automatic ? '自动字幕' : '人工字幕'}</p>
-      {review ? <SubtitleOutputReview review={review} transcript={false} source /> :
+      {clipError && <p className="dialog-error" role="alert">{clipError}</p>}
+      {review ? <SubtitleOutputReview review={review} transcript={false} source clipLabel={clip?.label}
+        onClip={clip && (range => {
+          const error = clip.add(range)
+          if (error) setClipError(error)
+          else onClose()
+        })} /> :
         failure ? <>
           <p className="dialog-error" role="alert">{failure.text}</p>
           {coolingDown && <p className="field-hint" role="status"><RetryTime until={until} /></p>}
