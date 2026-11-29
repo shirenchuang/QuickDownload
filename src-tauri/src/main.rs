@@ -163,6 +163,18 @@ fn dismiss_external_links(
 }
 
 #[tauri::command]
+async fn store_external_link_batch(
+    app: AppHandle,
+    links: Vec<external_links::IncomingLink>,
+) -> Result<external_links::ImportReceipt, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<external_links::Inbox>().store_batch(links)
+    })
+    .await
+    .map_err(|_| "保存批量链接时中断")?
+}
+
+#[tauri::command]
 async fn import_external_links(
     app: AppHandle,
     window: WebviewWindow,
@@ -2001,6 +2013,7 @@ fn main() {
             get_snapshot,
             get_external_links,
             dismiss_external_links,
+            store_external_link_batch,
             import_external_links,
             task_diagnostics,
             get_tools,

@@ -258,6 +258,7 @@ export type EngineExtractor = { name: string; broken: boolean; description?: str
 export type EngineExtractorCatalog = { version: string | null; entries: EngineExtractor[] }
 export type EngineExtractorMatch = { entries: EngineExtractor[]; localSupport: string | null }
 export const batchLinkLimit = 100
+export const inboxLinkLimit = 2000
 export type DownloadBatch = {
   title: string; failureLimit?: number; failures: number; successLimit?: number; completed?: number
   stopOnArchive?: boolean; archiveBoundary?: string; stopOnFiltered?: boolean; filterBoundary?: string
@@ -275,7 +276,7 @@ export type Snapshot = {
 }
 export type TaskProgress = Pick<Task, 'id' | 'status' | 'progress' | 'speed' | 'eta' | 'downloadStep' | 'recordingSeconds' | 'automaticTranscriptionProgress'>
 type SnapshotUpdate = (Snapshot | (Pick<Snapshot, 'externalLinks'> & { taskProgress?: TaskProgress[] })) & { revision?: number }
-export type BatchImport = { fileName: string; urls: string[]; duplicates: number; invalid: number; ignored: number; limit: number }
+export type BatchImport = { fileName: string; urls: string[]; titles?: Record<string, string>; duplicates: number; invalid: number; ignored: number; limit: number }
 export type SavedPlaylistEntry = { position: number; title?: string; url?: string; mediaId?: string }
 export type SavedPlaylist = { url: string; title: string; fileName: string; entries: SavedPlaylistEntry[] }
 export type RestoredPlaylistPage = {
@@ -761,6 +762,8 @@ const deepSeekKeyChanges = new EventTarget()
 export const api = {
   snapshot: (revision?: number) => invoke<SnapshotUpdate>('get_snapshot', { revision }),
   getExternalLinks: () => invoke<ExternalLink[]>('get_external_links'),
+  storeExternalLinkBatch: (links: { url: string; title?: string }[]) =>
+    invoke<InboxImportReceipt>('store_external_link_batch', { links }),
   dismissExternalLinks: (ids: number[], clearRejected = false) => invoke<void>('dismiss_external_links', { ids, clearRejected }),
   importExternalLinks: () => invoke<InboxImportReceipt | null>('import_external_links'),
   checkWeChatService: (port: number) => invoke<WeChatServiceStatus>('check_wechat_channels_service', { port }),

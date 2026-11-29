@@ -33,7 +33,7 @@ static SHARED_URL: LazyLock<Regex> = LazyLock::new(|| {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Links {
     pub urls: Vec<String>,
-    #[serde(skip)]
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
     pub titles: HashMap<String, String>,
     pub duplicates: usize,
     pub invalid: usize,
@@ -503,6 +503,8 @@ mod tests {
         assert_eq!(file.links.titles[source], "苹果合集");
         assert_eq!(file.links.duplicates, 1);
         assert_eq!(file.links.invalid, 2);
+        let imported = serde_json::to_value(&file).unwrap();
+        assert_eq!(imported["titles"][source], "苹果合集");
     }
 
     #[test]
