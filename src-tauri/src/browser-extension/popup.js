@@ -1,7 +1,7 @@
 import { handoff, maxSources, sourceUrl } from './links.js';
 import { mediaCandidates, readMediaSnapshot } from './media.js';
 import { douyinWorkId, readDouyinWork } from './douyin.js';
-import { creatorCsv, creatorPage, creatorProfile, creatorSessionKey, mergeCreatorWorks, readCreatorWorks } from './creator-works.js';
+import { creatorCsv, creatorPage, creatorProfile, creatorSessionKey, filterCreatorWorks, mergeCreatorWorks, readCreatorWorks } from './creator-works.js';
 
 const source = document.querySelector('#source');
 const send = document.querySelector('#send');
@@ -71,6 +71,8 @@ async function showCreator(tabId, page, site) {
   const storageStatus = document.querySelector('#creator-storage-status');
   const list = document.querySelector('#creator-list');
   const works = document.querySelector('#creator-works');
+  const search = document.querySelector('#creator-search');
+  const filterStatus = document.querySelector('#creator-filter-status');
   const refresh = document.querySelector('#refresh-works');
   const select = document.querySelector('#select-works');
   const clear = document.querySelector('#clear-works');
@@ -81,7 +83,8 @@ async function showCreator(tabId, page, site) {
   const saveHint = document.querySelector('#save-works-hint');
   const tab = site === 'bilibili' ? '投稿' : '作品';
   let collected = empty();
-  let checkboxes = [];
+  let rows = [];
+  let visibleInputs = [];
   creator.hidden = false;
   if (site === 'bilibili' && /^\/\d+\/?$/.test(page.pathname)) {
     const videos = document.querySelector('#space-videos');
@@ -89,18 +92,46 @@ async function showCreator(tabId, page, site) {
     videos.hidden = false;
   }
 
+  function updateSelectionStatus() {
+    const filtering = Boolean(search.value.trim());
+    const visibleSelected = visibleInputs.filter(input => input.checked).length;
+    const totalSelected = collected.selected.length;
+    const hiddenSelected = totalSelected - visibleSelected;
+    selectedCount.textContent = [
+      `已勾选 ${totalSelected} 项`,
+      hiddenSelected > 0 && `其中 ${hiddenSelected} 项在搜索结果外`,
+      totalSelected > maxSources && `直发限 ${maxSources} 项`,
+    ].filter(Boolean).join(' · ');
+    select.textContent = filtering ? '勾选当前结果' : '全选';
+    clear.textContent = filtering ? '取消当前勾选' : '清空勾选';
+    select.disabled = visibleSelected === visibleInputs.length;
+    clear.disabled = visibleSelected === 0;
+  }
+
+  function applySearch() {
+    const query = search.value.trim();
+    const matches = new Set(filterCreatorWorks(collected.works, query).map(work => work.url));
+    visibleInputs = [];
+    for (const { item, input } of rows) {
+      item.hidden = !matches.has(input.value);
+      if (!item.hidden) visibleInputs.push(input);
+    }
+    list.hidden = !visibleInputs.length;
+    list.scrollTop = 0;
+    filterStatus.hidden = !query;
+    filterStatus.textContent = visibleInputs.length ? `匹配 ${visibleInputs.length} / ${rows.length} 项` : '没有匹配的作品。';
+    updateSelectionStatus();
+  }
+
   function updateSelection() {
-    const selected = checkboxes.filter(input => input.checked).map(input => input.value);
+    const selected = rows.flatMap(({ input }) => input.checked ? [input.value] : []);
     collected.selected = selected;
     const selectedUrls = new Set(selected);
     const selectedWorks = collected.works.filter(work => selectedUrls.has(work.url));
     const titles = new Map(selectedWorks.filter(work => work.title).map(work => [work.url, work.title]));
     const request = handoff(selected, titles);
     const needsFile = request.status === 'limit';
-    selectedCount.textContent = selected.length > maxSources
-      ? `已勾选 ${selected.length} 项 · 直发限 ${maxSources} 项`
-      : `已勾选 ${selected.length} 项`;
-    clear.disabled = !selected.length;
+    updateSelectionStatus();
     sendWorks.hidden = !request.url;
     if (request.url) sendWorks.href = request.url;
     else sendWorks.removeAttribute('href');
@@ -129,23 +160,22 @@ async function showCreator(tabId, page, site) {
 
   function render() {
     const selected = new Set(collected.selected);
-    checkboxes = [];
-    const rows = collected.works.map(({ title, id, url }) => {
+    rows = collected.works.map(({ title, id, url }) => {
       const item = document.createElement('li');
       const label = document.createElement('label');
       const input = document.createElement('input');
       input.type = 'checkbox';
       input.value = url;
       input.checked = selected.has(url);
-      checkboxes.push(input);
       const name = document.createElement('span');
       name.textContent = title || `视频 ${id}`;
       name.title = name.textContent;
       label.append(input, name);
       item.append(label);
-      return item;
+      return { item, input };
     });
-    list.replaceChildren(...rows);
+    list.replaceChildren(...rows.map(({ item }) => item));
+    applySearch();
     updateSelection();
     works.hidden = !rows.length;
   }
@@ -182,18 +212,20 @@ async function showCreator(tabId, page, site) {
     }
   }
 
+  search.addEventListener('input', applySearch);
   select.addEventListener('click', () => {
-    checkboxes.forEach(input => { input.checked = true; });
+    visibleInputs.forEach(input => { input.checked = true; });
     updateSelection();
     void save();
   });
   clear.addEventListener('click', () => {
-    checkboxes.forEach(input => { input.checked = false; });
+    visibleInputs.forEach(input => { input.checked = false; });
     updateSelection();
     void save();
   });
   reset.addEventListener('click', () => {
     collected = empty();
+    search.value = '';
     render();
     showProgress();
     refresh.focus();

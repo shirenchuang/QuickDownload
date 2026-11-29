@@ -3,7 +3,7 @@ import test from 'node:test'
 import { handoff, selectedUrls } from '../src-tauri/src/browser-extension/links.js'
 import { mediaCandidates } from '../src-tauri/src/browser-extension/media.js'
 import { douyinWorkId, readDouyinWork } from '../src-tauri/src/browser-extension/douyin.js'
-import { creatorCsv, creatorPage, creatorProfile, creatorSessionKey, mergeCreatorWorks, readCreatorWorks } from '../src-tauri/src/browser-extension/creator-works.js'
+import { creatorCsv, creatorPage, creatorProfile, creatorSessionKey, filterCreatorWorks, mergeCreatorWorks, readCreatorWorks } from '../src-tauri/src/browser-extension/creator-works.js'
 
 const first = 'https://example.test/watch?v=a%2Bb&ref=x+y#t=10'
 
@@ -78,6 +78,19 @@ test('creator collection keeps the first-seen order, deduplicates across pages a
   assert.deepEqual(updated, { works: [named, second], limited: true })
   assert.deepEqual(previous, { works: [first], limited: false })
   assert.deepEqual(mergeCreatorWorks(updated, { works: [], limited: false }, 2), updated)
+})
+
+test('creator search matches titles and identifiers without reordering collected works', () => {
+  const works = [
+    { id: 'BV1bK411W797', title: '采访 ４Ｋ', url: 'https://www.bilibili.com/video/BV1bK411W797' },
+    { id: 'BV1bK411W798', url: 'https://www.bilibili.com/video/BV1bK411W798' },
+    { id: 'BV1bK411W799', title: '海边采访 4k', url: 'https://www.bilibili.com/video/BV1bK411W799' },
+  ]
+  assert.deepEqual(filterCreatorWorks(works, '　采访 4k '), [works[0], works[2]])
+  assert.deepEqual(filterCreatorWorks(works, '采访 w799'), [works[2]])
+  assert.deepEqual(filterCreatorWorks(works, 'bv1bk411w798'), [works[1]])
+  assert.deepEqual(filterCreatorWorks(works, '采访 w798'), [])
+  assert.deepEqual(filterCreatorWorks(works, '  '), works)
 })
 
 test('Douyin uses only the requested work and keeps progressive MP4 variants distinct from split tracks', () => {
