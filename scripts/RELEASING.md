@@ -17,6 +17,8 @@ python3.12 scripts/release-installer-checks.py public-preview v0.192.53 /绝对�
 
 此命令核对远端发布标签、源码和已公开的清单，将缺少的安装包附到已有预览 Release，再核对远端资产的大小及 SHA-256，并以未登录请求验证下载内容。重复执行会跳过一致的资产。在发布正文给出三平台直链，标明预览的签名状态、工具源码和许可证。 [GitHub 发布资产](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases) · [第三方组件声明](notices/THIRD-PARTY-NOTICES.md)
 
+也可以在 `main` 运行 **Publish preview installer downloads**，填写已有预览标签和同一提交的 **Desktop installers** 成功运行编号。工作流从 GitHub Actions 直接取得这批安装包，再执行同一组发布校验。
+
 正文中的「三平台验证记录」链接指向对应的 **Desktop installers** 运行。客户端优先使用直接下载，较早的预览版可通过验证记录查找 Actions ZIP。此类 ZIP 需登录 GitHub，且有保留期限。 [GitHub Actions 下载说明](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)
 
 ## 公开版本的签名安装包

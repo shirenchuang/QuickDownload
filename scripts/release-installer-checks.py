@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 import subprocess
+import tempfile
 import tomllib
 from pathlib import Path
 
@@ -20,6 +21,12 @@ def git(*args):
     return subprocess.run(
         ['git', *args], cwd=ROOT, text=True, capture_output=True, check=True,
     ).stdout.strip()
+
+
+def github(path):
+    return json.loads(subprocess.check_output(
+        ['gh', 'api', f'repos/{REPOSITORY}/{path}'], text=True,
+    ))
 
 
 def release_source(tag, base):
@@ -123,11 +130,6 @@ def public_preview(tag, directory):
         raise ValueError('SOURCE-COMMIT.txt does not match the release tag.')
     hashes.update({name: digest(files[name]) for name in MANIFESTS})
 
-    def github(path):
-        return json.loads(subprocess.check_output(
-            ['gh', 'api', f'repos/{REPOSITORY}/{path}'], text=True,
-        ))
-
     ref = github(f'git/ref/tags/{tag}')['object']
     if ref['type'] != 'commit' or ref['sha'] != commit:
         raise ValueError(f'The published tag {tag} does not match {commit}.')
@@ -171,6 +173,40 @@ def public_preview(tag, directory):
         print(url)
 
 
+def public_preview_run(tag, run_id):
+    if not re.fullmatch(r'[1-9][0-9]{0,19}', run_id):
+        raise ValueError('Use the numeric Desktop installers run ID.')
+    commit, version = release_source(tag, 'origin/main')
+    run = github(f'actions/runs/{run_id}')
+    if (str(run['id']) != run_id
+            or run['path'] != '.github/workflows/desktop-build.yml'
+            or run['status'] != 'completed'
+            or run['conclusion'] != 'success'
+            or run['head_sha'] != commit):
+        raise ValueError('Use a successful Desktop installers run for the tagged source commit.')
+
+    artifacts = dict(zip(
+        ('QuickDownload-macos-arm64', 'QuickDownload-macos-x64', 'QuickDownload-windows-x64'),
+        ((name,) for name in installer_names(version)),
+        strict=True,
+    ))
+    artifacts['QuickDownload-preview-checksums'] = MANIFESTS
+    with tempfile.TemporaryDirectory(prefix='quickdownload-preview-') as scratch:
+        download_root = Path(scratch)
+        download = ['gh', 'run', 'download', run_id, '--repo', REPOSITORY, '--dir', scratch]
+        for name in artifacts:
+            download.extend(('--name', name))
+        subprocess.run(download, check=True)
+        verified = download_root / 'installers'
+        verified.mkdir()
+        for artifact, names in artifacts.items():
+            directory = download_root / artifact
+            files = package_files(directory, names)
+            for name in names:
+                files[name].rename(verified / name)
+        public_preview(tag, verified)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
@@ -186,6 +222,9 @@ def main():
     publish = commands.add_parser('public-preview')
     publish.add_argument('tag')
     publish.add_argument('directory', type=Path)
+    publish_run = commands.add_parser('public-preview-run')
+    publish_run.add_argument('tag')
+    publish_run.add_argument('run_id')
     args = parser.parse_args()
     try:
         if args.command == 'source':
@@ -194,8 +233,10 @@ def main():
             checksums(args.version, args.directory)
         elif args.command == 'preview':
             preview_checksums(args.version, args.directory)
-        else:
+        elif args.command == 'public-preview':
             public_preview(args.tag, args.directory)
+        else:
+            public_preview_run(args.tag, args.run_id)
     except (KeyError, OSError, StopIteration, ValueError) as error:
         parser.exit(1, f'{error}\n')
     except subprocess.CalledProcessError:
