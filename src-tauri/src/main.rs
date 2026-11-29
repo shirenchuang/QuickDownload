@@ -2209,6 +2209,7 @@ fn main() {
             merge_history_command::export_history_tracks,
             merge_history_command::prepare_history_transcription,
             merge_history_command::pick_transcription_media,
+            merge_history_command::transcription_audio_tracks,
             merge_history_command::pick_audio_batch_media,
             merge_history_command::export_audio_batch,
             merge_history_command::export_track_batch,
