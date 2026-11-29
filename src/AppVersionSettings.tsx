@@ -45,6 +45,7 @@ export function AppVersionSettings() {
   }
 
   const installer = release?.installer
+  const previewArchive = release?.newerPreviewArchive
   const fallback = installer && installer.version !== release?.version
   return <section className="tool-panel" aria-labelledby="app-version-heading">
     <div className="tool-heading">
@@ -60,20 +61,27 @@ export function AppVersionSettings() {
       ? `发现${release.prerelease ? '预览版' : '新版本'} ${release.version}`
       : '当前版本没有可用更新。'}</p>}
     {release?.newer && <div className="app-update-download">
-      {(!installer || fallback) && <p className="field-hint" role="status">
+      {(!installer || (fallback && previewArchive?.version !== release.version)) && <p className="field-hint" role="status">
         {release.version} 暂未确认这台电脑可用的安装包。
         {fallback && ` 可先获取 ${installer.version}。`}
       </p>}
       <div className="app-update-actions">
         {installer && <button className="primary-button" type="button"
           onClick={() => void open(installer.url)}>
-          <Icon name="tray" />{installer.previewArchive ? '获取' : '下载'} {installer.platform} 安装包{fallback && ` ${installer.version}`}
+          <Icon name="tray" />{installer.previewArchive ? `获取 ${installer.platform} 试用 ZIP` :
+            `下载 ${installer.platform} 安装包`}{fallback && ` ${installer.version}`}
         </button>}
         <button className="secondary-button" type="button"
           onClick={() => void open(`${releasesPage}/tag/v${release.version}`)}>打开 {release.version} 发布页</button>
       </div>
       {installer && <p className="field-hint">{installer.previewArchive ? `ZIP · ${formatSize(installer.bytes)}。在浏览器登录 GitHub，下载后解压安装。` :
         `安装包 · ${formatSize(installer.bytes)}`}</p>}
+      {previewArchive && <div className="app-update-actions">
+        <button className="secondary-button" type="button" onClick={() => void open(previewArchive.url)}>
+          获取 {previewArchive.version} 试用 ZIP
+        </button>
+        <span className="field-hint">{formatSize(previewArchive.bytes)} · 登录 GitHub 后下载并解压</span>
+      </div>}
       {Boolean(release.changes?.length) && <details className="app-update-changes">
         <summary>{release.version} 有哪些改动</summary>
         <ul>{release.changes?.map((change, index) => <li key={index}>{change}</li>)}</ul>
