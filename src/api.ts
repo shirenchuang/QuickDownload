@@ -385,7 +385,7 @@ export type PlanReviewRow = {
   title: string
   source: string
   sourceIndex?: number
-  action: 'queue' | 'duplicate' | 'saveAgain' | 'reuse' | 'archived' | 'filtered' | 'excluded' | 'excludedNoAudio' |
+  action: 'queue' | 'duplicate' | 'saveAgain' | 'reuse' | 'archived' | 'filtered' | 'excluded' | 'excludedNoAudio' | 'excludedManually' |
     'pauseOnArchive' | 'pauseOnFilter' | 'afterPause'
   status: 'notChecked' | 'reviewed' | 'filtered' | 'missingDetails' | 'rateLimited'
   folderName?: string

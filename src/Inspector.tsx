@@ -853,10 +853,14 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
     }
   }
 
-  function changePreviewOrder(ordered: MediaItem[]) {
-    setManualRanks(new Map(ordered.map((item, index) => [mediaIdentity(item), index])))
-    setBatchOrder('custom')
-    setPreview(previous => previous && { ...previous, items: ordered, orderLabel: batchOrderLabels.custom })
+  function changePreviewItems(items: MediaItem[], change: 'order' | 'selection') {
+    if (change === 'order') {
+      setManualRanks(new Map(items.map((item, index) => [mediaIdentity(item), index])))
+      setBatchOrder('custom')
+    }
+    setPreview(previous => previous && {
+      ...previous, items, orderLabel: change === 'order' ? batchOrderLabels.custom : previous.orderLabel,
+    })
   }
 
   async function loadDetails(candidates: MediaItem[]) {
@@ -1484,7 +1488,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
         </div>}
       </div>
       {preview && <Suspense fallback={<p className="field-hint" role="status">正在打开下载计划…</p>}>
-        <DownloadPreview draft={preview} onReorder={changePreviewOrder}
+        <DownloadPreview draft={preview} onItemsChange={changePreviewItems}
           context={{ defaultDestination, libraryTasks, transcription, onTranscriptionInstalled }}
           onOpenLibraryTask={onOpenLibraryTask}
           onAdjustAudio={excluded => {

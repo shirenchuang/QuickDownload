@@ -31,7 +31,7 @@ export default function HistoryDownloadAgain({ task, editorContext, onPlanAdded,
 
   return <DownloadPreview draft={draft} context={editorContext} saveCopy
     onClose={() => setPreview(false)}
-    onReorder={items => setDraft(current => ({ ...current, items }))}
+    onItemsChange={items => setDraft(current => ({ ...current, items }))}
     onPreferencesChange={preferences => setDraft(current => ({ ...current, preferences }))}
     onAdjustAudio={() => { setFocus('audio'); setPreview(false) }}
     onConfirm={async (allowDuplicate, excluded) => {
