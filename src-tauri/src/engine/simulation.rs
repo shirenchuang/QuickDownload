@@ -590,6 +590,9 @@ impl Tools {
             if let Some(hint) = unavailable_preferred_format(options, &message) {
                 return Err(hint.into());
             }
+            if format_check.is_some() && message.contains("Requested format is not available") {
+                return Err("试读后没有可用的所选轨道。可更换画质或格式，或稍后重试。".into());
+            }
             return Err(DiagnosticTrace::legacy(&message).summary());
         }
         let out = String::from_utf8_lossy(&out);

@@ -6303,9 +6303,10 @@ fn format_checks_select_the_readable_fallback_in_preview_and_download() {
         let report = serde_json::to_value(preview).unwrap();
         let row = &report["rows"][0];
         assert_eq!(row["files"], serde_json::json!([]), "{row}");
-        assert!(row["warning"]
-            .as_str()
-            .is_some_and(|warning| !warning.is_empty()));
+        assert_eq!(
+            row["warning"],
+            "试读后没有可用的所选轨道。可更换画质或格式，或稍后重试。"
+        );
         assert!(row.get("formatCheck").is_none());
         assert!(!destination.exists(), "format checks must not create download files");
 
