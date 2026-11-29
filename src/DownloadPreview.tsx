@@ -238,7 +238,6 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
     const index = positions.get(key)
     return index === undefined ? [] : [draft.items[index]]
   })
-  const pendingReview = reviewItems.filter(item => !simulatedRows.has(mediaIdentity(item)))
   const checkedRows = [...reviewKeys].flatMap(key => {
     const details = simulatedRows.get(key)
     return details ? [details] : []
@@ -246,7 +245,6 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
   const incomplete = checkedRows.filter(missingPlanDetails)
   const now = useRetryClock(incomplete.map(row => row.rateLimitedUntil))
   const retryKeys = new Set(incomplete.filter(row => (row.rateLimitedUntil ?? 0) <= now).map(row => row.key))
-  const readyToRetry = reviewItems.filter(item => retryKeys.has(mediaIdentity(item)))
   const clipCount = clipRanges(draft.options).length
   const removals = normalizeRemoval(draft.options.removeRanges ?? [])
   const audioPreference = !draft.options.advanced?.formatSelector?.trim() && draft.options.audioPreference
@@ -291,11 +289,8 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
   const storageWarnings = storage.map(storageWarning).filter(Boolean)
   const locationWarning = storageWarnings.length > 1
     ? `${storageWarnings.length} 处保存位置需要检查` : storageWarnings[0]
-  const reviewLabel = simulationRun ? '正在核对…' : !checkedRows.length ?
-    (selectionRules.length ? '核对筛选和文件' : '核对成品与处理方式') : pendingReview.length ?
-      `核对下一批 · ${Math.min(pendingReview.length, simulationPageSize)} 项` :
-      reviewItems.length > simulationPageSize ? '重新核对全部' : '重新核对'
   const terms = normalizeSearch(search).trim().split(/\s+/).filter(Boolean)
+  const filteredReview = terms.length > 0 || onlyNotices
   const listRows = rows.map((row, index) => {
     const detail = reviewKeys.has(row.key) ? simulatedRows.get(row.key) : undefined
     const notice = actionsWithNotice.has(actionForRow(row, index, detail)) ||
@@ -311,6 +306,22 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
     const match = normalizeSearch(fields)
     return terms.every(term => match.includes(term))
   })
+  const visibleKeys = filteredReview ? new Set(visibleRows.map(({ row }) => row.key)) : reviewKeys
+  const reviewScope = filteredReview ? reviewItems.filter(item => visibleKeys.has(mediaIdentity(item))) : reviewItems
+  const pendingReview = reviewScope.filter(item => !simulatedRows.has(mediaIdentity(item)))
+  const readyToRetry = reviewScope.filter(item => retryKeys.has(mediaIdentity(item)))
+  const incompleteInScope = incomplete.filter(row => visibleKeys.has(row.key))
+  const itemsToReview = pendingReview.length > 0 ? pendingReview : filteredReview ? reviewScope.filter(item => {
+    const detail = simulatedRows.get(mediaIdentity(item))
+    return detail && (!missingPlanDetails(detail) || retryKeys.has(detail.key))
+  }) : reviewItems
+  const batchCount = Math.min(itemsToReview.length, simulationPageSize)
+  const nextBatchLabel = filteredReview ? '核对当前结果' : '核对下一批'
+  const recheckLabel = filteredReview ? '重新核对当前结果' :
+    reviewItems.length > simulationPageSize ? '重新核对全部' : '重新核对'
+  const reviewLabel = simulationRun ? '正在核对…' :
+    !filteredReview && !checkedRows.length ? (selectionRules.length ? '核对筛选和文件' : '核对成品与处理方式') :
+    pendingReview.length > 0 ? `${nextBatchLabel} · ${batchCount} 项` : recheckLabel
 
   function move(index: number, direction: -1 | 1) {
     if (!canReorder) return
@@ -593,9 +604,9 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
             aria-pressed={editingOrder} onClick={() => setEditingOrder(previous => !previous)}>
             {editingOrder ? '完成排序' : '调整顺序'}
           </button>}
-          {reviewItems.length > 0 && <button className="secondary-button" type="button" disabled={!canReorder}
-            onClick={() => void simulate(pendingReview.length ? pendingReview : reviewItems,
-              !pendingReview.length && reviewItems.length > simulationPageSize, !pendingReview.length)}>
+          {itemsToReview.length > 0 && <button className="secondary-button" type="button" disabled={!canReorder}
+            onClick={() => void simulate(itemsToReview, !pendingReview.length && itemsToReview.length > simulationPageSize,
+              !filteredReview && !pendingReview.length)}>
             {reviewLabel}
           </button>}
           {simulationRun?.continuous ? <button className="secondary-button" type="button" disabled={simulationRun.stopping}
@@ -604,7 +615,7 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
               setSimulationRun({ ...simulationRun, stopping: true })
             }}>{simulationRun.stopping ? '本批结束后停止' : '停止连续核对'}</button> :
             pendingReview.length > simulationPageSize && <button className="secondary-button" type="button" disabled={!canReorder}
-              onClick={() => void simulate(pendingReview, true)}>连续核对剩余 {pendingReview.length} 项</button>}
+              onClick={() => void simulate(pendingReview, true)}>{filteredReview ? '连续核对当前结果 · ' : '连续核对剩余 '}{pendingReview.length} 项</button>}
         </div>
       </div>
       {commonFolder && <p className="download-plan-path" title={commonFolder}>{mergeRequested && '原视频保存位置 · '}{commonFolder}</p>}
@@ -612,7 +623,7 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
       {simulationRun && <p className="detail-text" role="status">正在查询本批媒体信息…</p>}
       {checkedRows.length > 0 && <div className="download-plan-review">
         <p className="detail-text" role="status">
-          已查询 {checkedRows.length} / {reviewItems.length} 项。
+          {filteredReview ? '全计划已查询' : '已查询'} {checkedRows.length} / {reviewItems.length} 项。
           {incomplete.length > 0 && `${incomplete.length} 项未取得详情。`}
           {rows.length > 1 && processingCount > 0 && `${processingCount} 项涉及转码、精确截取或转写。`}
           {includesMedia && '成品大小在处理后确定。合并、转码及临时文件可能需要额外空间。'}
@@ -627,7 +638,7 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
             onChange={event => { setOmitSilent(event.currentTarget.checked); setExportNotice('') }} />
           <span>本次跳过这 {silentRows.length} 项{silentRows.some(row => row.files.length > 1 || row.sidecars?.length) && '，包括它们的片段和附属文件'}</span>
         </label>}
-        {incomplete.length > 0 && <button className="media-link-button" type="button" disabled={!canReorder || !readyToRetry.length}
+        {incompleteInScope.length > 0 && <button className="media-link-button" type="button" disabled={!canReorder || !readyToRetry.length}
           onClick={() => void simulate(readyToRetry, readyToRetry.length > simulationPageSize)}>
           {readyToRetry.length ? `重试未取得详情的 ${readyToRetry.length} 项` : '等待限流结束后可重试'}
         </button>}
@@ -644,7 +655,7 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
         </label>
         {(noticeCount > 0 || onlyNotices) && <button type="button" className="secondary-button"
           aria-pressed={onlyNotices} onClick={() => setOnlyNotices(previous => !previous)}>只看有提示 · {noticeCount}</button>}
-        {(terms.length > 0 || onlyNotices) &&
+        {filteredReview &&
           <span role="status">显示 {visibleRows.length} / {rows.length} 项</span>}
       </div>}
       <TaskPages key={JSON.stringify([search, onlyNotices])} tasks={visibleRows} label="计划条目"
