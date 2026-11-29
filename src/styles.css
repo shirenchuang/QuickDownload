@@ -619,6 +619,16 @@ dialog::backdrop { background: #25213b59; }
   .task-picture { width: 61px; }
   .task-actions { gap: 4px; }
 }
+@media (min-width: 731px) and (max-width: 1040px) {
+  .workspace[data-options-open="true"] .main .task-card:is([data-status="waiting"], [data-status="paused"]) {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .workspace[data-options-open="true"] .main .task-card:is([data-status="waiting"], [data-status="paused"]) > .task-actions {
+    grid-column: 2 / -1;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+}
 @media (max-width: 730px) {
   .window { min-height: 100vh; min-height: 100dvh; height: auto; grid-template-rows: 1fr 32px; }
   .workspace, .workspace[data-options-open="true"] { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }

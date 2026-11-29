@@ -178,7 +178,7 @@ const statuses = {
   downloading: { label: '下载中', tint: 'green' },
   processing: { label: '处理中', tint: 'green', icon: 'bars' },
   waiting: { label: '等待中', tint: 'neutral', icon: 'clock' },
-  paused: { label: '已暂停', tint: 'neutral', icon: 'pause' },
+  paused: { label: '任务已暂停', tint: 'neutral', icon: 'pause' },
   failed: { label: '下载失败', tint: 'amber', icon: 'alert' },
   archived: { label: '归档跳过', tint: 'neutral', icon: 'check' },
   filtered: { label: '筛选跳过', tint: 'neutral', icon: 'list' },
@@ -249,6 +249,8 @@ function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, onOutput
   const waitingForSiteRecovery = task.status === 'waiting' && !waitingForSite && !waitingForDestination && task.waitingForSiteRecovery
   const waitingForSiteSlot = task.status === 'waiting' && !batchStopped && !planned && !waitingForSite && !waitingForSiteRecovery &&
     !waitingForDestination && !retry && task.waitingForSiteDownloadLimit
+  const heldByQueue = task.status === 'waiting' && queuePaused && !batchStopped &&
+    !waitingForDestination && !waitingForSite && !waitingForSiteRecovery && !retry
   const resumeScope = batchStopped && queuePaused ? '队列和批次' : batchStopped ? '批次' : queuePaused ? '队列' : null
   const retryAt = retry && Math.max(retry.at, task.scheduledAt ?? 0)
   const progress = task.progress === null ? null : Math.min(100, Math.max(0, task.progress))
@@ -289,15 +291,16 @@ function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, onOutput
         </div>
       </div>
       <div className="task-actions">
-        <span className="task-badge" data-color={waitingForDestination || waitingForSite || waitingForSiteRecovery || retry || batchStopped ? 'amber' : tint}>
-          {batchStopped ? <Icon name="pause" /> : waitingForDestination ? <Icon name="folder" /> : 'icon' in badge && <Icon name={badge.icon} />}
+        <span className="task-badge" data-color={waitingForDestination || waitingForSite || waitingForSiteRecovery || retry || batchStopped || heldByQueue ? 'amber' : tint}>
+          {batchStopped || heldByQueue ? <Icon name="pause" /> : waitingForDestination ? <Icon name="folder" /> : 'icon' in badge && <Icon name={badge.icon} />}
           {recording ? '录制中' : batchStopped ? '批次暂停' : waitingForDestination ? '等待保存位置' : waitingForSite ? '站点限流' :
-            waitingForSiteRecovery ? '等待站点恢复' : retry ? '等待网络重试' : planned ? '已计划' : waitingForSiteSlot ? '等待同站下载' : task.status === 'processing' ? processingLabel(task) :
+            waitingForSiteRecovery ? '等待站点恢复' : retry ? '等待网络重试' : heldByQueue ? '队列已暂停' : planned ? '已计划' :
+            waitingForSiteSlot ? '等待同站下载' : task.status === 'processing' ? processingLabel(task) :
             task.batchMerge && task.status === 'failed' ? '合并失败' : label}
         </span>
         {recording && <button type="button" className="secondary-button finish-recording" aria-label={'结束并保存 ' + name}
           disabled={busy} onClick={() => onAction(task.id, 'finish_recording')}>结束并保存</button>}
-        {((transferring && !recording) || merging || waitingForSite || waitingForSiteRecovery || retry || waitingForDestination || waitingForSiteSlot) && <button type="button" className="icon-button" title="暂停" aria-label={'暂停 ' + name} disabled={busy} onClick={() => onAction(task.id, 'pause')}><Icon name="pause" /></button>}
+        {((transferring && !recording) || merging || task.status === 'waiting') && <button type="button" className="icon-button" title="暂停此任务" aria-label={'暂停 ' + name} disabled={busy} onClick={() => onAction(task.id, 'pause')}><Icon name="pause" /></button>}
         {task.status === 'paused' && <button type="button" className="icon-button" title="继续" aria-label={'继续 ' + name} disabled={busy} onClick={() => onAction(task.id, 'resume')}><Icon name="play" /></button>}
         {task.status === 'paused' && onRestart && canRestartTask(task) && <button type="button" className="icon-button"
           title="从头下载" aria-label={'从头下载 ' + name} disabled={busy} onClick={() => onRestart(task)}><Icon name="retry" /></button>}
@@ -334,9 +337,10 @@ function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, onOutput
         <div className="recording-duration">录到 {recordingLimit} 自动保存</div>}
       {(task.status === 'waiting' || task.status === 'paused') && progressBeforeWait &&
         <div className="task-held-progress">{progressBeforeWait}</div>}
-      {task.status === 'waiting' && task.scheduledAt != null &&
+      {(task.status === 'waiting' || task.status === 'paused') && task.scheduledAt != null &&
         <div className="task-schedule">
-          <span>计划开始 <time dateTime={new Date(task.scheduledAt * 1000).toISOString()}>{displaySchedule(task.scheduledAt)}</time></span>
+          <span>计划开始 <time dateTime={new Date(task.scheduledAt * 1000).toISOString()}>{displaySchedule(task.scheduledAt)}</time>
+            {task.status === 'paused' && ' · 继续任务后生效'}</span>
           {planned && <button type="button" className="media-link-button" disabled={busy} onClick={onEditSchedule}
             aria-label={'修改计划开始时间 ' + name}>修改时间</button>}
         </div>}
