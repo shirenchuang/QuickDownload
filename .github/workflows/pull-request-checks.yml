@@ -42,7 +42,7 @@ jobs:
           npm ci
           npm run build
       - name: Test frontend and browser extension
-        run: node --test tests/batch-metadata.mjs tests/browser-extension.mjs tests/download-storage.mjs
+        run: node --test tests/batch-metadata.mjs tests/browser-extension.mjs tests/download-storage.mjs tests/delivery-files.mjs
       - name: Test packaging tools
         run: |
           python tests/test_native_tool_cache.py
