@@ -3,7 +3,7 @@ import { api, message } from './api'
 import type { DownloadBatch, Task } from './api'
 import { displaySchedule } from './SchedulePicker'
 import { TaskPages } from './TaskPages'
-import { Icon, Modal } from './ui'
+import { Icon, Modal, Platform } from './ui'
 import './batch-media.css'
 import './batch-results.css'
 
@@ -22,16 +22,72 @@ const categories = [
 ] as const
 const HistoryDelivery = lazy(() => import('./HistoryDelivery'))
 
-export default function BatchResults({ tasks, batches, onOpen, onClose }: {
+function BatchTaskDetails({ title, tasks, initialStatus, onOpenTask, onBack, onClose }: {
+  title: string
+  tasks: Task[]
+  initialStatus?: Task['status']
+  onOpenTask: (id: string) => void
+  onBack: () => void
+  onClose: () => void
+}) {
+  const [filter, setFilter] = useState<Task['status'] | 'all'>(initialStatus ?? 'all')
+  const [query, setQuery] = useState('')
+  const term = query.trim().toLocaleLowerCase()
+  const counts = new Map<Task['status'], number>()
+  for (const task of tasks) counts.set(task.status, (counts.get(task.status) ?? 0) + 1)
+  const visible = tasks.filter(task => (filter === 'all' || filter === task.status) &&
+    [task.item.title, task.item.source, task.item.author ?? ''].some(value => value.toLocaleLowerCase().includes(term)))
+
+  return <Modal title="批次任务" className="batch-media-dialog batch-results-dialog" onClose={onClose}>
+    <div className="batch-media-body">
+      <p className="detail-name">{title}</p>
+      <div className="batch-task-filters">
+        <label className="batch-results-search">
+          <Icon name="search" tiny />
+          <input aria-label="搜索本批任务" placeholder="搜索标题、来源或作者" value={query} data-autofocus
+            onChange={event => setQuery(event.currentTarget.value)} />
+        </label>
+        <label>任务状态 <select value={filter} onChange={event => setFilter(event.currentTarget.value as Task['status'] | 'all')}>
+          <option value="all">全部 · {tasks.length}</option>
+          {categories.filter(([key]) => counts.has(key) || key === filter).map(([key, label]) =>
+            <option key={key} value={key}>{label} · {counts.get(key) ?? 0}</option>)}
+        </select></label>
+      </div>
+      <p className="field-hint" role="status">显示 {visible.length} / {tasks.length} 项</p>
+      <TaskPages key={JSON.stringify([filter, term])} tasks={visible} label="本批任务" listClassName="batch-results-list"
+        empty="没有符合当前条件的任务。" renderTask={task => {
+          const label = categories.find(([key]) => task.status === key)?.[1]
+          const action = task.status === 'done' ? '查看成品文件' : '查看任务'
+          const position = task.item.sourceIndex ?? task.item.playlistIndex
+          const needsAttention = ['failed', 'limited', 'filtered'].includes(task.status)
+          return <article key={task.id} className="batch-result">
+            <header className="batch-result-heading">
+              <div><h3 title={task.item.title}>{task.item.title}</h3>
+                <span><Platform source={task.item.source} />{position ? ` · 选集 ${position}` : ''}</span></div>
+              <span className="task-badge" data-color={task.status === 'done' ? 'green' : needsAttention ? 'amber' : 'neutral'}>{label}</span>
+            </header>
+            {task.error && (needsAttention || task.status === 'archived') && <p className="batch-task-error">{task.error}</p>}
+            <button type="button" className="media-link-button batch-task-open" aria-label={action + ' ' + task.item.title}
+              onClick={() => onOpenTask(task.id)}>{action}</button>
+          </article>
+        }} />
+    </div>
+    <div className="dialog-actions"><button type="button" className="secondary-button" onClick={onBack}>返回批次列表</button></div>
+  </Modal>
+}
+
+export default function BatchResults({ tasks, batches, onOpen, onOpenTask, onClose }: {
   tasks: Task[]
   batches?: Record<string, DownloadBatch>
   onOpen: (id: string, target: 'queue' | 'attention' | 'history') => void
+  onOpenTask: (id: string) => void
   onClose: () => void
 }) {
   const [query, setQuery] = useState('')
   const [exporting, setExporting] = useState<string>()
   const [status, setStatus] = useState('')
   const [error, setError] = useState('')
+  const [details, setDetails] = useState<{ id: string; status?: Task['status'] }>()
   const [delivery, setDelivery] = useState<{ batch: { id: string; title: string; total: number }; tasks: Task[] }>()
   const results = useMemo(() => {
     const byId = new Map<string, ResultRow>()
@@ -73,6 +129,10 @@ export default function BatchResults({ tasks, batches, onOpen, onClose }: {
     <HistoryDelivery {...delivery} onClose={() => setDelivery(undefined)} />
   </Suspense>
 
+  if (details) return <BatchTaskDetails key={details.id} title={batches?.[details.id]?.title ?? '下载批次'}
+    tasks={tasks.filter(task => task.batchId === details.id)} initialStatus={details.status} onOpenTask={onOpenTask}
+    onBack={() => setDetails(undefined)} onClose={onClose} />
+
   return <Modal title="批次结果" className="batch-media-dialog batch-results-dialog" onClose={onClose} closeDisabled={Boolean(exporting)}>
     <div className="batch-media-body">
       {results.length > 0 && <label className="batch-results-search">
@@ -95,19 +155,23 @@ export default function BatchResults({ tasks, batches, onOpen, onClose }: {
               <div><h3 title={batch.title}>{batch.title}</h3>
                 <span>{submission ? displaySchedule(submission.at) : ''}{submission ? ' · ' : ''}{row.remaining} 项任务</span></div>
               <span className="task-badge" data-color={active ? 'green' : attention ? 'amber' : 'neutral'}>
-                {active ? '进行中' : waiting ? '有待处理任务' : '本批已结束'}
+                {active ? '进行中' : attention || waiting ? '有待处理任务' : '本批已结束'}
               </span>
             </header>
-            <dl className="batch-result-counts">
-              {categories.filter(([key]) => counts[key]).map(([key, label]) => <div key={key} data-kind={key}>
-                <dt>{label}</dt><dd>{counts[key]}</dd>
-              </div>)}
-            </dl>
+            <div className="batch-result-counts" role="group" aria-label="本批任务状态">
+              {categories.filter(([key]) => counts[key]).map(([key, label]) =>
+                <button type="button" key={key} data-kind={key} disabled={Boolean(exporting)}
+                  aria-label={`查看${label}的 ${counts[key]} 项`} onClick={() => setDetails({ id, status: key })}>
+                  <span>{label}</span><strong>{counts[key]}</strong>
+                </button>)}
+            </div>
             {submission && (submission.skipped > 0 || submission.reused > 0 || removed > 0) && <p className="field-hint batch-result-extra">
               {[submission.skipped > 0 && `入队前略过 ${submission.skipped} 项`, submission.reused > 0 && `复用 ${submission.reused} 项`,
                 removed > 0 && `已移出 ${removed} 项`].filter(Boolean).join(' · ')}
             </p>}
             <div className="batch-result-actions">
+              <button className="secondary-button" type="button" disabled={Boolean(exporting)} aria-label={'查看任务明细 ' + batch.title}
+                onClick={() => setDetails({ id })}><Icon name="list" tiny />任务明细</button>
               {finished > 0 && <button className="secondary-button" type="button" disabled={Boolean(exporting)}
                 onClick={() => onOpen(id, 'history')}><Icon name="folder" tiny />查看成品</button>}
               {finished > 0 && <button className="secondary-button" type="button" aria-haspopup="dialog" disabled={Boolean(exporting)}
