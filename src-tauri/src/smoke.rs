@@ -6208,6 +6208,18 @@ fn real_media_queue_and_reopen() {
         queue
             .enqueue(vec![analysis.items[1].clone()], transcript)
             .unwrap();
+        let mut caption_clip = options(Mode::Video);
+        caption_clip.start = Some(1.0);
+        caption_clip.end = Some(3.0);
+        caption_clip.include_subtitles = true;
+        caption_clip.subtitle_format = "srt".into();
+        caption_clip.subtitle_tracks = vec![SubtitleChoice {
+            id: "fr".into(),
+            automatic: false,
+        }];
+        queue
+            .enqueue(vec![analysis.items[1].clone()], caption_clip)
+            .unwrap();
         assert!(queue
             .snapshot()
             .tasks
@@ -6219,7 +6231,7 @@ fn real_media_queue_and_reopen() {
         assert!(reopened.snapshot().paused);
         assert!(reopened.snapshot().task_notifications);
         assert!(reopened.take_task_notifications().is_empty());
-        assert_eq!(reopened.snapshot().tasks.len(), 7);
+        assert_eq!(reopened.snapshot().tasks.len(), 8);
         reopened.set_paused(false).unwrap();
         let results = wait_for_finished(&reopened).await;
         let mut outputs = Vec::new();
@@ -6370,6 +6382,33 @@ fn real_media_queue_and_reopen() {
                 .unwrap()
         };
         assert!((duration(&outputs[4]) - 3.0).abs() < 0.3, "clip failed");
+        assert!(
+            (duration(&outputs[7]) - 2.0).abs() < 0.3,
+            "captioned clip failed"
+        );
+        let captioned =
+            serde_json::to_value(crate::output_inventory::inventory(&results[7]).unwrap()).unwrap();
+        let subtitles: Vec<_> = captioned["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|entry| entry["kind"] == "subtitle")
+            .collect();
+        assert_eq!(subtitles.len(), 1);
+        let name = subtitles[0]["name"].as_str().unwrap();
+        assert!(name.ends_with(".srt"));
+        let (subtitle, _) = crate::output_inventory::review_file(
+            &results[7],
+            name,
+        )
+        .unwrap();
+        let review =
+            serde_json::to_value(crate::output_inventory::subtitle_preview(&subtitle).unwrap())
+                .unwrap();
+        assert_eq!(review["cues"].as_array().unwrap().len(), 1);
+        assert_eq!(review["cues"][0]["text"], "Sous-titres de test.");
+        assert_eq!(review["cues"][0]["startMillis"], 0);
+        assert_eq!(review["cues"][0]["endMillis"], 1000);
         let streams = Command::new(&ffprobe)
             .args([
                 "-v",
