@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ReactNode, Ref } from 'react'
 import { open } from '@tauri-apps/plugin-dialog'
-import type { BatchMergeRequest, ClipRange, DownloadOptions, DownloadStorage, EnqueuePreferences, HlsSection, LinkTime, MediaItem, QualityBasis, Settings, SourceCover } from './api'
+import type { BatchMergeRequest, ClipRange, DownloadOptions, DownloadStorage, EnqueuePreferences, HlsSection, LinkTime, MediaItem, QualityBasis, Settings, SourceCover, SubtitleChoice } from './api'
 import { api, mediaIdentity, message } from './api'
 import { AdvancedOptionsPanel } from './AdvancedOptions'
 import { advancedDefaults, advancedOptionsForTarget, chapterSidecarFormats, thumbnailFormats, thumbnailSelections, writesAdvancedSidecars } from './advanced'
@@ -525,6 +525,9 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
     return format.language && ((codec && codec !== 'none') || hlsRendition) ? [format.language] : []
   }))
   const usingOriginalClip = hasClip && options.subtitleFormat === 'original'
+  const alignedSubtitleFormat = options.subtitleFormat === 'original' || options.subtitleFormat === 'txt'
+    ? 'srt' : options.subtitleFormat
+  const subtitleClipAudio = selected.length === 1 && knownAudioOnly(selected[0])
   const subtitleClipError = usingOriginalClip && (
     (options.mode === 'video' && includeSubtitles) || (options.mode === 'pack' && packSubtitles) || advanced?.embedSubtitles
   ) ? originalClipSubtitleHint : null
@@ -736,7 +739,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
     }
   }
 
-  function addSourceSubtitleClip(range: ClipRange) {
+  function addSourceSubtitleClip(range: ClipRange, subtitle?: SubtitleChoice) {
     if (hlsSections.length) return '请先恢复整条下载，再按字幕时间截取。'
     if (hasRemoval) return '请先清空「移除片段」中的时间段，再按字幕时间截取。'
     const duration = selected[0]?.duration
@@ -752,6 +755,14 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
     }
     setMoreSettingsOpen(true)
     applyClip({ start: range.start, end }, false)
+    if (subtitle) setOptions(previous => ({
+      ...previous,
+      ...(previous.mode === 'pack' ? { packSubtitles: true } : { includeSubtitles: true }),
+      subtitleFormat: alignedSubtitleFormat,
+      subtitleLanguage: null,
+      subtitleTracks: [subtitle],
+      subtitlePreference: undefined,
+    }))
   }
 
   function openManualTracks() {
@@ -913,7 +924,8 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
   const subtitlePicker = choosingSubtitles && (hasSubtitles || options.subtitleLanguage || options.subtitlePreference || Boolean(options.subtitleTracks?.length))
     ? <SubtitlePicker items={selected} options={options} disabled={enqueueing}
       clip={selected.length === 1 && !hasKnownLive && selected[0].liveStatus !== 'post_live' && !recordLive ? {
-        label: knownAudioOnly(selected[0]) ? '加入音频片段' : '加入视频片段',
+        label: subtitleClipAudio ? '加入音频片段' : '加入视频片段',
+        subtitleFormat: subtitleClipAudio ? undefined : alignedSubtitleFormat,
         add: addSourceSubtitleClip,
       } : undefined} onChange={value => {
       setOptions(previous => ({ ...previous, ...value }))

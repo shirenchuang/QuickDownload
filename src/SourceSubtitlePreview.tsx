@@ -1,13 +1,18 @@
 import { useEffect, useState } from 'react'
 import { api, message, rateLimitedUntil } from './api'
-import type { ClipRange, MediaItem, OutputSubtitleReview, Subtitle } from './api'
+import type { ClipRange, MediaItem, OutputSubtitleReview, Subtitle, SubtitleChoice } from './api'
 import { RetryTime, useRetryClock } from './RetryTime'
 import { SubtitleOutputReview } from './SubtitleOutputReview'
+import type { SubtitleFormat } from './subtitle-formats'
 import { Modal } from './ui'
 import './batch-media.css'
 import './task-outputs.css'
 
-export type SourceSubtitleClip = { label: string; add: (range: ClipRange) => string | undefined }
+export type SourceSubtitleClip = {
+  label: string
+  subtitleFormat?: SubtitleFormat
+  add: (range: ClipRange, subtitle?: SubtitleChoice) => string | undefined
+}
 
 export default function SourceSubtitlePreview({ item, track, clip, onClose }: {
   item: MediaItem
@@ -19,6 +24,7 @@ export default function SourceSubtitlePreview({ item, track, clip, onClose }: {
   const [review, setReview] = useState<OutputSubtitleReview>()
   const [failure, setFailure] = useState<{ text: string; until?: number }>()
   const [clipError, setClipError] = useState<string>()
+  const [saveSubtitle, setSaveSubtitle] = useState(false)
   const now = useRetryClock([failure?.until])
   const until = failure?.until
   const coolingDown = until !== undefined && until > now
@@ -38,10 +44,16 @@ export default function SourceSubtitlePreview({ item, track, clip, onClose }: {
     <div className="batch-media-body">
       <p className="detail-name">{item.title}</p>
       <p className="field-hint">{label} · {track.automatic ? '自动字幕' : '人工字幕'}</p>
+      {clip?.subtitleFormat && review?.cues?.some(cue => cue.endMillis !== null && cue.endMillis > cue.startMillis) &&
+        <label className="checkline">
+          <input type="checkbox" checked={saveSubtitle} onChange={event => setSaveSubtitle(event.currentTarget.checked)} />
+          将片段字幕设为此轨 · 独立 {clip.subtitleFormat.toUpperCase()} 文件
+        </label>}
       {clipError && <p className="dialog-error" role="alert">{clipError}</p>}
       {review ? <SubtitleOutputReview review={review} transcript={false} source clipLabel={clip?.label}
         onClip={clip && (range => {
-          const error = clip.add(range)
+          const subtitle = saveSubtitle && clip.subtitleFormat ? { id: track.id, automatic: track.automatic } : undefined
+          const error = clip.add(range, subtitle)
           if (error) setClipError(error)
           else onClose()
         })} /> :
