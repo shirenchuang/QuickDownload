@@ -616,7 +616,7 @@ export type Tools = {
 }
 export type TaskAction = 'pause' | 'resume' | 'retry' | 'retry_archived' | 'retry_limited' | 'retry_network_now' | 'retry_site_once' |
   'restart_from_start' | 'remove' | 'finish_recording' | 'prioritize' | 'start_now'
-export type QueueSelectionAction = { kind: 'prioritize' | 'pause' | 'resume' | 'retry' | 'retryNetwork' | 'retrySiteOnce' | 'clearSchedule' } |
+export type QueueSelectionAction = { kind: 'prioritize' | 'pause' | 'resume' | 'retry' | 'retryNetwork' | 'retrySiteOnce' | 'restartFromStart' | 'clearSchedule' } |
   { kind: 'schedule'; scheduledAt: number }
 export type QueueSelectionResult = { applied: number; skipped: number }
 export type PendingMovePlan = { destination: string; token: string; rows: {

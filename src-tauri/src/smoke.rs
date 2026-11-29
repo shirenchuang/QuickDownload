@@ -620,7 +620,14 @@ fn fresh_retry_downloads_every_byte_after_a_corrupted_partial() {
         let mut settings = queue.settings();
         settings.connection.speed_limit_kib = None;
         queue.save_settings(settings).unwrap();
-        queue.action(&task.id, "restart_from_start").unwrap();
+        let result = queue
+            .apply_selection(
+                &[task.id.clone(), "removed".into()],
+                crate::queue::SelectionAction::RestartFromStart,
+            )
+            .unwrap();
+        let result = serde_json::to_value(result).unwrap();
+        assert_eq!(result, serde_json::json!({"applied": 1, "skipped": 1}));
         let completed = wait_for_finished(&queue).await.remove(0);
         assert_eq!(completed.id, task.id);
         assert_eq!(completed.status, Status::Done, "{:?}", completed.error);

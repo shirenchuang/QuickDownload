@@ -756,12 +756,15 @@ async fn restart_task_from_start(queue: State<'_, Queue>, id: String) -> Result<
 }
 
 #[tauri::command]
-fn apply_queue_selection(
+async fn apply_queue_selection(
     queue: State<'_, Queue>,
     ids: Vec<String>,
     action: queue::SelectionAction,
 ) -> Result<queue::SelectionResult, String> {
-    queue.apply_selection(&ids, action)
+    let queue = queue.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || queue.apply_selection(&ids, action))
+        .await
+        .map_err(|_| "批量队列操作中断")?
 }
 
 #[tauri::command]

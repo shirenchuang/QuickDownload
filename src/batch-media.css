@@ -22,6 +22,7 @@ dialog.batch-media-dialog[open] { display: flex; flex-direction: column; max-hei
 .batch-media-list input { align-self: start; accent-color: var(--accent); }
 .batch-media-list label > span { display: grid; min-width: 0; font-size: 12px; overflow-wrap: anywhere; }
 .batch-media-list small { color: var(--muted); font-size: 11px; }
+.restart-download-list > li { display: grid; gap: 3px; padding: 8px 9px; overflow-wrap: anywhere; }
 .batch-media-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
 .batch-media-options label:not(.checkline) { display: grid; gap: 4px; color: var(--muted); font-size: 12px; }
 .batch-media-options .transcription-text-option { grid-column: 1 / -1; }
