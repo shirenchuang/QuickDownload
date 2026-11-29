@@ -94,6 +94,10 @@ enum RetryMedia {
 pub struct EnqueueResult {
     pub added: usize,
     pub skipped: Vec<SkippedDownload>,
+    #[serde(rename = "taskId", skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+    #[serde(rename = "batchId", skip_serializing_if = "Option::is_none")]
+    pub batch_id: Option<String>,
     #[serde(skip_serializing_if = "is_zero")]
     pub reused: usize,
     #[serde(rename = "mergeId", skip_serializing_if = "Option::is_none")]
@@ -271,7 +275,7 @@ fn attach_download_batch(
     mut batch: DownloadBatch,
     skipped: usize,
     reused: usize,
-) {
+) -> String {
     let first = &tasks[0].item;
     let title = first
         .playlist_title
@@ -290,7 +294,7 @@ fn attach_download_batch(
         skipped,
         reused,
     });
-    assign_download_batch(&mut snapshot.download_batches, tasks, batch);
+    assign_download_batch(&mut snapshot.download_batches, tasks, batch)
 }
 
 fn assign_download_batch(
@@ -979,6 +983,9 @@ impl Queue {
         if additions.is_empty() {
             return Ok(report);
         }
+        if report.added == 1 && report.merge_id.is_none() {
+            report.task_id = Some(additions[0].id.clone());
+        }
         let mut next = runtime.snapshot.clone();
         let failure_limit = batch.failure_limit.filter(|_| additions.len() > 1);
         let success_limit = batch.success_limit.filter(|_| additions.len() > 1);
@@ -990,7 +997,7 @@ impl Queue {
             || failure_limit.is_some()
             || success_limit.is_some()
         {
-            attach_download_batch(
+            report.batch_id = Some(attach_download_batch(
                 &mut next,
                 &mut additions,
                 DownloadBatch {
@@ -1002,7 +1009,7 @@ impl Queue {
                 },
                 report.skipped.len(),
                 report.reused,
-            );
+            ));
         }
         next.tasks.extend(additions);
         runtime.commit(next)?;
@@ -4867,10 +4874,12 @@ mod tests {
         let mut ready = media(2);
         ready.author = Some("第二位作者".into());
         let recipe = options(Mode::Video);
-        queue
+        let initial = queue
             .enqueue(vec![duplicate.clone()], recipe.clone())
             .unwrap();
         let existing_task_id = queue.snapshot().tasks[0].id.clone();
+        assert_eq!(initial.task_id.as_deref(), Some(existing_task_id.as_str()));
+        assert!(initial.batch_id.is_none());
         queue.set_archive_skipping(true).unwrap();
         let input = vec![ready.clone(), duplicate.clone(), ready.clone()];
         let when = now_seconds() + 200;
@@ -4933,6 +4942,9 @@ mod tests {
         assert_eq!(report["skipped"][0]["title"], preview.rows[1].title);
         assert_eq!(report["skipped"][0]["existingTaskId"], existing_task_id);
         let added = queue.snapshot().tasks.pop().unwrap();
+        assert_eq!(report["taskId"], added.id);
+        assert_eq!(report["batchId"].as_str(), added.batch_id.as_deref());
+        assert!(added.batch_id.is_some());
         assert_eq!(added.scheduled_at, Some(when));
         assert_eq!(added.destination, preview.rows[0].destination);
         assert!(queue

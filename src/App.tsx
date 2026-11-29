@@ -136,7 +136,7 @@ export function App() {
   const [currentOptions, setCurrentOptions] = useState<DownloadOptions>(defaultOptions)
   const [analyzing, setAnalyzing] = useState(false)
   const [enqueueing, setEnqueueing] = useState(false)
-  const [intakeCompletion, setIntakeCompletion] = useState<{ revision: number; scheduled: boolean }>()
+  const [intakeSubmission, setIntakeSubmission] = useState<{ revision: number; scheduled: boolean; taskId?: string; batchId?: string }>()
   const [duplicateReport, setDuplicateReport] = useState<(Pick<EnqueueResult, 'added' | 'skipped'> & {
     repeat?: { options: DownloadOptions; preferences?: EnqueuePreferences }
   }) | null>(null)
@@ -326,7 +326,7 @@ export function App() {
   const intakeUrl = safeWebUrl(analysisInputs.length === 1 ? analysisInputs[0] : null)
   const intakeHost = intakeUrl ? new URL(intakeUrl).host.replace(/^www\./i, '') : undefined
   const preparedCount = items.filter(item => !submittedItems.current.has(mediaIdentity(item))).length
-  const completedIntake = intakeCompletion?.revision === analysisRevision.current ? intakeCompletion : undefined
+  const latestSubmission = intakeSubmission?.revision === analysisRevision.current ? intakeSubmission : undefined
   useEffect(() => {
     if (!showDownloadOptions || quickRequested || enqueueing || restoredDraft) return
     const options = document.getElementById('download-options')
@@ -965,13 +965,16 @@ export function App() {
       if (result.added || result.mergeId || result.skipped.length) {
         if (analysisRevision.current === revision) {
           submittedItems.current = processed
+          if (result.added || result.mergeId) {
+            setIntakeSubmission({ revision, scheduled: Boolean(preferences?.scheduledAt),
+              taskId: result.mergeId ?? result.taskId, batchId: result.batchId })
+          }
           if ((result.added || result.mergeId) && !result.skipped.length && !failures.length &&
             playlists.every(playlist => playlist.nextStart === null) &&
             items.every(item => processed.has(mediaIdentity(item)))) {
             if (document.activeElement?.closest('#download-options') && !document.querySelector('dialog[open]')) {
               optionsToggleRef.current?.focus()
             }
-            setIntakeCompletion({ revision, scheduled: Boolean(preferences?.scheduledAt) })
             setOptionsCollapsed(true)
           }
         }
@@ -1340,6 +1343,8 @@ export function App() {
     warnings.some(warning => warning.includes('「设置 → 网络与登录」'))
   const [recoveryUrl] = loginRecovery ? linksInText(link) : []
   const tasks = snapshot?.tasks ?? []
+  const submittedTask = latestSubmission?.taskId && tasks.find(task => task.id === latestSubmission.taskId)
+  const submittedBatch = latestSubmission?.batchId
   const matchedTask = view !== 'queue' && libraryTaskId ? tasks.find(task => task.id === libraryTaskId) : undefined
   const transcriptionTask = transcriptionOutput && tasks.find(task => task.id === transcriptionOutput.id)
   const failedTask = taskError && (tasks.find(task => task.id === taskError.id) ?? taskError)
@@ -1542,13 +1547,24 @@ export function App() {
                     : parsingCount > 1 ? `正在解析 ${parsingCount} 条链接`
                       : intakeHost ? `正在读取 ${intakeHost} 的作品信息` : '正在读取作品信息'
                     : preparedCount ? `找到 ${preparedCount} 项可下载内容`
-                      : completedIntake?.scheduled ? '已预约下载' : completedIntake ? '已加入下载队列' : '已处理这次选择'}
+                      : latestSubmission?.scheduled ? '已预约下载' : latestSubmission ? '已加入下载队列' : '已处理这次选择'}
                 </span>
-                {hasPreparedItems && !recoveryTask && <button ref={optionsToggleRef} className="batch-link intake-options"
-                  aria-controls="download-options" aria-expanded={showDownloadOptions} type="button"
-                  onClick={event => { event.currentTarget.focus(); setOptionsCollapsed(showDownloadOptions) }}>
-                  <Icon name="settings" tiny />下载选项
-                </button>}
+                {hasPreparedItems && !recoveryTask && <div className="intake-result-actions">
+                  {submittedTask ? <button className="batch-link intake-options" type="button" onClick={() => openLibraryTask(submittedTask.id)}>
+                    <Icon name={submittedTask.status === 'done' ? 'video' : 'list'} tiny />
+                    {submittedTask.status === 'done' ? '查看本次成品' : '查看本次下载'}
+                  </button> : submittedBatch && snapshot?.downloadBatches?.[submittedBatch] &&
+                    <button className="batch-link intake-options" type="button" onClick={() => {
+                      const active = tasks.some(task => task.batchId === submittedBatch && task.status !== 'done')
+                      openBatchTasks(submittedBatch, active ? 'queue' : 'history')
+                      setFocusSearch(true)
+                    }}><Icon name="list" tiny />查看本批下载</button>}
+                  <button ref={optionsToggleRef} className="batch-link intake-options"
+                    aria-controls="download-options" aria-expanded={showDownloadOptions} type="button"
+                    onClick={event => { event.currentTarget.focus(); setOptionsCollapsed(showDownloadOptions) }}>
+                    <Icon name="settings" tiny />下载选项
+                  </button>
+                </div>}
               </div>}
               <div className="intake-footer">
                 <div className="intake-actions">
