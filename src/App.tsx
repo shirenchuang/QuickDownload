@@ -964,12 +964,8 @@ export function App() {
       await api.retryWithOptions(recoveryTask.task.id, selected[0], options, preferences,
         preferences?.destinationOverride === undefined, recoveryTask.replacement ? true : undefined)
       setRecoveryTask(null)
-      if (navigationRevision.current === navigationAtSubmit) {
-        setView('queue')
-        setFilter('all')
-        setQueueQuery('')
-      }
       await refresh()
+      if (navigationRevision.current === navigationAtSubmit) setLibraryTaskId(recoveryTask.task.id)
       notify(recoveryTask.replacement ? preferences?.scheduledAt ? '已更换链接并设置重试时间' : '已更换链接并重新排队' :
         preferences?.scheduledAt ? '已保存选项并设置重试时间' : '已保存选项并重新排队')
       return true
@@ -980,6 +976,8 @@ export function App() {
 
   async function taskAction(id: string, action: TaskAction) {
     const retrying = action === 'retry' || action === 'restart_from_start' || action === 'retry_site_once'
+    const retryFromDetails = retrying && (taskError?.id === id || restartTask?.id === id)
+    const navigationAtSubmit = navigationRevision.current
     if (retrying) setRetryError('')
     setBusy(previous => new Set(previous).add(id))
     try {
@@ -991,14 +989,17 @@ export function App() {
       if (action === 'retry_archived') notify('已忽略本次归档，任务重新排队')
       if (action === 'retry_limited') notify('已解除本次大小限制')
       if (retrying) {
-        setRestartTask(null)
-        setTaskError(null)
-        if (action === 'restart_from_start' || (action === 'retry_site_once' && filter === 'attention')) setFilter('all')
+        setRestartTask(current => current?.id === id ? null : current)
+        setTaskError(current => current?.id === id ? null : current)
+        if (navigationRevision.current === navigationAtSubmit) {
+          if (retryFromDetails) setLibraryTaskId(id)
+          else if (filter === 'attention' && action === 'retry_site_once') setFilter('all')
+        }
         notify(action === 'restart_from_start' ? '已重新排队，将从头下载' :
           action === 'retry_site_once' ? '已安排一次重试，沿用原进度和站点等待时间' : '任务已重新排队')
       }
     } catch (error) {
-      if (retrying && (taskError?.id === id || restartTask?.id === id)) setRetryError(message(error))
+      if (retryFromDetails) setRetryError(message(error))
       else notify(message(error), true)
     } finally {
       setBusy(previous => {
@@ -1710,7 +1711,8 @@ export function App() {
           await refresh()
         }} />
     </Suspense>}
-    {taskError && !movingTasks && !restartTask && !passwordPrompt && !websiteRecovery && <Modal title={taskError.batchMerge ? '合并失败' : taskError.status === 'filtered' ? '筛选跳过' : '下载失败'} onClose={() => setTaskError(null)}>
+    {taskError && !movingTasks && !restartTask && !passwordPrompt && !websiteRecovery && <Modal title={taskError.batchMerge ? '合并失败' : taskError.status === 'filtered' ? '筛选跳过' : '下载失败'}
+      onClose={() => setTaskError(null)} closeDisabled={busy.has(taskError.id)}>
       <p className="detail-name">{taskError.item.title}</p>
       <p className="detail-text">{taskError.error || '可以重试这个任务。'}</p>
       {waitingForSite && <p className="diagnostic-recovery" role="status"><RetryTime until={taskRetryAt} /></p>}
