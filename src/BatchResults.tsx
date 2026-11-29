@@ -47,6 +47,7 @@ function BatchTaskDetails({ batchId, batch, tasks, initialStatus, onOpenTask, on
   const [retryResult, setRetryResult] = useState<QueueSelectionResult>()
   const [retryError, setRetryError] = useState('')
   const [repairIds, setRepairIds] = useState<string[]>()
+  const [delivery, setDelivery] = useState<Task[]>()
   const [exporting, setExporting] = useState(false)
   const [exported, setExported] = useState<number>()
   const [exportError, setExportError] = useState('')
@@ -59,6 +60,7 @@ function BatchTaskDetails({ batchId, batch, tasks, initialStatus, onOpenTask, on
     [task.item.title, task.item.source, task.item.author ?? ''].some(value => value.toLocaleLowerCase().includes(term)))
   const retryTargets = visible.filter(retryableNetworkFailure)
   const repairTargets = visible.filter(task => task.status === 'failed' && !task.batchMerge && !retryableNetworkFailure(task))
+  const finished = visible.filter(task => task.status === 'done').length
   const paused = batch && batchPauseReason(batch)
   const busy = retrying || exporting
 
@@ -108,9 +110,13 @@ function BatchTaskDetails({ batchId, batch, tasks, initialStatus, onOpenTask, on
       </div>
       <div className="batch-task-result-bar">
         <span className="field-hint" role="status">显示 {visible.length} / {tasks.length} 项</span>
-        <button type="button" className="media-link-button" disabled={busy || !visible.length} onClick={() => void exportVisible()}>
-          {exporting ? '正在导出…' : `导出 ${visible.length} 项 CSV`}
-        </button>
+        <div className="batch-result-actions">
+          {finished > 0 && <button type="button" className="media-link-button" disabled={busy} aria-haspopup="dialog"
+            onClick={() => setDelivery(visible)}>打包 {finished} 项成品</button>}
+          <button type="button" className="media-link-button" disabled={busy || !visible.length} onClick={() => void exportVisible()}>
+            {exporting ? '正在导出…' : `导出 ${visible.length} 项 CSV`}
+          </button>
+        </div>
       </div>
       {exported !== undefined && <p className="field-hint" role="status">已导出 {exported} 项任务。</p>}
       {exportError && <p className="dialog-error" role="alert">{exportError}</p>}
@@ -151,6 +157,11 @@ function BatchTaskDetails({ batchId, batch, tasks, initialStatus, onOpenTask, on
   {repairIds && <Suspense fallback={<p className="sr-only" role="status">正在打开批量修复…</p>}>
     <BatchRetryDialog ids={repairIds} onApply={onApplyGuidedRetries} onClose={() => setRepairIds(undefined)}
       taskLinks={{ ids: new Set(tasks.map(task => task.id)), open: onOpenTask }} />
+  </Suspense>}
+  {delivery && <Suspense fallback={<p className="sr-only" role="status">正在打开批次打包…</p>}>
+    <HistoryDelivery tasks={delivery.filter(task => task.status === 'done')}
+      batch={{ id: batchId, title: batch?.title ?? '下载批次', total: delivery.length, taskIds: delivery.map(task => task.id) }}
+      onClose={() => setDelivery(undefined)} />
   </Suspense>}
   </>
 }

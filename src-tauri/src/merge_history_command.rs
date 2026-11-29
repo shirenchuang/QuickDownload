@@ -1250,6 +1250,7 @@ pub struct DeliveryRequest {
     include_links: bool,
     job_id: Uuid,
     batch_id: Option<String>,
+    batch_task_ids: Option<Vec<String>>,
 }
 
 #[tauri::command]
@@ -1262,14 +1263,19 @@ pub async fn export_history_delivery(
     on_progress: Channel<history_delivery::Progress>,
 ) -> Result<Option<history_delivery::Receipt>, String> {
     history_delivery::validate(&request.files, request.batch_id.as_deref())?;
+    if request.batch_task_ids.is_some() && request.batch_id.is_none() {
+        return Err("缺少筛选成品所属的批次。".into());
+    }
     let file_name = if let Some(id) = request.batch_id.as_deref() {
         let title = queue
             .download_batch_title(id)
             .ok_or("此批次已移除，请刷新批次结果。")?;
-        format!(
-            "QuickDownload-{}.zip",
-            crate::engine::safe_component(&title)
-        )
+        let title = crate::engine::safe_component(&title);
+        if request.batch_task_ids.is_some() {
+            format!("QuickDownload-{title}-筛选成品.zip")
+        } else {
+            format!("QuickDownload-{title}.zip")
+        }
     } else {
         "QuickDownload-成品.zip".into()
     };
@@ -1291,12 +1297,19 @@ pub async fn export_history_delivery(
     let queue = queue.inner().clone();
     let worker_cancel = cancel.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
+        let batch = request
+            .batch_id
+            .as_deref()
+            .map(|id| history_delivery::BatchScope {
+                id,
+                task_ids: request.batch_task_ids.as_deref(),
+            });
         let result = history_delivery::export(
             &queue,
             request.files,
             &path,
             request.include_links,
-            request.batch_id.as_deref(),
+            batch,
             worker_cancel,
             |update| {
                 let _ = on_progress.send(update);

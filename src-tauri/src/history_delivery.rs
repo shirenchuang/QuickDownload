@@ -68,6 +68,11 @@ pub(crate) struct Receipt {
     bytes: u64,
 }
 
+pub(crate) struct BatchScope<'a> {
+    pub id: &'a str,
+    pub task_ids: Option<&'a [String]>,
+}
+
 fn task_limit(batch_id: Option<&str>) -> usize {
     if batch_id.is_some() {
         BATCH_TASK_LIMIT
@@ -177,18 +182,24 @@ pub(crate) fn export(
     files: Vec<Selection>,
     destination: &Path,
     include_links: bool,
-    batch_id: Option<&str>,
+    batch: Option<BatchScope<'_>>,
     cancel: watch::Receiver<bool>,
     progress: impl Fn(Progress),
 ) -> Result<Receipt, String> {
-    let total_bytes = validate(&files, batch_id)?;
-    let batch_manifest = batch_id
-        .map(|id| {
+    let total_bytes = validate(&files, batch.as_ref().map(|scope| scope.id))?;
+    let batch_manifest = batch
+        .map(|scope| {
             let mut packed = HashMap::new();
             for file in &files {
                 *packed.entry(file.task_id.as_str()).or_insert(0) += 1;
             }
-            batch_result::delivery_manifest(&queue.snapshot(), id, &packed, include_links)
+            batch_result::delivery_manifest(
+                &queue.snapshot(),
+                scope.id,
+                scope.task_ids,
+                &packed,
+                include_links,
+            )
         })
         .transpose()?;
     let parent = destination

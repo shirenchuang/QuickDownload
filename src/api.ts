@@ -827,8 +827,8 @@ export const api = {
     invoke<HistoryMergeOutput | null>('export_history_playlist', { request: { files, relative, jobId } }),
   prepareHistoryDelivery: (ids: string[], batchId?: string) => invoke<DeliveryPreview>('prepare_history_delivery', { ids, batchId }),
   exportHistoryDelivery: (files: DeliverySelection[], includeLinks: boolean, jobId: string,
-    update: (progress: DeliveryProgress) => void, batchId?: string) => invoke<DeliveryReceipt | null>('export_history_delivery', {
-      request: { files, includeLinks, jobId, batchId }, onProgress: new Channel(update),
+    update: (progress: DeliveryProgress) => void, batchId?: string, batchTaskIds?: string[]) => invoke<DeliveryReceipt | null>('export_history_delivery', {
+      request: { files, includeLinks, jobId, batchId, batchTaskIds }, onProgress: new Channel(update),
     }),
   verifyHistoryDelivery: (jobId: string, exportedJobId: string | undefined, update: (progress: DeliveryProgress) => void) =>
     invoke<DeliveryVerification | null>('verify_history_delivery', { request: { jobId, exportedJobId }, onProgress: new Channel(update) }),

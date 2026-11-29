@@ -18,10 +18,12 @@ const fileKey = (taskId: string, name: string) => JSON.stringify([taskId, name])
 
 export default function HistoryDelivery({ tasks, batch, onClose }: {
   tasks: Task[]
-  batch?: { id: string; title: string; total: number }
+  batch?: { id: string; title: string; total: number; taskIds?: string[] }
   onClose: () => void
 }) {
   const taskLimit = batch ? 1000 : 100
+  const filtered = batch?.taskIds !== undefined
+  const title = filtered ? '打包筛选成品' : batch ? '打包本批成品' : '导出成品 ZIP'
   const [tasksChecked, setTasksChecked] = useState<ReadonlySet<string>>(() =>
     new Set(batch && tasks.length <= taskLimit ? tasks.map(task => task.id) : []))
   const [filesChecked, setFilesChecked] = useState<ReadonlySet<string>>(new Set())
@@ -69,7 +71,7 @@ export default function HistoryDelivery({ tasks, batch, onClose }: {
     setStatus('')
     setProgress(undefined)
     try {
-      const saved = await api.exportHistoryDelivery(selectedFiles, includeLinks, id, setProgress, batch?.id)
+      const saved = await api.exportHistoryDelivery(selectedFiles, includeLinks, id, setProgress, batch?.id, batch?.taskIds)
       if (saved) setReceipt({ ...saved, jobId: id })
       else setStatus('已取消导出。')
     } catch (failure) {
@@ -159,11 +161,11 @@ export default function HistoryDelivery({ tasks, batch, onClose }: {
     </div>
   </Modal>
 
-  return <Modal key="export" title={batch ? '打包本批成品' : '导出成品 ZIP'} className="batch-media-dialog history-delivery" onClose={onClose} closeDisabled={busy}>
+  return <Modal key="export" title={title} className="batch-media-dialog history-delivery" onClose={onClose} closeDisabled={busy}>
     <div className="batch-media-body">
       {batch && <div className="delivery-batch">
         <strong>{batch.title}</strong>
-        <p className="field-hint">已完成 {tasks.length} / {batch.total} 项。批次清单会记录各任务的状态和打包文件数。</p>
+        <p className="field-hint">{filtered ? '当前筛选中' : ''}已完成 {tasks.length} / {batch.total} 项。批次清单会记录这些任务的状态和打包文件数。</p>
         {tasks.length > taskLimit && <p className="field-hint">每个 ZIP 最多打包 {taskLimit} 项。请选择本次交付的成品。</p>}
       </div>}
       {!receipt && <button className="media-link-button delivery-verify-link" type="button" disabled={busy} onClick={() => showVerification(true)}>
@@ -235,7 +237,7 @@ export default function HistoryDelivery({ tasks, batch, onClose }: {
             setPreview(undefined)
             setError('')
             setStatus('')
-          } : onClose}>{preview ? '返回选择任务' : batch ? '返回批次结果' : '取消'}</button>
+          } : onClose}>{preview ? '返回选择任务' : filtered ? '返回批次明细' : batch ? '返回批次结果' : '取消'}</button>
           {preview ? <button className="primary-button" type="button" disabled={busy || !selectedFiles.length} onClick={() => void save()}>
             <Icon name="pack" tiny />保存 ZIP…</button> : <button className="primary-button" type="button" disabled={busy || !selectedIds.length}
               onClick={() => void inspect()}>{loading ? '正在核对…' : '核对成品'}</button>}
