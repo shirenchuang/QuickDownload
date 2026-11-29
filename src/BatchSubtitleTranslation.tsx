@@ -3,7 +3,7 @@ import { api, batchLinkLimit, message } from './api'
 import type { HistorySubtitle, HistorySubtitleDiscovery, Task } from './api'
 import { useBackgroundTranscription } from './BackgroundTranscription'
 import { BatchMediaSelection } from './BatchMediaSelection'
-import { SubtitleTranslationSetup } from './SubtitleTranslation'
+import { SubtitleTranslationLanguage, SubtitleTranslationSetup } from './SubtitleTranslation'
 import { Icon, Modal } from './ui'
 import './batch-media.css'
 
@@ -15,6 +15,7 @@ export default function BatchSubtitleTranslation({ tasks, onClose }: { tasks: Ta
   const [ids, setIds] = useState(() => tasks.length <= batchLinkLimit ? tasks.map(task => task.id) : undefined)
   const [checkedTasks, setCheckedTasks] = useState<ReadonlySet<string>>(new Set())
   const [checkedFiles, setCheckedFiles] = useState<ReadonlySet<string>>(new Set())
+  const [bilingual, setBilingual] = useState(false)
   const [plan, setPlan] = useState<HistorySubtitleDiscovery>()
   const [error, setError] = useState('')
   const selected = plan?.files.filter(file => checkedFiles.has(subtitleKey(file))) ?? []
@@ -22,15 +23,15 @@ export default function BatchSubtitleTranslation({ tasks, onClose }: { tasks: Ta
   useEffect(() => {
     if (!ids?.length) return
     let current = true
-    void api.prepareHistorySubtitles(ids).then(plan => {
+    void api.prepareHistorySubtitles(ids, bilingual).then(plan => {
       if (!current) return
       setPlan(plan)
-      setCheckedFiles(new Set(plan.files.length === 1 ? [subtitleKey(plan.files[0])] : []))
+      setCheckedFiles(previous => new Set(plan.files.map(subtitleKey).filter(key => plan.files.length === 1 || previous.has(key))))
     }, failure => {
       if (current) setError(message(failure))
     })
     return () => { current = false }
-  }, [ids])
+  }, [ids, bilingual])
 
   function adjustTasks() {
     setCheckedTasks(new Set(ids))
@@ -42,6 +43,11 @@ export default function BatchSubtitleTranslation({ tasks, onClose }: { tasks: Ta
 
   return <Modal title="批量翻译字幕" className="batch-media-dialog" onClose={onClose}>
     <div className="batch-media-body">
+      <SubtitleTranslationLanguage bilingual={bilingual} onChange={value => {
+        setBilingual(value)
+        setPlan(undefined)
+        setError('')
+      }} />
       {!ids ? <>
         <BatchMediaSelection entries={scope} checked={checkedTasks} onChange={setCheckedTasks}
           itemKey={task => task.id} title={task => task.item.title} detail={task => task.item.source}
@@ -52,7 +58,7 @@ export default function BatchSubtitleTranslation({ tasks, onClose }: { tasks: Ta
           }}><Icon name="subs" />查找字幕</button>
         </div>
       </> : <>
-        <p className="field-hint">查找 SRT、VTT、ASS 和 SSA 字幕。已有可读取译文的字幕会跳过。</p>
+        <p className="field-hint">查找 SRT、VTT、ASS 和 SSA 字幕。已有可读取的同类译文时会跳过。</p>
         {plan ? <>
           <BatchMediaSelection entries={plan.files} checked={checkedFiles} onChange={setCheckedFiles}
             itemKey={subtitleKey} title={file => file.name} detail={file => file.title ?? ''}
@@ -62,7 +68,7 @@ export default function BatchSubtitleTranslation({ tasks, onClose }: { tasks: Ta
             <ul>{plan.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>
           </details>}
           {plan.files.length > 0 && <SubtitleTranslationSetup locked={!selected.length} onStart={() => {
-            background.translate(selected.map(({ taskId, name }) => ({ taskId, name })), true)
+            background.translate(selected.map(({ taskId, name }) => ({ taskId, name })), true, bilingual)
             onClose()
           }} />}
         </> : error ? <p className="dialog-error" role="alert">{error}</p> :

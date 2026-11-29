@@ -1706,11 +1706,14 @@ pub async fn convert_history_video_batch(
 pub async fn prepare_history_subtitles(
     queue: State<'_, Queue>,
     ids: Vec<String>,
+    bilingual: Option<bool>,
 ) -> Result<batch_media::Discovery, String> {
     let queue = queue.inner().clone();
-    tokio::task::spawn_blocking(move || batch_media::discover_subtitles(&queue, ids))
-        .await
-        .map_err(|_| "无法读取历史字幕。")?
+    tokio::task::spawn_blocking(move || {
+        batch_media::discover_subtitles(&queue, ids, bilingual.unwrap_or(false))
+    })
+    .await
+    .map_err(|_| "无法读取历史字幕。")?
 }
 
 #[tauri::command]
@@ -1720,6 +1723,7 @@ pub async fn translate_history_subtitles(
     key_store: State<'_, crate::subtitle_translation::KeyStore>,
     sources: Vec<batch_media::Source>,
     skip_existing: bool,
+    bilingual: Option<bool>,
     job_id: Uuid,
     on_progress: Channel<batch_transcription::Progress>,
 ) -> Result<batch_transcription::Receipt, String> {
@@ -1727,7 +1731,10 @@ pub async fn translate_history_subtitles(
     let (_reservation, cancel) = jobs.reserve(job_id, true)?;
     let job = ManualTranscriptionJob::new(
         job_id,
-        ManualTranscriptionWork::Translation { skip_existing },
+        ManualTranscriptionWork::Translation {
+            skip_existing,
+            bilingual: bilingual.unwrap_or(false),
+        },
         sources,
         &HashMap::new(),
         None,
@@ -1975,8 +1982,8 @@ async fn process_manual_transcription(
         Translator::new(key)
     };
     match job.work {
-        ManualTranscriptionWork::Translation { skip_existing } => {
-            let translator = translator(false).await?;
+        ManualTranscriptionWork::Translation { skip_existing, bilingual } => {
+            let translator = translator(false).await?.with_bilingual(bilingual);
             Ok(history::export(
                 queue,
                 sources,

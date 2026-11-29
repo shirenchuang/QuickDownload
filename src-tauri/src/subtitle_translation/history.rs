@@ -110,7 +110,9 @@ async fn translate_one(
         return Err(TranslateError::File("请选择成品清单中的原字幕。".into()));
     }
     if skip_existing {
-        if let Some(output) = output_inventory::available_subtitle_translation(&task, name) {
+        if let Some(output) =
+            output_inventory::available_subtitle_translation(&task, name, translator.is_bilingual())
+        {
             if let Some(id) = manual_job {
                 queue
                     .checkpoint_manual_transcription_file(id, source, &[&output])
@@ -131,10 +133,19 @@ async fn translate_one(
     report(Stage::Save, None);
     let queue = queue.clone();
     let (task_id, name) = (task_id.clone(), name.clone());
+    let bilingual = translator.is_bilingual();
     let cancel = cancel.clone();
     tokio::task::spawn_blocking(move || {
         crate::history_merge::check_cancel(&cancel)?;
-        queue.save_subtitle_translation(&task_id, &name, &path, stamp, &translation, manual_job)
+        queue.save_subtitle_translation(
+            &task_id,
+            &name,
+            &path,
+            stamp,
+            &translation,
+            bilingual,
+            manual_job,
+        )
     })
     .await
     .map_err(|_| TranslateError::File("无法保存中文译文。".into()))?

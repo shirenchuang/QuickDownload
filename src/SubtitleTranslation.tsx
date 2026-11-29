@@ -4,6 +4,15 @@ import type { BatchMediaSource } from './api'
 import { useBackgroundTranscription } from './BackgroundTranscription'
 import { Icon } from './ui'
 
+export function SubtitleTranslationLanguage({ bilingual, onChange }: { bilingual: boolean; onChange: (bilingual: boolean) => void }) {
+  return <div className="fields"><label>译文语言
+    <select value={bilingual ? 'bilingual' : 'zh'} onChange={event => onChange(event.currentTarget.value === 'bilingual')}>
+      <option value="zh">简体中文</option>
+      <option value="bilingual">双语 · 中文和原文</option>
+    </select>
+  </label></div>
+}
+
 export function SubtitleTranslationSetup({ locked, onStart }: { locked: boolean; onStart: () => void }) {
   const background = useBackgroundTranscription()
   const [ready, setReady] = useState<boolean>()
@@ -71,6 +80,7 @@ export function SubtitleTranslationSetup({ locked, onStart }: { locked: boolean;
 export function SubtitleTranslation({ taskId, name, locked }: { taskId: string; name: string; locked: boolean }) {
   const background = useBackgroundTranscription()
   const [open, setOpen] = useState(false)
+  const [bilingual, setBilingual] = useState(false)
   const matches = (source?: BatchMediaSource) => Boolean(source && 'taskId' in source && source.taskId === taskId && source.name === name)
   const latest = background.jobs.find(job => job.kind === 'translation' && job.sources.some(matches))
   const result = latest?.sources.find(matches)
@@ -83,12 +93,15 @@ export function SubtitleTranslation({ taskId, name, locked }: { taskId: string; 
       !isCurrent ? '等待本批翻译' : latest.progress?.percent === undefined ? '正在处理字幕…' :
         `正在翻译 · ${latest.progress.percent}%`}</p> :
       <button type="button" className="secondary-button" aria-expanded={open} disabled={locked}
-        onClick={() => setOpen(!open)}><Icon name="subs" tiny />翻译成简体中文</button>}
+        onClick={() => setOpen(!open)}><Icon name="subs" tiny />翻译字幕</button>}
     {result?.files[0] && <p className="detail-text">已保存 {result.files[0]}。在成品清单可预览或定位。</p>}
     {(result?.error || latest?.state === 'failed') && <p className="dialog-error" role="alert">{result?.error ?? latest?.error}</p>}
-    {open && !pending && <SubtitleTranslationSetup locked={locked} onStart={() => {
-      background.translate([{ taskId, name }], false)
-      setOpen(false)
-    }} />}
+    {open && !pending && <>
+      <SubtitleTranslationLanguage bilingual={bilingual} onChange={setBilingual} />
+      <SubtitleTranslationSetup locked={locked} onStart={() => {
+        background.translate([{ taskId, name }], false, bilingual)
+        setOpen(false)
+      }} />
+    </>}
   </section>
 }
