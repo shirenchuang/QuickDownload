@@ -197,6 +197,7 @@ export type PortablePreset = { name: string; options: DownloadOptions }
 export type PresetImport = { fileName: string; presets: PortablePreset[]; limit: number }
 
 export type SubscriptionOrigin = { id: string; name: string }
+type NetworkFailureReason = 'connection' | 'timeout' | 'serviceUnavailable'
 
 export type Task = {
   id: string
@@ -206,6 +207,7 @@ export type Task = {
   destination: string
   outputPath: string | null
   error: string | null
+  diagnostics?: { retryableNetwork?: NetworkFailureReason }
   progress: number | null
   speed: number | null
   eta: number | null
@@ -218,7 +220,7 @@ export type Task = {
   rateLimitRetryUsed?: boolean
   waitingForSiteDownloadLimit?: number
   waitingForSiteRecovery?: boolean
-  networkRetry?: { attempt: number; at: number; reason: 'connection' | 'timeout' | 'serviceUnavailable' }
+  networkRetry?: { attempt: number; at: number; reason: NetworkFailureReason }
   completedAt?: number | null
   publicationTime?: { modifiedAt: number | null; issue?: 'unavailable' | 'couldNotSet' }
   mediaIssues?: ('aspectRatio' | 'dashAudio' | 'hlsContainer' | 'duplicateMoov' | 'timestamps' | 'duration')[]
@@ -607,8 +609,9 @@ export type Tools = {
 }
 export type TaskAction = 'pause' | 'resume' | 'retry' | 'retry_archived' | 'retry_limited' | 'retry_network_now' |
   'restart_from_start' | 'remove' | 'finish_recording' | 'prioritize' | 'start_now'
-export type QueueSelectionAction = { kind: 'prioritize' | 'pause' | 'resume' | 'retry' | 'clearSchedule' } |
+export type QueueSelectionAction = { kind: 'prioritize' | 'pause' | 'resume' | 'retry' | 'retryNetwork' | 'clearSchedule' } |
   { kind: 'schedule'; scheduledAt: number }
+export type QueueSelectionResult = { applied: number; skipped: number }
 export type PendingMovePlan = { destination: string; token: string; rows: {
   id: string; title: string; oldDestination: string; status: 'waiting' | 'paused' | 'failed'; mode: 'current' | 'fresh' | 'copy' | 'restart';
   files: number; bytes: number; publishPending: boolean
@@ -788,7 +791,7 @@ export const api = {
   taskAction: (id: string, action: TaskAction) => action === 'restart_from_start'
     ? invoke<void>('restart_task_from_start', { id }) : invoke<void>('task_action', { id, action }),
   applyQueueSelection: (ids: string[], action: QueueSelectionAction) =>
-    invoke<{ applied: number; skipped: number }>('apply_queue_selection', { ids, action }),
+    invoke<QueueSelectionResult>('apply_queue_selection', { ids, action }),
   previewPendingMove: (ids: string[], destination: string) => invoke<PendingMovePlan>('preview_pending_move', { ids, destination }),
   previewPendingPreset: (ids: string[], options: DownloadOptions) => invoke<PendingPresetPlan>('preview_pending_preset', { ids, options }),
   applyPendingPreset: (ids: string[], options: DownloadOptions, token: string, restart: boolean) =>

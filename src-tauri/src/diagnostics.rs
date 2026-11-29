@@ -563,6 +563,25 @@ struct Issue {
 }
 
 impl Issue {
+    fn permits_network_retry(self) -> bool {
+        matches!(
+            self.kind,
+            IssueKind::Http | IssueKind::Network | IssueKind::Timeout | IssueKind::Unknown
+        )
+    }
+
+    fn retryable_http_failure(self) -> Option<crate::network_retry::Reason> {
+        use crate::network_retry::Reason;
+        if !self.permits_network_retry() {
+            return None;
+        }
+        match self.http_status {
+            Some(408) => Some(Reason::Timeout),
+            Some(502..=504) => Some(Reason::ServiceUnavailable),
+            _ => None,
+        }
+    }
+
     fn from_message(message: &str) -> Self {
         use IssueKind::*;
 
@@ -637,17 +656,11 @@ pub(crate) fn network_retry_reason(message: &str) -> Option<crate::network_retry
     use crate::network_retry::Reason;
 
     let issue = Issue::from_message(message);
-    if !matches!(
-        issue.kind,
-        IssueKind::Http | IssueKind::Network | IssueKind::Timeout | IssueKind::Unknown
-    ) {
+    if !issue.permits_network_retry() {
         return None;
     }
-    match issue.http_status {
-        Some(408) => return Some(Reason::Timeout),
-        Some(502..=504) => return Some(Reason::ServiceUnavailable),
-        Some(_) => return None,
-        None => {}
+    if issue.http_status.is_some() {
+        return issue.retryable_http_failure();
     }
     let text = message.to_ascii_lowercase();
     if text.contains("certificate") {
@@ -725,6 +738,12 @@ enum TraceEntry {
 pub struct DiagnosticTrace {
     issue: Issue,
     entries: Vec<TraceEntry>,
+    #[serde(
+        default,
+        rename = "retryableNetwork",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) retryable_network: Option<crate::network_retry::Reason>,
 }
 
 #[derive(Serialize)]
@@ -858,7 +877,22 @@ impl DiagnosticTrace {
         Self {
             issue: Issue::from_message(message),
             entries: Vec::new(),
+            retryable_network: None,
         }
+    }
+
+    pub(crate) fn retryable_http_failure(&self) -> Option<crate::network_retry::Reason> {
+        let last_stage = self.entries.iter().rev().find_map(|entry| match entry {
+            TraceEntry::Stage { stage } => Some(*stage),
+            _ => None,
+        });
+        if matches!(
+            last_stage,
+            Some(DiagnosticStage::Processing | DiagnosticStage::Saving)
+        ) {
+            return None;
+        }
+        self.issue.retryable_http_failure()
     }
 
     pub fn summary(&self) -> String {
@@ -1004,12 +1038,44 @@ impl TraceBuilder {
         DiagnosticTrace {
             issue,
             entries: self.entries,
+            retryable_network: None,
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn legacy_http_diagnostics_identify_only_transient_download_failures() {
+        use super::{DiagnosticStage, DiagnosticTrace, TraceBuilder};
+        use crate::network_retry::Reason;
+
+        let legacy = serde_json::from_value::<DiagnosticTrace>(serde_json::json!({
+            "issue": { "kind": "http", "httpStatus": 503 },
+            "entries": []
+        }))
+        .unwrap();
+        assert_eq!(legacy.retryable_network, None);
+        assert_eq!(
+            legacy.retryable_http_failure(),
+            Some(Reason::ServiceUnavailable)
+        );
+        assert_eq!(
+            DiagnosticTrace::legacy("HTTP Error 429").retryable_http_failure(),
+            None
+        );
+        assert_eq!(
+            DiagnosticTrace::legacy("HTTP Error 403").retryable_http_failure(),
+            None
+        );
+        let mut saving = TraceBuilder::default();
+        saving.enter(DiagnosticStage::Saving);
+        assert_eq!(
+            saving.failed("HTTP Error 503").retryable_http_failure(),
+            None
+        );
+    }
+
     #[test]
     fn network_retry_only_handles_recognized_transient_failures() {
         use crate::network_retry::Reason;

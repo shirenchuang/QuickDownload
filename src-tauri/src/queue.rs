@@ -117,6 +117,7 @@ pub(crate) enum SelectionAction {
     Pause,
     Resume,
     Retry,
+    RetryNetwork,
     Schedule { scheduled_at: u64 },
     ClearSchedule,
 }
@@ -133,6 +134,13 @@ fn can_pause_running_task(task: &Task) -> bool {
         Status::Processing => task.batch_merge.is_some(),
         _ => false,
     }
+}
+
+fn can_retry_network_failure(task: &Task) -> bool {
+    task.batch_merge.is_none()
+        && !task.publish_pending
+        && task.recording_seconds.is_none()
+        && !crate::live_recording::can_record(&task.options, &task.item)
 }
 
 fn pause_task(task: &mut Task) {
@@ -574,9 +582,13 @@ impl Queue {
             task.speed = None;
             task.eta = None;
             if task.status == Status::Failed {
+                let can_retry_network = can_retry_network_failure(task);
                 let trace = task.diagnostics.get_or_insert_with(|| {
                     DiagnosticTrace::legacy(task.error.as_deref().unwrap_or_default())
                 });
+                if can_retry_network && trace.retryable_network.is_none() {
+                    trace.retryable_network = trace.retryable_http_failure();
+                }
                 if task.batch_merge.is_none() || task.error.is_none() {
                     task.error = Some(trace.summary());
                 }
@@ -1407,6 +1419,15 @@ impl Queue {
                 }
                 (SelectionAction::Resume, Status::Paused)
                 | (SelectionAction::Retry, Status::Failed) => {
+                    requeue_task(task);
+                }
+                (SelectionAction::RetryNetwork, Status::Failed)
+                    if can_retry_network_failure(task)
+                        && task
+                            .diagnostics
+                            .as_ref()
+                            .is_some_and(|trace| trace.retryable_network.is_some()) =>
+                {
                     requeue_task(task);
                 }
                 (SelectionAction::Schedule { scheduled_at }, Status::Waiting) => {
@@ -2337,7 +2358,7 @@ impl Queue {
                         hold_for_destination(&mut runtime, current);
                     }
                     Err(error) => {
-                        let diagnostics = task_failure_trace(current, trace, &error);
+                        let mut diagnostics = task_failure_trace(current, trace, &error);
                         let limited_site = (probe_http_status(&error) == Some(429))
                             .then(|| site_limits::site_for_task(current))
                             .flatten();
@@ -2381,6 +2402,10 @@ impl Queue {
                             current.network_retry = Some(retry);
                             requeue_task(current);
                         } else {
+                            if limited_site.is_none() && can_retry_network_failure(current) {
+                                diagnostics.retryable_network =
+                                    network_failure.or_else(|| diagnostics.retryable_http_failure());
+                            }
                             set_task_failure(current, diagnostics, &error);
                         }
                     }

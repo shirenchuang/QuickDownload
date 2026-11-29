@@ -1,6 +1,7 @@
 import { lazy, Suspense, useMemo, useState } from 'react'
 import { api, message } from './api'
-import type { DownloadBatch, Task } from './api'
+import type { DownloadBatch, QueueSelectionResult, Task } from './api'
+import { batchPauseReason } from './Queue'
 import { displaySchedule } from './SchedulePicker'
 import { TaskPages } from './TaskPages'
 import { Icon, Modal, Platform } from './ui'
@@ -22,33 +23,61 @@ const categories = [
 ] as const
 const HistoryDelivery = lazy(() => import('./HistoryDelivery'))
 
-function BatchTaskDetails({ title, tasks, initialStatus, onOpenTask, onBack, onClose }: {
-  title: string
+type BatchTaskFilter = Task['status'] | 'all' | 'networkFailure'
+
+function retryableNetworkFailure(task: Task) {
+  return task.status === 'failed' && task.diagnostics?.retryableNetwork !== undefined
+}
+
+function BatchTaskDetails({ batch, tasks, initialStatus, onOpenTask, onRetryNetworkTasks, onBack, onClose }: {
+  batch?: DownloadBatch
   tasks: Task[]
   initialStatus?: Task['status']
   onOpenTask: (id: string) => void
+  onRetryNetworkTasks: (ids: string[]) => Promise<QueueSelectionResult>
   onBack: () => void
   onClose: () => void
 }) {
-  const [filter, setFilter] = useState<Task['status'] | 'all'>(initialStatus ?? 'all')
+  const [filter, setFilter] = useState<BatchTaskFilter>(initialStatus ?? 'all')
   const [query, setQuery] = useState('')
+  const [retrying, setRetrying] = useState(false)
+  const [retryResult, setRetryResult] = useState<QueueSelectionResult>()
+  const [retryError, setRetryError] = useState('')
   const term = query.trim().toLocaleLowerCase()
   const counts = new Map<Task['status'], number>()
   for (const task of tasks) counts.set(task.status, (counts.get(task.status) ?? 0) + 1)
-  const visible = tasks.filter(task => (filter === 'all' || filter === task.status) &&
+  const networkFailures = tasks.filter(retryableNetworkFailure).length
+  const visible = tasks.filter(task => (filter === 'all' || filter === task.status ||
+    (filter === 'networkFailure' && retryableNetworkFailure(task))) &&
     [task.item.title, task.item.source, task.item.author ?? ''].some(value => value.toLocaleLowerCase().includes(term)))
+  const retryTargets = visible.filter(retryableNetworkFailure)
+  const paused = batch && batchPauseReason(batch)
 
-  return <Modal title="批次任务" className="batch-media-dialog batch-results-dialog" onClose={onClose}>
+  async function retryNetwork() {
+    setRetrying(true)
+    setRetryResult(undefined)
+    setRetryError('')
+    try {
+      setRetryResult(await onRetryNetworkTasks(retryTargets.map(task => task.id)))
+    } catch (failure) {
+      setRetryError(message(failure))
+    } finally {
+      setRetrying(false)
+    }
+  }
+
+  return <Modal title="批次任务" className="batch-media-dialog batch-results-dialog" onClose={onClose} closeDisabled={retrying}>
     <div className="batch-media-body">
-      <p className="detail-name">{title}</p>
+      <p className="detail-name">{batch?.title ?? '下载批次'}</p>
       <div className="batch-task-filters">
         <label className="batch-results-search">
           <Icon name="search" tiny />
           <input aria-label="搜索本批任务" placeholder="搜索标题、来源或作者" value={query} data-autofocus
             onChange={event => setQuery(event.currentTarget.value)} />
         </label>
-        <label>任务状态 <select value={filter} onChange={event => setFilter(event.currentTarget.value as Task['status'] | 'all')}>
+        <label>任务状态 <select value={filter} onChange={event => setFilter(event.currentTarget.value as BatchTaskFilter)}>
           <option value="all">全部 · {tasks.length}</option>
+          {(networkFailures > 0 || filter === 'networkFailure') && <option value="networkFailure">临时网络失败 · {networkFailures}</option>}
           {categories.filter(([key]) => counts.has(key) || key === filter).map(([key, label]) =>
             <option key={key} value={key}>{label} · {counts.get(key) ?? 0}</option>)}
         </select></label>
@@ -72,15 +101,27 @@ function BatchTaskDetails({ title, tasks, initialStatus, onOpenTask, onBack, onC
           </article>
         }} />
     </div>
-    <div className="dialog-actions"><button type="button" className="secondary-button" onClick={onBack}>返回批次列表</button></div>
+    {retryResult && <p className="field-hint batch-task-feedback" role="status">
+      {retryResult.applied ? `已重新排队 ${retryResult.applied} 项。` : '没有任务重新排队。'}
+      {retryResult.skipped > 0 && `${retryResult.skipped} 项状态已变化。`}
+      {retryResult.applied > 0 && paused && '本批仍暂停，可从队列继续。'}
+    </p>}
+    {retryError && <p className="dialog-error batch-task-feedback" role="alert">{retryError}</p>}
+    <div className="dialog-actions batch-task-actions">
+      <button type="button" className="secondary-button" disabled={retrying} onClick={onBack}>返回批次列表</button>
+      {(retryTargets.length > 0 || retrying) && <button type="button" className="primary-button" disabled={retrying}
+        onClick={() => void retryNetwork()}><Icon name="retry" tiny />
+        {retrying ? '正在重新排队…' : `重试 ${retryTargets.length} 项网络失败`}</button>}
+    </div>
   </Modal>
 }
 
-export default function BatchResults({ tasks, batches, onOpen, onOpenTask, onClose }: {
+export default function BatchResults({ tasks, batches, onOpen, onOpenTask, onRetryNetworkTasks, onClose }: {
   tasks: Task[]
   batches?: Record<string, DownloadBatch>
   onOpen: (id: string, target: 'queue' | 'attention' | 'history') => void
   onOpenTask: (id: string) => void
+  onRetryNetworkTasks: (ids: string[]) => Promise<QueueSelectionResult>
   onClose: () => void
 }) {
   const [query, setQuery] = useState('')
@@ -129,8 +170,9 @@ export default function BatchResults({ tasks, batches, onOpen, onOpenTask, onClo
     <HistoryDelivery {...delivery} onClose={() => setDelivery(undefined)} />
   </Suspense>
 
-  if (details) return <BatchTaskDetails key={details.id} title={batches?.[details.id]?.title ?? '下载批次'}
+  if (details) return <BatchTaskDetails key={details.id} batch={batches?.[details.id]}
     tasks={tasks.filter(task => task.batchId === details.id)} initialStatus={details.status} onOpenTask={onOpenTask}
+    onRetryNetworkTasks={onRetryNetworkTasks}
     onBack={() => setDetails(undefined)} onClose={onClose} />
 
   return <Modal title="批次结果" className="batch-media-dialog batch-results-dialog" onClose={onClose} closeDisabled={Boolean(exporting)}>

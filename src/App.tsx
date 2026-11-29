@@ -1022,27 +1022,33 @@ export function App() {
     notify('计划开始时间已更新')
   }
 
-  async function applyQueueSelection(ids: string[], action: QueueSelectionAction) {
+  async function runQueueSelection(ids: string[], action: QueueSelectionAction) {
     setQueueBusy(true)
     try {
-      const { applied, skipped } = await api.applyQueueSelection(ids, action)
+      const result = await api.applyQueueSelection(ids, action)
       await refresh()
-      if (!applied) {
-        notify('所选任务状态已变化，请重新勾选。', true)
-        return
-      }
-      const status = {
-        prioritize: '已置顶',
-        pause: '已暂停',
-        resume: '已继续',
-        retry: '已重新排队',
-        schedule: '已设置开始时间',
-        clearSchedule: '已取消定时',
-      }[action.kind]
-      notify(`${status} · ${applied} 项${skipped ? ` · ${skipped} 项状态已变化` : ''}`)
+      return result
     } finally {
       setQueueBusy(false)
     }
+  }
+
+  async function applyQueueSelection(ids: string[], action: QueueSelectionAction) {
+    const { applied, skipped } = await runQueueSelection(ids, action)
+    if (!applied) {
+      notify('所选任务状态已变化，请重新勾选。', true)
+      return
+    }
+    const status = {
+      prioritize: '已置顶',
+      pause: '已暂停',
+      resume: '已继续',
+      retry: '已重新排队',
+      retryNetwork: '已重新排队',
+      schedule: '已设置开始时间',
+      clearSchedule: '已取消定时',
+    }[action.kind]
+    notify(`${status} · ${applied} 项${skipped ? ` · ${skipped} 项状态已变化` : ''}`)
   }
 
   async function resumeDownloadBatch(id: string) {
@@ -1577,7 +1583,8 @@ export function App() {
     </div>
     {batchResultsOpen && <Suspense fallback={<p className="sr-only" role="status">正在读取批次结果…</p>}>
       <BatchResults tasks={tasks} batches={snapshot?.downloadBatches} onOpen={openBatchTasks}
-        onOpenTask={openLibraryTask} onClose={() => setBatchResultsOpen(false)} />
+        onOpenTask={openLibraryTask} onRetryNetworkTasks={ids => runQueueSelection(ids, { kind: 'retryNetwork' })}
+        onClose={() => setBatchResultsOpen(false)} />
     </Suspense>}
     {extractorCatalog && <Suspense fallback={<p className="sr-only" role="status">正在打开网站支持查询…</p>}>
       <ExtractorCatalogDialog initialUrl={extractorCatalog.url} onClose={() => setExtractorCatalog(undefined)}

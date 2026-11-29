@@ -76,7 +76,7 @@ type CompletionProps = {
   onPlayError: (error: string) => void
 }
 
-function batchPauseReason(batch: DownloadBatch) {
+export function batchPauseReason(batch: DownloadBatch) {
   if (batch.archiveBoundary !== undefined) return `遇到归档「${batch.archiveBoundary}」`
   if (batch.filterBoundary !== undefined) return `「${batch.filterBoundary}」未通过下载筛选`
   if (batch.successLimit !== undefined && (batch.completed ?? 0) >= batch.successLimit) return `已完成 ${batch.completed} 项，达到本轮上限`
