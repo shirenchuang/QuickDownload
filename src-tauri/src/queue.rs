@@ -4803,6 +4803,19 @@ mod tests {
         fs::create_dir(&out).unwrap();
         let path = out.join("采访交付.zip");
         let (_cancel, signal) = watch::channel(false);
+        let unavailable = work.path().join("未连接的文件夹");
+        let error = delivery::export(
+            &queue,
+            selection(),
+            &unavailable.join("采访交付.zip"),
+            true,
+            None,
+            signal.clone(),
+            |_| panic!("unavailable destination must fail before copying"),
+        )
+        .unwrap_err();
+        assert!(error.contains("无法访问 ZIP 的保存文件夹"));
+        assert!(!unavailable.exists());
         let last_progress = std::cell::RefCell::new(Value::Null);
         let receipt = json!(delivery::export(
             &queue,

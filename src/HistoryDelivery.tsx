@@ -46,6 +46,7 @@ export default function HistoryDelivery({ tasks, batch, onClose }: {
   const [verifying, setVerifying] = useState(tasks.length === 0)
   const [verification, setVerification] = useState<DeliveryVerification>()
   const [error, setError] = useState('')
+  const [saveError, setSaveError] = useState('')
   const [status, setStatus] = useState('')
   const busy = loading || job !== undefined
   const selectedIds = tasks.filter(task => tasksChecked.has(task.id)).map(task => task.id)
@@ -88,6 +89,7 @@ export default function HistoryDelivery({ tasks, batch, onClose }: {
     const id = historyJobId()
     setJob(id)
     setError('')
+    setSaveError('')
     setStatus('')
     setProgress(undefined)
     try {
@@ -95,7 +97,7 @@ export default function HistoryDelivery({ tasks, batch, onClose }: {
       if (saved) setReceipt({ ...saved, jobId: id })
       else setStatus('已取消导出。')
     } catch (failure) {
-      setError(message(failure))
+      setSaveError(message(failure))
     } finally {
       setJob(undefined)
       setCancelling(false)
@@ -263,6 +265,7 @@ export default function HistoryDelivery({ tasks, batch, onClose }: {
       {status && <p className="field-hint" role="status">{status}</p>}
       {error && <p className="dialog-error" role="alert">{error}</p>}
     </div>
+    {saveError && <p className="dialog-error delivery-save-error" role="alert">{saveError}</p>}
     <div className="dialog-actions">
       {job ? <button className="secondary-button" type="button" disabled={cancelling} onClick={() => void cancel()}>
         {cancelling ? '正在停止…' : '停止导出'}</button> : receipt ? <>
@@ -272,10 +275,11 @@ export default function HistoryDelivery({ tasks, batch, onClose }: {
           <button className="secondary-button" type="button" disabled={busy} onClick={preview ? () => {
             setPreview(undefined)
             setError('')
+            setSaveError('')
             setStatus('')
           } : onClose}>{preview ? '返回选择任务' : filtered ? '返回批次明细' : batch ? '返回批次结果' : '取消'}</button>
           {preview ? <button className="primary-button" type="button" disabled={busy || !selectedFiles.length} onClick={() => void save()}>
-            <Icon name="pack" tiny />保存 ZIP…</button> : <button className="primary-button" type="button" disabled={busy || !selectedIds.length}
+            <Icon name="pack" tiny />{saveError ? '重新保存 ZIP…' : '保存 ZIP…'}</button> : <button className="primary-button" type="button" disabled={busy || !selectedIds.length}
               onClick={() => void inspect()}>{loading ? '正在核对…' : '核对成品'}</button>}
         </>}
     </div>
