@@ -32,6 +32,16 @@ export function mergeCreatorWorks(previous, current, limit) {
   return { works: [...works.values()], limited };
 }
 
+export function filterCreatorWorks(works, query) {
+  const normalize = value => value.normalize('NFKC').toLowerCase();
+  const terms = normalize(query).trim().split(/\s+/).filter(Boolean);
+  if (!terms.length) return works;
+  return works.filter(work => {
+    const text = normalize([work.title, work.id, work.url].filter(Boolean).join(' '));
+    return terms.every(term => text.includes(term));
+  });
+}
+
 export function creatorCsv(works) {
   const quote = value => '"' + value.replaceAll('"', '""') + '"';
   const rows = ['"作品标题（文本）","来源链接"'];

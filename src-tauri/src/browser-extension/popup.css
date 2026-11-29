@@ -52,6 +52,9 @@ button:disabled { opacity: .6; }
 #download-status:not(:empty) { margin-top: 8px; }
 #creator-works { min-width: 0; margin: 10px 0 0; padding: 0; border: 0; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+#creator-search { box-sizing: border-box; width: 100%; min-height: 30px; margin-bottom: 7px; padding: 5px 8px; border: 1px solid #cbdad0; border-radius: 5px; background: #fff; color: inherit; font: inherit; font-size: 12px; }
+#creator-search:focus-visible { outline: 2px solid #18674d; outline-offset: 2px; }
+#creator-filter-status { margin-bottom: 6px; }
 .creator-toolbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 #selected-works { flex: 1 1 90px; text-align: end; color: #455b50; font-size: 11px; }
 #creator-list { list-style: none; margin: 8px 0 0; padding: 0; max-height: 250px; overflow: auto; }

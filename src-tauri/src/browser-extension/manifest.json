@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "发送到 QuickDownload",
   "description": "勾选博主主页的视频，或查找当前网页已加载的音视频，发送到 QuickDownload。",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "permissions": ["activeTab", "contextMenus", "scripting", "storage"],
   "optional_permissions": ["downloads"],
   "icons": { "32": "icon-32.png", "128": "icon-128.png" },
