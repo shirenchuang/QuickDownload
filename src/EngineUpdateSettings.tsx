@@ -15,7 +15,7 @@ const retryClock = new Intl.DateTimeFormat('zh-CN', {
   month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
 })
 
-export function EngineUpdateSettings({ onChanged }: { onChanged: () => void }) {
+export function EngineUpdateSettings({ missing = false, onChanged }: { missing?: boolean; onChanged: () => void }) {
   const [info, setInfo] = useState<EngineInfo | null>(null)
   const [selected, setSelected] = useState<ReleaseChannel>('stable')
   const [candidate, setCandidate] = useState<Release | null>(null)
@@ -123,7 +123,7 @@ export function EngineUpdateSettings({ onChanged }: { onChanged: () => void }) {
 
   return <section className="engine-maintenance" aria-labelledby="engine-maintenance-title">
     <div className="engine-maintenance-heading">
-      <h3 id="engine-maintenance-title">yt-dlp 引擎</h3>
+      <h3 id="engine-maintenance-title" tabIndex={-1}>yt-dlp 引擎</h3>
       {info && <span className="task-badge" data-color={info.version ? 'green' : 'amber'}>
         {info.version ?? '版本不可用'}{info.channel ? ' · ' + channelName[info.channel] : info.version ? ' · 随附或系统版本' : ''}
       </span>}
@@ -144,13 +144,13 @@ export function EngineUpdateSettings({ onChanged }: { onChanged: () => void }) {
           <option value="nightly">每日版</option>
         </select>
         <button className="secondary-button" type="button" disabled={Boolean(busy) || retryAt !== null} onClick={() => void check()}>
-          <Icon name="retry" />{busy === 'check' ? '检查中…' : '检查更新'}
+        <Icon name="retry" />{busy === 'check' ? '检查中…' : missing ? '查找可安装版本' : '检查更新'}
         </button>
         {info.channel && <button className="secondary-button" type="button" disabled={Boolean(busy)} onClick={() => void restore()}>
           {busy === 'restore' ? '恢复中…' : '恢复随附或系统版本'}
         </button>}
       </div>
-      {retryAt !== null && <p className="field-hint" role="status">更新源限流中，{retryClock.format(retryAt * 1000)} 后可再次检查。当前引擎可继续下载。</p>}
+      {retryAt !== null && <p className="field-hint" role="status">更新源限流中，{retryClock.format(retryAt * 1000)} 后可再次检查。{info.version && '当前引擎可继续下载。'}</p>}
       {candidate && <div className="engine-release">
         <div>
           <span>{channelName[candidate.channel]} {candidate.version} · {mib(candidate.bytes)}</span>

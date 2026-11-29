@@ -760,6 +760,15 @@ h3 { margin: 0; }
   font-size: 12px;
   overflow-wrap: anywhere;
 }
+.download-tool-recovery, .download-tool-recovery-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.download-tool-recovery { justify-content: space-between; }
+.download-tool-recovery p { margin: 0; }
+.download-tool-recovery .secondary-button { padding: 4px 8px; }
 .external-link-notice {
   display: flex;
   flex-wrap: wrap;
