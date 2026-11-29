@@ -137,4 +137,6 @@
   font-size: 12px;
 }
 .download-plan-notice .media-link-button { margin: 0; }
+.download-plan-footer .download-plan-storage-warning { margin: 0 0 7px; }
+.download-plan-storage-warning p { margin: 0; }
 

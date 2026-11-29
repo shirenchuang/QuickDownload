@@ -21,7 +21,7 @@ import { formatDuration, Icon, Modal, Platform } from './ui'
 import { videoCodecLabels } from './video-codecs'
 import { loudnessLabels, activeAudioLoudness } from './audio-formats'
 import { fpsLabel, videoPictureLabel } from './video-picture'
-import { storageCoverage, storageGroups, storageLabel, storageNeedsAttention } from './download-storage'
+import { storageCoverage, storageGroups, storageLabel, storageNeedsAttention, storageWarning } from './download-storage'
 import { automaticTranscriptionOutputs, transcriptionOutputLanguage, transcriptionOutputLanguages } from './transcription'
 import type { TranscriptionSettingsValue } from './transcription'
 import { automaticTranscriptionReady, useDeepSeekReadiness, useTranscriptionReadiness } from './useTranscriptionReadiness'
@@ -288,6 +288,9 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
     .map(row => ({ directory: row.destination, includesMedia, detail: simulatedRows.get(row.key) }))
   if (merge) targets.push({ directory: merge.destination, includesMedia: false, detail: undefined })
   const storage = loading ? [] : storageGroups(plan?.storage ?? [], targets)
+  const storageWarnings = storage.map(storageWarning).filter(Boolean)
+  const locationWarning = storageWarnings.length > 1
+    ? `${storageWarnings.length} 处保存位置需要检查` : storageWarnings[0]
   const reviewLabel = simulationRun ? '正在核对…' : !checkedRows.length ?
     (selectionRules.length ? '核对筛选和文件' : '核对成品与处理方式') : pendingReview.length ?
       `核对下一批 · ${Math.min(pendingReview.length, simulationPageSize)} 项` :
@@ -370,6 +373,11 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
   function refresh() {
     setPlan(null)
     resetPreview()
+    setRevision(previous => previous + 1)
+  }
+
+  function refreshStorage() {
+    setLoading(true)
     setRevision(previous => previous + 1)
   }
 
@@ -478,19 +486,16 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
         {draft.preferences.destinationOverride && <button type="button" className="media-link-button" disabled={busy || Boolean(simulationRun)}
           onClick={() => changePreferences({ destinationOverride: undefined })}>使用默认位置</button>}
         {storage.length > 0 && <button type="button" className="media-link-button" disabled={!canReorder}
-          onClick={() => {
-            setLoading(true)
-            setRevision(previous => previous + 1)
-          }}>刷新可用空间</button>}
+          onClick={refreshStorage}>刷新可用空间</button>}
       </div>
       {storage.length > 0 && <ul className="download-plan-storage" aria-label="保存位置检查">
         {storage.map(group => {
           const coverage = storageCoverage(group)
-          return <li key={group.path} data-warning={storageNeedsAttention(group.storage) || group.mayRunOut}>
+          return <li key={group.path} data-warning={storageNeedsAttention(group.storage) || group.shortfall > 0}>
             {storage.length > 1 && <span className="download-plan-path" title={group.path}>{group.path}</span>}
             <span>{storageLabel(group.storage)}</span>
             {group.sourceBytes > 0 && <p>已知源文件{group.approximate ? '约' : '合计'} {formatSize(group.sourceBytes)}
-              {group.mayRunOut && '，空间可能不足。'}</p>}
+              {group.shortfall > 0 && '，空间可能不足。'}</p>}
             {coverage && <span>{coverage}</span>}
           </li>
         })}
@@ -723,6 +728,15 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
     </details>}
     </div>
     <div className="download-plan-footer">
+      {locationWarning && <div className="download-plan-notice download-plan-storage-warning">
+        <p role="status">{locationWarning}</p>
+        <div className="download-plan-tools">
+          <button type="button" className="media-link-button" disabled={!canReorder}
+            onClick={() => void chooseFolder()}>更改位置</button>
+          <button type="button" className="media-link-button" disabled={!canReorder}
+            onClick={refreshStorage}>重新检查</button>
+        </div>
+      </div>}
       {simulationError && <p className="dialog-error" role="alert">{simulationError}</p>}
       {error && <p className="dialog-error" role="alert">{error}</p>}
       <div className="dialog-actions">
