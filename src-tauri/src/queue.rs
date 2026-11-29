@@ -55,6 +55,8 @@ pub(crate) mod pending_preset;
 #[cfg(test)]
 mod power_tests;
 #[cfg(test)]
+mod shutdown_tests;
+#[cfg(test)]
 mod site_limit_tests;
 mod site_probe;
 mod subscription_check;
@@ -2308,8 +2310,9 @@ impl Queue {
         let mut next = runtime.snapshot.clone();
         if let Some(index) = next.tasks.iter().position(|item| item.id == task.id) {
             let current = &next.tasks[index];
+            // A worker can finish its download before observing the shutdown signal.
             if current.status.running()
-                && (!runtime.stopping || current.recording_seconds.is_some())
+                && (!runtime.stopping || current.recording_seconds.is_some() || result.is_ok())
             {
                 if let Some(artifacts) = result.as_ref().ok().and_then(DownloadOutcome::artifacts) {
                     if current.media_files != artifacts.media_files
@@ -2863,6 +2866,11 @@ impl Queue {
         self.refresh_scheduled_wake(&mut runtime, now_seconds());
         if runtime.workers.is_empty() {
             return None;
+        }
+        // Transfer updates normally stay in memory. Persist them before cancelling workers.
+        let checkpoint = runtime.snapshot.clone();
+        if let Err(error) = runtime.commit(checkpoint) {
+            eprintln!("{error}");
         }
         let mut saving = false;
         for task in &runtime.snapshot.tasks {
