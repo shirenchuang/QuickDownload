@@ -1,13 +1,13 @@
-use crate::{engine, model::web_url};
+use crate::{engine, model::web_url, portable_file};
 use serde::{
     de::{IgnoredAny, MapAccess, Visitor},
     Deserializer, Serialize,
 };
 use serde_json::{Map, Value};
-use std::{fmt, fs, io::Read, path::Path};
+use std::{fmt, path::Path};
 
 pub(super) const DESCRIPTION_BYTES: usize = 256 * 1024;
-pub(super) const SOURCE_BYTES: usize = 16 * 1024 * 1024;
+const SOURCE_BYTES: u64 = 16 * 1024 * 1024;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -77,26 +77,24 @@ pub(crate) fn source_page(value: &str) -> Option<(String, Option<String>)> {
 }
 
 pub(super) fn preview(path: &Path) -> Result<SourceInformation, String> {
-    let mut bytes = Vec::new();
-    fs::File::open(path)
-        .and_then(|file| file.take((SOURCE_BYTES + 1) as u64).read_to_end(&mut bytes))
-        .map_err(|_| "无法读取来源信息，请刷新成品清单。")?;
-    preview_bytes(&bytes)
+    preview_with_limit(path, SOURCE_BYTES)
 }
 
-pub(super) fn preview_bytes(bytes: &[u8]) -> Result<SourceInformation, String> {
-    if bytes.len() > SOURCE_BYTES {
-        return Err(
-            "来源资料预览超过 16 MiB。可以查看已保存评论，或从成品清单定位完整文件。".into(),
-        );
-    }
-    let mut parser = serde_json::Deserializer::from_slice(
-        bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes),
-    );
+pub(super) fn preview_with_limit(path: &Path, max_bytes: u64) -> Result<SourceInformation, String> {
+    let mut input = portable_file::bounded_json_reader(
+        path,
+        max_bytes,
+        "来源资料预览文件",
+        "无法读取来源信息，请刷新成品清单。",
+    )?;
+    let mut parser = serde_json::Deserializer::from_reader(&mut input);
     let document = parser
         .deserialize_map(SourceFields)
-        .and_then(|document| parser.end().map(|()| document))
-        .map_err(|_| "无法读取来源信息。JSON 格式无效，可返回清单定位文件。")?;
+        .and_then(|document| parser.end().map(|()| document));
+    if input.into_inner().limit() == 0 {
+        portable_file::check_size(max_bytes + 1, "来源资料预览文件", max_bytes)?;
+    }
+    let document = document.map_err(|_| "无法读取来源信息。JSON 格式无效。")?;
     let field = |key: &str| document[key].as_str();
     let label =
         |key: &str, limit: usize| field(key).and_then(|text| engine::format_label(text, limit));
@@ -127,7 +125,7 @@ pub(super) fn preview_bytes(bytes: &[u8]) -> Result<SourceInformation, String> {
 mod tests {
     use super::*;
     use serde_json::json;
-    use std::io::Write;
+    use std::{fs, io::Write};
 
     #[test]
     fn source_preview_projects_saved_information_and_omits_request_details() {
@@ -202,9 +200,7 @@ mod tests {
         assert_eq!(info.published_on.as_deref(), Some("2024-05-20"));
         assert!(info.description_truncated);
         assert_eq!(info.description.unwrap().len(), DESCRIPTION_BYTES - 1);
-        file.as_file_mut()
-            .set_len((SOURCE_BYTES + 1) as u64)
-            .unwrap();
+        file.as_file_mut().set_len(SOURCE_BYTES + 1).unwrap();
         assert!(preview(file.path()).err().unwrap().contains("16 MiB"));
         fs::write(file.path(), b"{} {}").unwrap();
         assert!(preview(file.path())

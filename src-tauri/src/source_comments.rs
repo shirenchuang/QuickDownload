@@ -6,11 +6,11 @@ use serde::{
 use serde_json::Value;
 use std::{
     fmt, fs,
-    io::{self, BufRead, BufReader, BufWriter, Read, Write},
+    io::{self, BufWriter, Write},
     path::Path,
 };
 
-const MAX_SOURCE_BYTES: u64 = 128 * 1024 * 1024;
+pub(crate) const MAX_SOURCE_BYTES: u64 = 128 * 1024 * 1024;
 const PAGE_SIZE: usize = 30;
 const PREVIEW_BYTES: usize = 8 * 1024;
 
@@ -179,27 +179,12 @@ impl<'de, F: FnMut(Comment) -> io::Result<()>> Visitor<'de> for CommentList<'_, 
 
 fn scan(path: &Path, mut consume: impl FnMut(Comment) -> io::Result<()>) -> Result<(), String> {
     let read_error = "无法读取已保存评论，请刷新成品清单。";
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
-    }
-    let file = options.open(path).map_err(|_| read_error)?;
-    let metadata = file.metadata().map_err(|_| read_error)?;
-    if !metadata.is_file() {
-        return Err(read_error.into());
-    }
-    crate::portable_file::check_size(metadata.len(), "评论来源文件", MAX_SOURCE_BYTES)?;
-    let mut input = BufReader::new(file.take(MAX_SOURCE_BYTES + 1));
-    if input
-        .fill_buf()
-        .map_err(|_| read_error)?
-        .starts_with(b"\xef\xbb\xbf")
-    {
-        input.consume(3);
-    }
+    let mut input = crate::portable_file::bounded_json_reader(
+        path,
+        MAX_SOURCE_BYTES,
+        "评论来源文件",
+        read_error,
+    )?;
     let mut writer_error = None;
     let mut parser = serde_json::Deserializer::from_reader(&mut input);
     let result = parser

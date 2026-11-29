@@ -1086,7 +1086,20 @@ async fn review_task_output(
     }
 }
 
-async fn read_embedded_source(queue: &Queue, id: &str, name: String) -> Result<Vec<u8>, String> {
+async fn extract_local_source_attachment(
+    queue: &Queue,
+    path: &std::path::Path,
+) -> Result<history_merge::embedded_source::Extracted, String> {
+    let tools = queue.tools.refreshed();
+    let (ffmpeg, ffprobe) = tools.ffmpeg_tools()?;
+    history_merge::embedded_source::extract(path, ffmpeg, ffprobe).await
+}
+
+async fn extract_embedded_source(
+    queue: &Queue,
+    id: &str,
+    name: String,
+) -> Result<history_merge::embedded_source::Extracted, String> {
     let task = queue.finished_task(id)?;
     let (path, kind) =
         tauri::async_runtime::spawn_blocking(move || output_inventory::review_file(&task, &name))
@@ -1095,9 +1108,7 @@ async fn read_embedded_source(queue: &Queue, id: &str, name: String) -> Result<V
     if kind != output_inventory::ReviewKind::Media {
         return Err("请选择含有内嵌来源资料的音视频成品。".into());
     }
-    let tools = queue.tools.refreshed();
-    let (ffmpeg, ffprobe) = tools.ffmpeg_tools()?;
-    history_merge::embedded_source::read(&path, ffmpeg, ffprobe).await
+    extract_local_source_attachment(queue, &path).await
 }
 
 #[tauri::command]
@@ -1106,10 +1117,12 @@ async fn preview_embedded_source(
     id: String,
     name: String,
 ) -> Result<output_inventory::Review, String> {
-    let bytes = read_embedded_source(queue.inner(), &id, name).await?;
-    tauri::async_runtime::spawn_blocking(move || output_inventory::embedded_source_preview(&bytes))
-        .await
-        .map_err(|_| "读取内嵌来源资料中断。")?
+    let source = extract_embedded_source(queue.inner(), &id, name).await?;
+    tauri::async_runtime::spawn_blocking(move || {
+        output_inventory::embedded_source_preview(source.path())
+    })
+    .await
+    .map_err(|_| "读取内嵌来源资料中断。")?
 }
 
 #[tauri::command]
@@ -1135,14 +1148,16 @@ async fn export_embedded_source(
     let Some(path) = receive.await.map_err(|_| "无法打开来源信息保存框。")? else {
         return Ok(false);
     };
-    let mut path = path.into_path().map_err(|_| "请选择本机目录保存来源信息。")?;
+    let mut path = path
+        .into_path()
+        .map_err(|_| "请选择本机目录保存来源信息。")?;
     if path.extension().is_none() {
         path.set_extension("json");
     }
-    let bytes = read_embedded_source(queue.inner(), &id, name).await?;
+    let source = extract_embedded_source(queue.inner(), &id, name).await?;
     tauri::async_runtime::spawn_blocking(move || {
-        output_inventory::embedded_source_preview(&bytes)?;
-        portable_file::write_json(&path, &bytes, "来源信息 JSON")
+        output_inventory::embedded_source_preview(source.path())?;
+        portable_file::copy_json(source.path(), &path, "来源信息 JSON")
     })
     .await
     .map_err(|_| "另存内嵌来源资料中断。")??;
@@ -1169,12 +1184,31 @@ async fn preview_embedded_subtitle(
     subtitle_export::preview(&source, track, ffmpeg, ffprobe).await
 }
 
-fn saved_comments_file(task: &model::Task, name: &str) -> Result<std::path::PathBuf, String> {
+fn saved_comments_file(
+    task: &model::Task,
+    name: &str,
+) -> Result<(std::path::PathBuf, output_inventory::ReviewKind), String> {
     let (path, kind) = output_inventory::review_file(task, name)?;
-    if kind != output_inventory::ReviewKind::Source {
-        return Err("请选择成品清单中的来源信息 JSON。".into());
+    if !matches!(
+        kind,
+        output_inventory::ReviewKind::Source | output_inventory::ReviewKind::Media
+    ) {
+        return Err("请选择来源信息 JSON 或含有内嵌来源资料的音视频成品。".into());
     }
-    Ok(path)
+    Ok((path, kind))
+}
+
+async fn saved_comments_attachment(
+    queue: &Queue,
+    source: &std::path::Path,
+    kind: output_inventory::ReviewKind,
+) -> Result<Option<history_merge::embedded_source::Extracted>, String> {
+    if kind == output_inventory::ReviewKind::Media {
+        return extract_local_source_attachment(queue, source)
+            .await
+            .map(Some);
+    }
+    Ok(None)
 }
 
 #[tauri::command]
@@ -1186,9 +1220,18 @@ async fn read_saved_comments(
     page: usize,
 ) -> Result<source_comments::Page, String> {
     let task = queue.finished_task(&id)?;
+    let (source, kind) = tauri::async_runtime::spawn_blocking(move || saved_comments_file(&task, &name))
+        .await
+        .map_err(|_| "无法定位评论资料。")??;
+    let attachment = saved_comments_attachment(queue.inner(), &source, kind).await?;
     tauri::async_runtime::spawn_blocking(move || {
-        let source = saved_comments_file(&task, &name)?;
-        source_comments::page(&source, &filter, page)
+        source_comments::page(
+            attachment
+                .as_ref()
+                .map_or(source.as_path(), |file| file.path()),
+            &filter,
+            page,
+        )
     })
     .await
     .map_err(|_| "无法读取已保存评论。")?
@@ -1205,7 +1248,7 @@ async fn export_saved_comments(
 ) -> Result<Option<usize>, String> {
     let task = queue.finished_task(&id)?;
     let title = engine::safe_component(&task.item.title);
-    let source = tauri::async_runtime::spawn_blocking(move || saved_comments_file(&task, &name))
+    let (source, kind) = tauri::async_runtime::spawn_blocking(move || saved_comments_file(&task, &name))
         .await
         .map_err(|_| "无法定位评论资料。")??;
     let Some(path) = choose_csv_path(
@@ -1218,10 +1261,19 @@ async fn export_saved_comments(
     else {
         return Ok(None);
     };
-    tauri::async_runtime::spawn_blocking(move || source_comments::export(&source, &path, &filter))
-        .await
-        .map_err(|_| "无法导出已保存评论。")?
-        .map(Some)
+    let attachment = saved_comments_attachment(queue.inner(), &source, kind).await?;
+    tauri::async_runtime::spawn_blocking(move || {
+        source_comments::export(
+            attachment
+                .as_ref()
+                .map_or(source.as_path(), |file| file.path()),
+            &path,
+            &filter,
+        )
+    })
+    .await
+    .map_err(|_| "无法导出已保存评论。")?
+    .map(Some)
 }
 
 async fn choose_csv_path(

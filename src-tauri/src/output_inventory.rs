@@ -959,11 +959,9 @@ pub(crate) fn source_preview(path: &Path) -> Result<Review, String> {
     })
 }
 
-pub(crate) const SOURCE_INFORMATION_LIMIT: u64 = source::SOURCE_BYTES as u64;
-
-pub(crate) fn embedded_source_preview(bytes: &[u8]) -> Result<Review, String> {
+pub(crate) fn embedded_source_preview(path: &Path) -> Result<Review, String> {
     Ok(Review::Source {
-        info: source::preview_bytes(bytes)?,
+        info: source::preview_with_limit(path, crate::source_comments::MAX_SOURCE_BYTES)?,
     })
 }
 
