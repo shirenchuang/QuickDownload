@@ -155,7 +155,7 @@ impl SubtitlePreference {
     }
 }
 
-fn track_language(id: &str) -> Option<String> {
+pub(crate) fn track_language(id: &str) -> Option<String> {
     let code = id.to_ascii_lowercase().replace('_', "-");
     let code = code.strip_prefix("ai-").unwrap_or(&code);
     canonical_code(code.strip_suffix("-orig").unwrap_or(code))

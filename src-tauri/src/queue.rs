@@ -64,6 +64,7 @@ mod subscription_check;
 mod subscription_files;
 mod subscription_runs;
 mod task_files;
+pub(crate) use attachment_recovery::AttachmentRecoveryStatus;
 use batch_merge::BatchMergePreview;
 use destinations::DestinationState;
 pub(crate) use guided_retry::{GuidedRetryPreview, GuidedRetryRequest, GuidedRetryResult};
@@ -5202,6 +5203,91 @@ mod tests {
         let snapshot = queue.snapshot();
         assert_eq!(snapshot.tasks[3].id, updated);
         assert_eq!(snapshot.tasks[3].attachment_recovery_sources, [sources[0].clone()]);
+    }
+
+    #[test]
+    fn attachment_recovery_status_tracks_available_files_and_remaining_languages_after_reopen() {
+        use crate::model::{MissingAttachment, MissingSubtitleTrack, Subtitle};
+
+        let work = tempfile::tempdir().unwrap();
+        let queue = paused_queue(work.path());
+        fs::create_dir_all(queue.settings().destination).unwrap();
+        let mut item = media(1);
+        item.subtitles = ["en", "fr", "de"].into_iter().map(|language| Subtitle {
+            id: language.into(),
+            label: language.into(),
+            automatic: false,
+            formats: vec!["srt".into()],
+        }).collect();
+        queue.enqueue(vec![item.clone()], options(Mode::Video)).unwrap();
+        let source_id = {
+            let mut runtime = queue.state.lock().unwrap();
+            let mut next = runtime.snapshot.clone();
+            let task = &mut next.tasks[0];
+            task.status = Status::Done;
+            task.missing_attachments = vec![
+                MissingAttachment::Subtitle, MissingAttachment::Cover, MissingAttachment::Description,
+                MissingAttachment::EmbeddedSubtitles,
+            ];
+            task.missing_subtitle_tracks = ["en", "fr"].into_iter().map(|id| MissingSubtitleTrack {
+                id: id.into(), automatic: Some(false), file_only: false,
+            }).collect();
+            let id = task.id.clone();
+            runtime.commit(next).unwrap();
+            id
+        };
+        let add = |language: &str, cover, description| {
+            queue.enqueue_attachment_recovery(&source_id, item.clone(), DownloadOptions {
+                mode: Mode::Pack,
+                pack_video: false,
+                pack_subtitles: true,
+                pack_cover: cover,
+                pack_description: description,
+                subtitle_language: Some(language.into()),
+                ..Default::default()
+            }).unwrap().task_id.unwrap()
+        };
+        let finish = |id: &str, names: &[&str]| {
+            let mut runtime = queue.state.lock().unwrap();
+            let mut next = runtime.snapshot.clone();
+            let task = next.tasks.iter_mut().find(|task| task.id == id).unwrap();
+            let folder = published_dir(task);
+            fs::create_dir_all(&folder).unwrap();
+            for name in names {
+                fs::write(folder.join(name), b"saved file").unwrap();
+            }
+            task.output_path = Some(folder.to_string_lossy().into_owned());
+            task.status = Status::Done;
+            runtime.commit(next).unwrap();
+            folder
+        };
+        let english = add("en", true, false);
+        let german = add("de", false, false);
+        let french = add("fr", false, true);
+        finish(&german, &["课程.de.srt"]);
+        assert!(queue.attachment_recovery_status(&source_id).unwrap().complete.is_empty());
+        let english_dir = finish(&english, &["课程.en.srt", "课程.jpg"]);
+        let partial = queue.attachment_recovery_status(&source_id).unwrap();
+        assert_eq!(partial.complete, [MissingAttachment::Cover]);
+        assert_eq!(partial.recovered_subtitle_tracks[0].id, "en");
+        assert_eq!(partial.remaining_subtitle_tracks[0].id, "fr");
+        finish(&french, &["课程.fr.srt", "课程.description"]);
+
+        let settings = queue.settings();
+        let tools = queue.tools.clone();
+        drop(queue);
+        let reopened = Queue::open(&work.path().join("queue.sqlite3"), settings, tools).unwrap();
+        let done = reopened.attachment_recovery_status(&source_id).unwrap();
+        assert_eq!(done.complete, [MissingAttachment::Cover, MissingAttachment::Description, MissingAttachment::Subtitle]);
+        assert!(done.remaining_subtitle_tracks.is_empty());
+        assert_eq!(reopened.finished_task(&source_id).unwrap().missing_attachments.len(), 4);
+
+        fs::remove_file(english_dir.join("课程.en.srt")).unwrap();
+        fs::remove_file(english_dir.join("课程.jpg")).unwrap();
+        let moved = reopened.attachment_recovery_status(&source_id).unwrap();
+        assert_eq!(moved.complete, [MissingAttachment::Description]);
+        assert_eq!(moved.remaining_subtitle_tracks[0].id, "en");
+        assert_eq!(moved.recovered_subtitle_tracks[0].id, "fr");
     }
 
     #[test]

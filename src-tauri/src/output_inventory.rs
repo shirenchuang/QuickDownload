@@ -138,6 +138,37 @@ pub struct Inventory {
     pub(crate) missing_primary: bool,
 }
 
+impl Inventory {
+    pub(crate) fn has_saved_attachment(&self, task: &Task, attachment: MissingAttachment) -> bool {
+        if task.missing_attachments.contains(&attachment) {
+            return false;
+        }
+        self.files.iter().any(|file| file.bytes > 0 && match attachment {
+            MissingAttachment::Cover => task.options.wants_cover() && file.kind == FileKind::Cover
+                && task.options.advanced.matches_thumbnail(&file.name.to_ascii_lowercase()),
+            MissingAttachment::Description => task.options.wants_description()
+                && matches!(file.review, Some(ReviewKind::Description)),
+            _ => false,
+        })
+    }
+
+    pub(crate) fn saved_source_subtitles(&self, task: &Task) -> Vec<Subtitle> {
+        let selected = task.options.subtitle_selection().for_item(&task.item.subtitles);
+        self.files.iter().filter(|file| {
+            file.bytes > 0 && file.kind == FileKind::Subtitle && !file.transcription
+                && file.translation_source.is_none() && !file.editing_source && !file.source_track
+                && if task.options.saves_native_subtitles() {
+                    task.subtitle_files.contains(&file.name)
+                } else {
+                    file.name.rsplit_once('.').is_some_and(|(_, extension)| {
+                        extension.eq_ignore_ascii_case(&task.options.subtitle_format)
+                    })
+                }
+        }).filter_map(|file| subtitle_track_for_filename(&file.name, &selected).cloned())
+            .collect()
+    }
+}
+
 struct Location {
     directory: PathBuf,
     primary: Option<String>,
@@ -531,10 +562,7 @@ pub(crate) fn missing_saved_subtitle_tracks(
         if !native && !converted {
             continue;
         }
-        let Some((stem, _)) = name.rsplit_once('.') else { return Vec::new() };
-        let Some(track) = selected.iter().filter(|track| {
-            stem.strip_suffix(&track.id).is_some_and(|prefix| prefix.ends_with('.'))
-        }).max_by_key(|track| track.id.len()) else {
+        let Some(track) = subtitle_track_for_filename(name, selected) else {
             // Without an identifiable filename, a language-specific warning would be a guess.
             return Vec::new();
         };
@@ -543,6 +571,13 @@ pub(crate) fn missing_saved_subtitle_tracks(
     selected.iter().filter(|track| !found.contains(track.id.as_str())).map(|track| {
         MissingSubtitleTrack { id: track.id.clone(), automatic: Some(track.automatic), file_only: true }
     }).collect()
+}
+
+fn subtitle_track_for_filename<'a>(name: &str, selected: &[&'a Subtitle]) -> Option<&'a Subtitle> {
+    let (stem, _) = name.rsplit_once('.')?;
+    selected.iter().copied().filter(|track| {
+        stem.strip_suffix(&track.id).is_some_and(|prefix| prefix.ends_with('.'))
+    }).max_by_key(|track| track.id.len())
 }
 
 fn source_track_kind(task: &Task, name: &str) -> Option<FileKind> {

@@ -7321,6 +7321,10 @@ fn recovers_download_attachments_without_refetching_the_video() {
             recovered_id
         );
         assert_eq!(reopened.snapshot().tasks.len(), 2);
+        let status = reopened.attachment_recovery_status(&original.id).unwrap();
+        assert!(status.complete.is_empty());
+        assert!(status.recovered_subtitle_tracks.is_empty());
+        assert_eq!(status.remaining_subtitle_tracks[0].id, "de");
     });
 }
 

@@ -1008,6 +1008,17 @@ async fn task_outputs(
 }
 
 #[tauri::command]
+async fn task_attachment_recovery_status(
+    queue: State<'_, Queue>,
+    id: String,
+) -> Result<queue::AttachmentRecoveryStatus, String> {
+    let queue = queue.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || queue.attachment_recovery_status(&id))
+        .await
+        .map_err(|_| "无法核对补下载成品。")?
+}
+
+#[tauri::command]
 async fn reveal_task_file(
     app: AppHandle,
     queue: State<'_, Queue>,
@@ -2169,6 +2180,7 @@ fn main() {
             transcription_setup::cancel_transcription_model,
             reveal_task,
             task_outputs,
+            task_attachment_recovery_status,
             history_relink::preview_history_relink,
             history_relink::confirm_history_relink,
             reveal_task_file,
