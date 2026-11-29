@@ -7,6 +7,7 @@ import { Icon } from './ui'
 import { ConnectionSettings } from './ConnectionSettings'
 import { defaultConnection, isValidExtractorRetry } from './connection'
 import { TranscriptionSettings } from './TranscriptionSettings'
+import { DeepSeekSettings } from './DeepSeekSettings'
 import type { TranscriptionSettingsValue } from './transcription'
 import { EngineUpdateSettings } from './EngineUpdateSettings'
 import { AppVersionSettings } from './AppVersionSettings'
@@ -251,6 +252,7 @@ export function Settings({ initial, tools, toolsError, checkingTools, aria2Insta
         <button className="secondary-button" type="button" onClick={onOpenFolder}>打开当前保存位置</button>
       </div>
     </form>
+    <DeepSeekSettings />
     <section className="tool-panel" aria-labelledby="task-notifications-heading">
       <div className="tool-heading">
         <h2 id="task-notifications-heading">后台任务提醒</h2>

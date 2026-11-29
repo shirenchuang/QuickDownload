@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { api, message } from './api'
 import type { BatchMediaDiscovery, Task } from './api'
 import { TranscriptionSettings } from './TranscriptionSettings'
+import { DeepSeekSettings } from './DeepSeekSettings'
 import { isTranscribableTask, transcriptionConfigured } from './transcription'
 import type { TranscriptionSettingsValue } from './transcription'
 import { Icon } from './ui'
@@ -58,6 +59,7 @@ export function TranscriptionPage({ tasks, settings, onConfigured }: {
         }}><Icon name="history" />从下载历史选择</button>}
       </div>
     </div>} />
+    <DeepSeekSettings />
     {error && <p className="dialog-error" role="alert">{error}</p>}
     {source && <Suspense fallback={<p className="field-hint" role="status">正在打开转写工具…</p>}>
       <BatchTranscriptionDialog tasks={history} settings={settings}

@@ -35,7 +35,7 @@ export default function QueuedTranscriptionDialog({ tasks, transcription, onConf
   const [error, setError] = useState('')
   const [receipt, setReceipt] = useState<QueuedTranscriptionResult>()
   const { state, recheck } = useTranscriptionReadiness(settings, true)
-  const { configured: keyReady, markConfigured: markKeyReady } = useDeepSeekReadiness(true)
+  const { configured: keyReady } = useDeepSeekReadiness(true)
   const readyToSave = !defaultEnabled && automaticTranscriptionReady(options, state, keyReady)
   const busy = saving || setupBusy
   const canVideo = tasks.some(hasVideo)
@@ -94,7 +94,7 @@ export default function QueuedTranscriptionDialog({ tasks, transcription, onConf
           })}
         </ul>
         <DownloadTranscriptionOptions value={options} defaultEnabled={defaultEnabled} canVideo={canVideo}
-          model={state} keyReady={keyReady} onKeySaved={markKeyReady} disabled={busy} onChange={value => {
+          model={state} keyReady={keyReady} disabled={busy} onChange={value => {
             setDefaultEnabled(false)
             setOptions(value)
           }} onSetup={() => setSetupOpen(true)} />

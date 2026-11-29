@@ -744,6 +744,8 @@ export type AppRelease = { version: string; prerelease: boolean; newer: boolean;
 export type ExtensionBrowser = 'chrome' | 'edge' | 'chromium'
 export type PreparedBrowserExtension = { folder: string; browsers: ExtensionBrowser[]; version: string; backup?: string }
 
+const deepSeekKeyChanges = new EventTarget()
+
 export const api = {
   snapshot: (revision?: number) => invoke<SnapshotUpdate>('get_snapshot', { revision }),
   getExternalLinks: () => invoke<ExternalLink[]>('get_external_links'),
@@ -904,12 +906,21 @@ export const api = {
       request: { sources, kind: 'subtitle', ...options, jobId }, onProgress: new Channel(update),
     }),
   deepSeekTranslationStatus: () => invoke<boolean>('deepseek_translation_status'),
+  onDeepSeekKeyChange: (listener: (configured: boolean) => void) => {
+    const handle = (event: Event) => listener((event as CustomEvent<boolean>).detail)
+    deepSeekKeyChanges.addEventListener('change', handle)
+    return () => deepSeekKeyChanges.removeEventListener('change', handle)
+  },
   checkDeepSeekTranslationConnection: () => invoke<void>('check_deepseek_translation_connection'),
   cancelAutomaticTranscription: (id: string) => invoke<void>('cancel_automatic_transcription', { id }),
   setQueuedTranscription: (targets: QueuedTranscriptionTarget[], options: AutomaticTranscriptionOptions | null) =>
     invoke<QueuedTranscriptionResult>('set_queued_transcription', { targets, options }),
   resumeAutomaticTranscription: (id: string) => invoke<void>('resume_automatic_transcription', { id }),
-  saveDeepSeekTranslationKey: (apiKey: string | null) => invoke<boolean>('save_deepseek_translation_key', { apiKey }),
+  saveDeepSeekTranslationKey: async (apiKey: string | null) => {
+    const configured = await invoke<boolean>('save_deepseek_translation_key', { apiKey })
+    deepSeekKeyChanges.dispatchEvent(new CustomEvent('change', { detail: configured }))
+    return configured
+  },
   prepareHistorySubtitles: (ids: string[], bilingual: boolean) => invoke<HistorySubtitleDiscovery>('prepare_history_subtitles', { ids, bilingual }),
   translateHistorySubtitles: (sources: HistorySubtitle[], skipExisting: boolean, bilingual: boolean, embeddedTrack: number | undefined,
     jobId: string, update: (progress: BatchTranscriptionProgress) => void) =>

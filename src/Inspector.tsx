@@ -471,7 +471,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
   }, [choosingVideo, options.container, options.subtitleFormat, options.mode, options.audioFormat, hasClip, coverOnly])
   const automatic = target.kind === 'sidecars' ? undefined : options.afterDownloadTranscription
   const { state: automaticModel, recheck: recheckAutomaticModel } = useTranscriptionReadiness(transcription, Boolean(automatic))
-  const { configured: keyReady, markConfigured: markKeyReady } = useDeepSeekReadiness(target.kind !== 'sidecars')
+  const { configured: keyReady } = useDeepSeekReadiness(target.kind !== 'sidecars')
   const canRunAutomatic = automaticTranscriptionReady(automatic, automaticModel, keyReady)
   const coverTarget = selected.length === 1 ? mediaIdentity(selected[0]) : undefined
   const advanced = useMemo(() => {
@@ -1275,7 +1275,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
 
             {options.mode !== 'subs' && transcriptionPrompt}
             {target.kind !== 'sidecars' && <DownloadTranscriptionOptions value={automatic}
-              canVideo={target.kind === 'video'} model={automaticModel} keyReady={keyReady} onKeySaved={markKeyReady}
+              canVideo={target.kind === 'video'} model={automaticModel} keyReady={keyReady}
               disabled={enqueueing} sectionRef={automaticSettings}
               onSetup={() => setTranscriptionOpen('automatic')} onChange={value => assign('afterDownloadTranscription', value)} />}
             {transcriptionOpen && <Modal title={transcriptionReady ? '转写设置' : '启用语音转写'}
