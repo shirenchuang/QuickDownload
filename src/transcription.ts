@@ -1,4 +1,4 @@
-import type { AutomaticTranscriptionOptions, Task } from './api'
+import type { AutomaticTranscriptionOptions, BatchTranscriptionProgress, Task } from './api'
 
 export const automaticTranscriptionOutputs: Record<AutomaticTranscriptionOptions['output'], string> = {
   srt: '字幕文件 SRT',
@@ -25,9 +25,15 @@ export function transcriptionTranslationOptions(choice: TranscriptionOutputLangu
   return { translateToChinese: choice !== 'original', bilingual: choice === 'bilingual' ? true : undefined }
 }
 
+export function hardCaptionProgressLabel(progress?: BatchTranscriptionProgress) {
+  if (progress?.stage === 'renderCaptions') {
+    return progress.percent == null ? '正在生成硬字幕视频' : `生成硬字幕 · ${progress.percent}%`
+  }
+}
+
 export function automaticTranscriptionLabel(task: Task) {
   switch (task.automaticTranscription?.kind) {
-    case 'running': return '正在转写'
+    case 'running': return hardCaptionProgressLabel(task.automaticTranscriptionProgress) ?? '正在转写'
     case 'finished': return undefined
     case 'cancelled': return '转写已停止'
     case 'interrupted': return '转写已中断'

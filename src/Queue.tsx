@@ -11,7 +11,7 @@ import { TaskOutputs } from './TaskOutputs'
 import { PlaybackCompatibilityDialog } from './ConvertHistoryVideo'
 import { RelinkOutputs } from './RelinkOutputs'
 import { TaskPages } from './TaskPages'
-import { automaticTranscriptionLabel, isTranscribableTask } from './transcription'
+import { automaticTranscriptionLabel, hardCaptionProgressLabel, isTranscribableTask } from './transcription'
 import type { TranscriptionSettingsValue } from './transcription'
 import { clipRanges } from './clips'
 import { audioFormats, audioRateLabel, includesPackAudio } from './audio-formats'
@@ -438,7 +438,7 @@ function useCompletionActions(props: Props, options: CompletionProps, media: Tas
       (task.options.mode === 'pack' && task.options.packVideo) ? () => void play(task) : undefined}
     onTranscribe={transcriptionAvailable && isTranscribableTask(task) ? () => setTranscribing({ task }) : undefined}
     transcriptionStatus={affected.has(task.id) ? activeTask && 'taskId' in activeTask && activeTask.taskId === task.id ?
-      (job?.kind === 'translation' ? '正在翻译字幕' : '正在转写') :
+      (job?.kind === 'translation' ? '正在翻译字幕' : hardCaptionProgressLabel(job?.progress) ?? '正在转写') :
       (job?.kind === 'translation' ? '本批翻译中' : '本批转写中') : automaticTranscriptionLabel(task)}
     onTranscriptionProgress={affected.has(task.id) ? background.show : () => background.showAutomatic(task.id)}
     onVersions={task.transcriptionFiles?.length ? () => setInspecting({ task, transcriptionOnly: true }) : undefined}

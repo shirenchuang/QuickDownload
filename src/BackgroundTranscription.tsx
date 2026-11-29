@@ -48,6 +48,7 @@ const stages: Record<BatchTranscriptionProgress['stage'], string> = {
   extractSubtitle: '正在提取字幕',
   recognize: '正在识别语音',
   translate: '正在翻译成简体中文',
+  renderCaptions: '正在生成硬字幕视频',
   save: '正在生成成品',
 }
 
@@ -346,7 +347,7 @@ export function TranscriptionStatus() {
   const progress = running?.automaticTranscriptionProgress ?? latest?.progress
   const verb = !running && latest?.kind === 'translation' ? '翻译' : '转写'
   const label = active ? (progress && (running || latest?.state === 'running') ?
-    `${verb} · ${progress.finished}/${progress.total}${progress.percent == null ? '' : ` · ${progress.percent}%`}` :
+    `${progress.stage === 'renderCaptions' ? '硬字幕' : verb} · ${progress.finished}/${progress.total}${progress.percent == null ? '' : ` · ${progress.percent}%`}` :
     latest?.state === 'stopping' ? '正在停止' + verb : '正在准备' + verb) :
     pending ? `等待转写 · ${pending} 项` :
     hasError || jobs.some(job => job.state === 'failed' || job.state === 'interrupted') ? '转写或翻译待处理' :

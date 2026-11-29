@@ -558,7 +558,7 @@ export type BatchTagReceipt = {
 }
 export type BatchTranscriptionProgress = BatchFileProgress & {
   source?: BatchMediaSource
-  stage: 'inspect' | 'extract' | 'extractSubtitle' | 'recognize' | 'translate' | 'save'
+  stage: 'inspect' | 'extract' | 'extractSubtitle' | 'recognize' | 'translate' | 'renderCaptions' | 'save'
   percent?: number
 }
 export type BatchTranscriptionReceipt = {
