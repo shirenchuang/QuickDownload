@@ -47,7 +47,7 @@ function TaskFileDialog({ tasks, editorContext, onAdded, onPlanAdded, onExported
   const [checked, setChecked] = useState<ReadonlySet<string>>(() => new Set())
   const [loaded, setLoaded] = useState<{ file: TaskFile; preview: TaskFilePreview }>()
   const [restored, setRestored] = useState<{ filename: string; draft: EnqueueDraft; sourceItems: EnqueueDraft['items'] }>()
-  const [editing, setEditing] = useState<{ items: EnqueueDraft['items']; unchecked: ReadonlySet<string>; focusAudio?: boolean }>()
+  const [editing, setEditing] = useState<{ items: EnqueueDraft['items']; unchecked: ReadonlySet<string>; focus?: 'audio' | 'transcription' }>()
   const [revision, setRevision] = useState(0)
   const visible = available.filter(task => [task.item.title, task.item.source, task.item.url].some(value =>
     value.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())))
@@ -84,19 +84,19 @@ function TaskFileDialog({ tasks, editorContext, onAdded, onPlanAdded, onExported
 
   if (restored) {
     const { filename, draft, sourceItems } = restored
-    function startEditing(excluded?: ReadonlySet<string>, focusAudio?: boolean) {
+    function startEditing(excluded?: ReadonlySet<string>, focus?: 'audio' | 'transcription') {
       const selected = new Set(draft.items.map(mediaIdentity))
       const unchecked = new Set(excluded)
       const otherItems = sourceItems.filter(item => !selected.has(mediaIdentity(item)))
       for (const item of otherItems) unchecked.add(mediaIdentity(item))
-      setEditing({ items: [...draft.items, ...otherItems], unchecked, focusAudio })
+      setEditing({ items: [...draft.items, ...otherItems], unchecked, focus })
     }
     return <Suspense fallback={<Modal title="打开下载计划" onClose={() => setRestored(undefined)}>
       <p className="detail-text" role="status">正在打开下载计划…</p>
     </Modal>}>
       <DownloadPreview key={revision} draft={draft} defaultDestination={editorContext.defaultDestination}
-        restored={{ filename, onEdit: startEditing }}
-        onAdjustAudio={excluded => startEditing(excluded, true)}
+        restored={{ filename, transcription: editorContext.transcription, editing: Boolean(editing), onEdit: startEditing }}
+        onAdjustAudio={excluded => startEditing(excluded, 'audio')}
         onPreferencesChange={preferences => setRestored({ ...restored, draft: { ...draft, preferences } })}
         onReorder={items => setRestored({ ...restored, draft: { ...draft, items } })}
         onClose={() => setRestored(undefined)} onConfirm={async (allowDuplicate, excluded) => {
@@ -107,7 +107,7 @@ function TaskFileDialog({ tasks, editorContext, onAdded, onPlanAdded, onExported
           onClose()
           return true
         }} />
-      {editing && <DownloadPlanEditor context={editorContext} draft={{ ...draft, items: editing.items }} unchecked={editing.unchecked} focusAudio={editing.focusAudio}
+      {editing && <DownloadPlanEditor context={editorContext} draft={{ ...draft, items: editing.items }} unchecked={editing.unchecked} focus={editing.focus}
         onClose={() => setEditing(undefined)} onApply={edited => {
           setRestored({ ...restored, draft: edited })
           setRevision(previous => previous + 1)

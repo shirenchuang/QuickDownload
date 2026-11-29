@@ -23,6 +23,8 @@ import { loudnessLabels, activeAudioLoudness } from './audio-formats'
 import { fpsLabel, videoPictureLabel } from './video-picture'
 import { storageCoverage, storageGroups, storageLabel, storageNeedsAttention } from './download-storage'
 import { automaticTranscriptionOutputs } from './transcription'
+import type { TranscriptionSettingsValue } from './transcription'
+import { automaticTranscriptionReady, useDeepSeekReadiness, useTranscriptionReadiness } from './useTranscriptionReadiness'
 import { TaskPages } from './TaskPages'
 import './download-preview.css'
 
@@ -164,7 +166,9 @@ export default function DownloadPreview({ draft, defaultDestination, onClose, on
   onAdjustAudio: (excluded?: ReadonlySet<string>) => void
   restored?: {
     filename: string
-    onEdit: (excluded?: ReadonlySet<string>) => void
+    transcription?: TranscriptionSettingsValue
+    editing: boolean
+    onEdit: (excluded?: ReadonlySet<string>, focus?: 'transcription') => void
   }
 }) {
   const [plan, setPlan] = useState<EnqueuePreview | null>(null)
@@ -186,6 +190,12 @@ export default function DownloadPreview({ draft, defaultDestination, onClose, on
   const [exportError, setExportError] = useState('')
   const [pickingFolder, setPickingFolder] = useState(false)
   const [editingSchedule, setEditingSchedule] = useState(false)
+  const restoredTranscription = restored ? draft.options.afterDownloadTranscription : undefined
+  const checkingTranscription = Boolean(restoredTranscription && !restored?.editing)
+  const { state: transcriptionModel } = useTranscriptionReadiness(restored?.transcription, checkingTranscription)
+  const { configured: translationKey } = useDeepSeekReadiness(checkingTranscription && restoredTranscription?.translateToChinese === true)
+  const readyToTranscribe = automaticTranscriptionReady(restoredTranscription, transcriptionModel, translationKey)
+  const transcriptionChecking = transcriptionModel === 'checking' || (restoredTranscription?.translateToChinese && translationKey === undefined)
 
   useEffect(() => () => {
     activeSimulation.current?.abort()
@@ -442,6 +452,7 @@ export default function DownloadPreview({ draft, defaultDestination, onClose, on
   }
 
   async function confirm() {
+    if (!readyToTranscribe) return
     if (scheduledAt !== undefined && scheduledAt * 1000 <= Date.now()) {
       setError('计划开始时间已过，请返回修改时间。')
       return
@@ -499,6 +510,11 @@ export default function DownloadPreview({ draft, defaultDestination, onClose, on
           onClick={() => changePreferences({ scheduledAt: undefined })}>改为普通排队</button>}
       </div>
       {expired && <p className="detail-text" role="status">保存的开始时间已过。请选择新的开始时间，或改为普通排队。</p>}
+      {!readyToTranscribe && <div className="download-plan-notice">
+        <p role="status">{transcriptionChecking ? '正在检查本机转写设置…' : transcriptionModel !== 'ready' ? '请先在本机启用语音转写。' : '此计划需要 DeepSeek 密钥。'}</p>
+        {!transcriptionChecking && <button className="media-link-button" type="button" disabled={!canReorder}
+          onClick={() => restored.onEdit(excluded, 'transcription')}>设置下载后转写</button>}
+      </div>}
     </div>}
     <div className="download-plan-meta">
       <span>{describeContent(draft.options, draft.items.length === 1 ? draft.items[0] : undefined)}{clipCount > 0 && ` · 每项 ${clipCount} 个片段`}{hls && ' · ' + hls}</span>
@@ -598,7 +614,7 @@ export default function DownloadPreview({ draft, defaultDestination, onClose, on
           {rows.length > 1 && processingCount > 0 && `${processingCount} 项涉及转码、精确截取或转写。`}
           {includesMedia && '成品大小在处理后确定。合并、转码及临时文件可能需要额外空间。'}
         </p>
-        {silentRows.length > 0 && <div className="download-plan-audio-action">
+        {silentRows.length > 0 && <div className="download-plan-notice">
           <p role="status">{rows.length === 1 ? '这项下载包含预计无音轨的视频。' : `${silentRows.length} 项包含预计无音轨的视频。`}</p>
           <button className="media-link-button" type="button" disabled={!canReorder}
             onClick={() => onAdjustAudio(excluded)}>调整声音设置</button>
@@ -701,7 +717,7 @@ export default function DownloadPreview({ draft, defaultDestination, onClose, on
         <button className="secondary-button" type="button" data-autofocus disabled={busy} onClick={onClose}>返回</button>
         {error && <button className="secondary-button" type="button" disabled={!canReorder} onClick={refresh}>重新预览</button>}
         {rows.length > 0 && <button className="primary-button" type="button"
-          disabled={!canReorder || (Boolean(restored) && expired) || (!mergeRequested && toEnqueue === 0)} onClick={() => void confirm()}>
+          disabled={!canReorder || !readyToTranscribe || (Boolean(restored) && expired) || (!mergeRequested && toEnqueue === 0)} onClick={() => void confirm()}>
           <Icon name="tray" />{committing ? '正在加入…' : mergeRequested ? '创建合并任务' : duplicateOnly ? `另存 ${toEnqueue} 项` : `加入 ${toEnqueue} 项`}
         </button>}
       </div>
