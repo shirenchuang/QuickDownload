@@ -251,7 +251,10 @@ export type Settings = {
   folderBy?: FolderBy
 }
 export type ExternalLink = { id: number; url: string; receivedAt: number; title?: string; analysisFailed?: boolean; retryAt?: number }
-export type ParkedDownloadDraft = { id: number; title: string; parkedAt: number; items: number; failures: number; playlists: number }
+export type ParkedDownloadDraft = {
+  id: number; title: string; parkedAt: number; items: number; failures: number; playlists: number
+  inboxLinks?: [number, string][]
+}
 export type InboxImportReceipt = { fileName: string; added: number; duplicates: number; updatedTitles: number; skipped: number }
 export type WeChatServiceStatus = 'ready' | 'notReady' | 'unreported'
 export type WeChatShareTest = { title: string; author: string | null; formatCount: number }

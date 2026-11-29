@@ -21,6 +21,8 @@
   border-radius: 8px;
 }
 .external-inbox-list li + li { border-top: 1px solid var(--line); }
+.external-inbox-list li:has(.external-inbox-continue) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.external-inbox-continue { margin: 0 8px; white-space: nowrap; }
 .external-inbox-list label { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; padding: 8px 10px; cursor: pointer; }
 .external-inbox-list label:has(input:checked) { background: var(--mint); }
 .external-inbox-list input { align-self: start; accent-color: var(--accent); }
