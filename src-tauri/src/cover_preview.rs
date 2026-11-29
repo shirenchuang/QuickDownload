@@ -1,7 +1,11 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
-use reqwest::{header::REFERER, redirect::Policy, Client};
+use reqwest::{header::REFERER, redirect::Policy, Client, ClientBuilder};
+use serde::Serialize;
+use serde_json::Value;
 use std::{collections::HashSet, sync::OnceLock, time::Duration};
 use url::Url;
+
+use crate::{connection::Connection, site_limits::site_for_url};
 
 const MAX_IMAGE_BYTES: usize = 3 * 1024 * 1024;
 const MAX_PREVIEW_URLS: usize = 4;
@@ -38,13 +42,31 @@ pub(crate) fn thumbnail_candidates<'a>(urls: impl Iterator<Item = &'a str>) -> V
         .collect()
 }
 
-fn bilibili_preview_url(raw: &str) -> Option<Url> {
+pub(crate) fn media_candidates(document: &Value) -> Vec<String> {
+    thumbnail_candidates(
+        document["thumbnail"].as_str().into_iter().chain(
+            document["thumbnails"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .rev()
+                .filter_map(|image| image["url"].as_str()),
+        ),
+    )
+}
+
+fn native_preview_url(raw: &str, site: &str) -> Option<Url> {
     let mut url = thumbnail_url(raw)?;
-    if url.scheme() != "https"
-        || url.port().is_some()
-        || !url.host_str().is_some_and(is_bilibili_cdn)
-        || !url.path().starts_with("/bfs/")
-    {
+    let host = url.host_str()?;
+    let path = url.path();
+    let allowed = match site {
+        "bilibili.com" | "space.bilibili.com" => is_bilibili_cdn(host) && path.starts_with("/bfs/"),
+        "youtube.com" => {
+            host == "i.ytimg.com" && (path.starts_with("/vi/") || path.starts_with("/vi_webp/"))
+        }
+        _ => false,
+    };
+    if url.scheme() != "https" || url.port().is_some() || !allowed {
         return None;
     }
     url.set_fragment(None);
@@ -61,24 +83,62 @@ fn image_type(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-pub(crate) async fn bilibili_preview(raw: &str) -> Option<String> {
-    let url = bilibili_preview_url(raw)?;
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub(crate) enum Preview {
+    Browser,
+    Image { data: String },
+    Unavailable,
+}
+
+pub(crate) async fn preview(source: &str, raw: &str, connection: &Connection) -> Preview {
+    let Some(site) = site_for_url(source) else {
+        return Preview::Browser;
+    };
+    let Some(url) = native_preview_url(raw, &site) else {
+        return Preview::Browser;
+    };
+    let (direct, proxy) = connection.network_for(Some(&site));
+    let referer = matches!(site.as_str(), "bilibili.com" | "space.bilibili.com")
+        .then_some("https://www.bilibili.com/");
+    match image(url, direct, proxy, referer).await {
+        Some(data) => Preview::Image { data },
+        None if direct || proxy.is_some() => Preview::Unavailable,
+        None => Preview::Browser,
+    }
+}
+
+fn client_builder() -> ClientBuilder {
+    Client::builder()
+        .redirect(Policy::none())
+        .timeout(Duration::from_secs(5))
+}
+
+async fn image(
+    url: Url,
+    direct: bool,
+    proxy: Option<&str>,
+    referer: Option<&str>,
+) -> Option<String> {
     static CLIENT: OnceLock<Option<Client>> = OnceLock::new();
-    let client = CLIENT
-        .get_or_init(|| {
-            Client::builder()
-                .redirect(Policy::none())
-                .timeout(Duration::from_secs(8))
-                .build()
-                .ok()
-        })
-        .as_ref()?;
-    let mut response = client
-        .get(url)
-        .header(REFERER, "https://www.bilibili.com/")
-        .send()
-        .await
-        .ok()?;
+    let client = if direct {
+        client_builder().no_proxy().build().ok()?
+    } else if let Some(proxy) = proxy {
+        client_builder()
+            .proxy(reqwest::Proxy::all(proxy).ok()?)
+            .build()
+            .ok()?
+    } else {
+        CLIENT
+            .get_or_init(|| client_builder().build().ok())
+            .as_ref()?
+            .clone()
+    };
+    let mut request = client.get(url);
+    if let Some(referer) = referer {
+        request = request.header(REFERER, referer);
+    }
+    let mut response = request.send().await.ok()?;
     if !response.status().is_success()
         || response
             .content_length()
@@ -104,7 +164,7 @@ mod tests {
     #[test]
     fn preview_addresses_allow_only_the_public_image_cdn() {
         assert_eq!(
-            bilibili_preview_url(" //i0.hdslb.com/bfs/archive/a.jpg#preview ")
+            native_preview_url(" //i0.hdslb.com/bfs/archive/a.jpg#preview ", "bilibili.com")
                 .unwrap()
                 .as_str(),
             "https://i0.hdslb.com/bfs/archive/a.jpg"
@@ -123,10 +183,72 @@ mod tests {
             "https://i0.hdslb.com/bfs/../redirect",
             "data:image/svg+xml,<svg/>",
         ] {
-            assert!(bilibili_preview_url(url).is_none(), "{url}");
+            assert!(native_preview_url(url, "bilibili.com").is_none(), "{url}");
         }
         assert_eq!(image_type(b"RIFF1234WEBP123"), Some("image/webp"));
         assert_eq!(image_type(b"<svg>"), None);
+        let youtube = "https://i.ytimg.com/vi_webp/video-id/hqdefault.webp";
+        assert!(native_preview_url(youtube, "youtube.com").is_some());
+        assert!(native_preview_url(youtube, "bilibili.com").is_none());
+        assert!(native_preview_url(youtube, "unknown.example").is_none());
+        assert!(native_preview_url("https://i.ytimg.com/redirect", "youtube.com").is_none());
+        assert!(native_preview_url("http://i.ytimg.com/vi/id/a", "youtube.com").is_none());
+    }
+
+    #[tokio::test]
+    async fn request_uses_site_proxy_and_does_not_fall_back_to_browser_on_refusal() {
+        use crate::connection::SiteNetwork;
+        use std::{
+            io::{BufRead, BufReader, Write},
+            net::TcpListener,
+        };
+        let proxy = TcpListener::bind("127.0.0.1:0").unwrap();
+        proxy.set_nonblocking(true).unwrap();
+        let address = proxy.local_addr().unwrap();
+        let listener = std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            let mut stream = loop {
+                match proxy.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(std::time::Instant::now() < deadline);
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(error) => panic!("proxy listener: {error}"),
+                }
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut line = String::new();
+            BufReader::new(&stream).read_line(&mut line).unwrap();
+            stream
+                .write_all(b"HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\n\r\n")
+                .unwrap();
+            line
+        });
+        let mut connection = Connection {
+            direct: true,
+            ..Default::default()
+        };
+        connection.site_networks.insert(
+            "youtube.com".into(),
+            SiteNetwork::Proxy {
+                url: format!("http://{address}"),
+            },
+        );
+        let result = preview(
+            "https://youtu.be/video-id",
+            "https://i.ytimg.com/vi/video-id/hqdefault.jpg",
+            &connection,
+        )
+        .await;
+        assert!(matches!(result, Preview::Unavailable));
+        assert_eq!(
+            listener.join().unwrap().trim(),
+            "CONNECT i.ytimg.com:443 HTTP/1.1"
+        );
     }
 
     #[test]

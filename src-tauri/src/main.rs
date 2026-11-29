@@ -477,8 +477,29 @@ async fn hls_sections(
 }
 
 #[tauri::command]
-async fn preview_bilibili_cover(url: String) -> Option<String> {
-    cover_preview::bilibili_preview(&url).await
+async fn preview_source_cover(
+    queue: State<'_, Queue>,
+    source: String,
+    url: String,
+) -> Result<cover_preview::Preview, String> {
+    let connection = queue.settings().connection;
+    Ok(cover_preview::preview(&source, &url, &connection).await)
+}
+
+#[tauri::command]
+async fn refresh_source_cover_urls(
+    queue: State<'_, Queue>,
+    item: MediaItem,
+) -> Result<Vec<String>, queue::SiteRequestError> {
+    let tools = queue.tools.refreshed();
+    let connection = queue.settings().connection;
+    queue
+        .gate_site_request(
+            &item.url,
+            tools.refresh_source_cover_urls(&item, &connection),
+            |_| &[],
+        )
+        .await
 }
 
 #[tauri::command]
@@ -1982,7 +2003,8 @@ fn main() {
             analyze_links,
             batch_media_details,
             hls_sections,
-            preview_bilibili_cover,
+            preview_source_cover,
+            refresh_source_cover_urls,
             list_source_covers,
             preview_source_subtitle,
             analyze_playlist_page,
