@@ -1,5 +1,6 @@
 import { useId, useState } from 'react'
 import { api, message, type MediaItem, type PlanExportFormat, type PlaylistPageInfo } from './api'
+import { mediaKeywordMatcher } from './batch-metadata'
 import { Icon, Modal } from './ui'
 
 export type PlaylistCatalogSnapshot = {
@@ -14,13 +15,19 @@ export function PlaylistCatalog({ catalog, onClose, onSaved }: {
   onSaved: (count: number) => void
 }) {
   const scopeId = useId()
+  const queryId = useId()
   const formatId = useId()
   const [scope, setScope] = useState<'loaded' | 'checked'>('loaded')
+  const [query, setQuery] = useState('')
   const [format, setFormat] = useState<PlanExportFormat>('csv')
   const [includeLinks, setIncludeLinks] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const items = scope === 'checked' ? catalog.checked : catalog.items
+  const candidates = scope === 'checked' ? catalog.checked : catalog.items
+  const matchKeyword = mediaKeywordMatcher(query)
+  const items = matchKeyword ? candidates.filter(matchKeyword).sort((first, second) =>
+    (first.sourceIndex ?? 0) - (second.sourceIndex ?? 0)) : candidates
+  const preview = matchKeyword && items.slice(0, 5)
 
   async function save() {
     if (saving || !items.length) return
@@ -41,10 +48,22 @@ export function PlaylistCatalog({ catalog, onClose, onSaved }: {
       <p className="detail-text">{catalog.playlist.title}</p>
       <div className="catalog-field">
         <label htmlFor={scopeId}>导出范围</label>
-        <select id={scopeId} data-autofocus value={scope} disabled={saving} onChange={event => setScope(event.target.value as typeof scope)}>
+        <select id={scopeId} value={scope} disabled={saving} onChange={event => setScope(event.target.value as typeof scope)}>
           <option value="loaded">已加载作品（{catalog.items.length} 项）</option>
           <option value="checked" disabled={!catalog.checked.length}>已勾选作品（{catalog.checked.length} 项）</option>
         </select>
+      </div>
+      <div className="catalog-field">
+        <label htmlFor={queryId}>查找作品</label>
+        <input id={queryId} type="search" data-autofocus value={query} placeholder="标题、作者或原编号，如 #125"
+          disabled={saving} onChange={event => setQuery(event.currentTarget.value)} />
+        {preview && <div className="catalog-matches">
+          <p role="status" className="field-hint">{preview.length
+            ? `匹配 ${items.length} 项${items.length > preview.length ? `，显示前 ${preview.length} 项` : ''}`
+            : '范围内没有匹配的已加载作品。'}</p>
+          {preview.length > 0 && <ul role="list" aria-label="匹配作品">{preview.map(item =>
+            <li key={item.sourceIndex}><span>第 {item.sourceIndex} 项</span><strong dir="auto">{item.title}</strong></li>)}</ul>}
+        </div>}
       </div>
       <div className="catalog-field">
         <label htmlFor={formatId}>文件格式</label>

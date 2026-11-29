@@ -36,6 +36,10 @@
 .playlist-retry-time { margin-top: 6px; }
 .settings-form.playlist-catalog-form { gap: 14px; padding: 0; border: 0; background: transparent; }
 .playlist-catalog-form .catalog-field { display: grid; gap: 6px; }
+.catalog-matches ul { list-style: none; padding: 0; margin: 5px 0 0; font-size: 12px; }
+.catalog-matches li { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: baseline; gap: 9px; padding: 5px 0; border-top: 1px solid var(--line); }
+.catalog-matches li span { color: var(--muted); font-variant-numeric: tabular-nums; }
+.catalog-matches li strong { overflow-wrap: anywhere; }
 .playlist-catalog-form .checkline { display: flex; align-items: center; gap: 8px; }
 .playlist-catalog-form .checkline input { min-height: 0; }
 .playlist-catalog-form .dialog-actions { margin-top: 0; }

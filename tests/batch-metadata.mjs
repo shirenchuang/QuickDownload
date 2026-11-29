@@ -8,8 +8,23 @@ const server = await createServer({
   server: { middlewareMode: true, hmr: false },
 })
 after(() => server.close())
-const { emptyMediaFilters, mediaFilterMatch, sourceResolution } = await server.ssrLoadModule('/src/batch-metadata.ts')
+const { emptyMediaFilters, mediaFilterMatch, mediaKeywordMatcher, sourceResolution } = await server.ssrLoadModule('/src/batch-metadata.ts')
 const { otherDownloads, indexCompletedDownloads } = await server.ssrLoadModule('/src/task-origin.ts')
+
+test('explicit original numbers match the source position and keep ordinary title and author searches available', () => {
+  const items = [
+    { title: '春季访谈', author: 'Studio A', sourceIndex: 125, playlistIndex: 2 },
+    { title: '第 125 项幕后', author: 'Studio A', sourceIndex: 126, playlistIndex: 125 },
+    { title: '花絮', author: '广播小组', playlistIndex: 5 },
+  ]
+  assert.equal(mediaKeywordMatcher('　'), undefined)
+  for (const query of ['＃１２５', '第125项', '第 １２５ 项', '#00125']) {
+    assert.deepEqual(items.filter(mediaKeywordMatcher(query)), [items[0]])
+  }
+  assert.deepEqual(items.filter(mediaKeywordMatcher('１２５')), items.slice(0, 2))
+  assert.deepEqual(items.filter(mediaKeywordMatcher('ｓｔｕｄｉｏ 春季')), [items[0]])
+  assert.deepEqual(items.filter(mediaKeywordMatcher('#5')), [items[2]])
+})
 
 test('other downloads include verified aliases and exclude ambiguous sources or skipped tasks', () => {
   const item = {
