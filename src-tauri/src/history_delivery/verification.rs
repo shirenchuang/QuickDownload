@@ -1,5 +1,6 @@
 use super::{
     Progress, BATCH_MANIFEST, CHECKSUMS, CHECKSUM_COLUMN, MANIFEST, MAX_FILES, PATH_COLUMN,
+    RECOVERED_ATTACHMENT_COLUMN, UNRESOLVED_ATTACHMENT_COLUMN,
 };
 use crate::{
     history_export::{FRAGMENT_WARNING_COLUMN, FRAGMENT_WARNING_TEXT},
@@ -22,6 +23,8 @@ const MAX_CHECKSUM_MEMBERS: usize = MAX_FILES + 2;
 const MAX_CHECKSUM_BYTES: usize = (64 + 2 + MAX_MEMBER_BYTES + 2) * MAX_CHECKSUM_MEMBERS;
 const MAX_REPORTED_ISSUES: usize = 50;
 const MAX_SOURCE_NOTICE_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_ATTACHMENT_DETAILS: usize = 30;
+const MAX_ATTACHMENT_DETAIL_CHARS: usize = 1000;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -33,6 +36,22 @@ pub(crate) struct Verification {
     issues: Vec<Issue>,
     #[serde(skip_serializing_if = "Option::is_none")]
     source_warning_files: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    attachment_coverage: Option<AttachmentCoverage>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AttachmentCoverage {
+    recovered_tasks: usize,
+    unresolved_tasks: usize,
+    unresolved: Vec<AttachmentGap>,
+}
+
+#[derive(Debug, Serialize)]
+struct AttachmentGap {
+    folder: String,
+    missing: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -168,6 +187,7 @@ pub(crate) fn verify(
         issue_count: 0,
         issues: Vec::new(),
         source_warning_files: None,
+        attachment_coverage: None,
     };
     let verify_source_notices = has_checksums && !fragments;
     let mut verified_manifest = None;
@@ -249,10 +269,11 @@ pub(crate) fn verify(
     for name in expected.into_keys() {
         result.report_issue(name, "ZIP 中缺少此文件");
     }
-    if let Some(index) = verified_manifest {
-        result.source_warning_files =
-            source_warning_count(&mut archive, index, &mut verified_files)
-                .filter(|count| *count > 0);
+    if let Some((warnings, coverage)) = verified_manifest.and_then(|index| {
+        source_notices(&mut archive, index, verified_files, result.issue_count == 0)
+    }) {
+        result.source_warning_files = (warnings > 0).then_some(warnings);
+        result.attachment_coverage = coverage;
     }
     check_cancelled()?;
     if !fs::metadata(path).is_ok_and(|after| {
@@ -265,34 +286,77 @@ pub(crate) fn verify(
     Ok(result)
 }
 
-fn source_warning_count(
+fn source_notices(
     archive: &mut ZipArchive<File>,
     manifest_index: usize,
-    verified_files: &mut HashSet<String>,
-) -> Option<usize> {
+    mut verified_files: HashSet<String>,
+    all_files_valid: bool,
+) -> Option<(usize, Option<AttachmentCoverage>)> {
     let entry = archive.by_index(manifest_index).ok()?;
     if entry.size() > MAX_SOURCE_NOTICE_BYTES {
         return None;
     }
     let mut reader = csv::Reader::from_reader(entry.take(MAX_SOURCE_NOTICE_BYTES));
     let headers = reader.headers().ok()?;
-    let path = headers.iter().position(|field| field == PATH_COLUMN)?;
-    let warning = headers
-        .iter()
-        .position(|field| field == FRAGMENT_WARNING_COLUMN)?;
-    let mut count = 0;
+    let column = |name| headers.iter().position(|field| field == name);
+    let path = column(PATH_COLUMN)?;
+    let warning = column(FRAGMENT_WARNING_COLUMN);
+    let attachment_columns = all_files_valid
+        .then(|| column(RECOVERED_ATTACHMENT_COLUMN).zip(column(UNRESOLVED_ATTACHMENT_COLUMN)))
+        .flatten();
+    let mut folders = BTreeMap::new();
+    let mut coverage_valid = attachment_columns.is_some();
+    let mut warnings = 0;
     for (index, record) in reader.records().enumerate() {
         if index >= MAX_FILES {
             return None;
         }
         let record = record.ok()?;
-        if record.get(warning) == Some(FRAGMENT_WARNING_TEXT)
-            && verified_files.remove(record.get(path)?)
-        {
-            count += 1;
+        let member = record.get(path)?;
+        if !verified_files.remove(member) {
+            coverage_valid = false;
+            continue;
+        }
+        if warning.and_then(|index| record.get(index)) == Some(FRAGMENT_WARNING_TEXT) {
+            warnings += 1;
+        }
+        if let Some((recovered, unresolved)) = attachment_columns.filter(|_| coverage_valid) {
+            if let Some((folder, _)) = member.split_once('/') {
+                let labels = (
+                    record.get(recovered)?.trim(),
+                    record.get(unresolved)?.trim(),
+                );
+                let group = folders
+                    .entry(folder.to_owned())
+                    .or_insert_with(|| (labels.0.to_owned(), labels.1.to_owned()));
+                coverage_valid = (group.0.as_str(), group.1.as_str()) == labels;
+            } else {
+                coverage_valid = false;
+            }
         }
     }
-    Some(count)
+    if !coverage_valid || !verified_files.is_empty() {
+        return Some((warnings, None));
+    }
+    let mut coverage = AttachmentCoverage {
+        recovered_tasks: 0,
+        unresolved_tasks: 0,
+        unresolved: Vec::new(),
+    };
+    for (folder, (recovered, missing)) in folders {
+        coverage.recovered_tasks += usize::from(!recovered.is_empty());
+        if !missing.is_empty() {
+            coverage.unresolved_tasks += 1;
+            if coverage.unresolved.len() < MAX_ATTACHMENT_DETAILS {
+                let missing = match missing.char_indices().nth(MAX_ATTACHMENT_DETAIL_CHARS) {
+                    Some((end, _)) => format!("{}…", &missing[..end]),
+                    None => missing,
+                };
+                coverage.unresolved.push(AttachmentGap { folder, missing });
+            }
+        }
+    }
+    Some((warnings, Some(coverage)))
 }
 
 fn check_legacy_manifest(archive: &mut ZipArchive<File>) -> Result<(), String> {
@@ -477,6 +541,7 @@ mod tests {
         assert_eq!(checked.issue_count, 1);
         assert_eq!(checked.issues[0].name, FIRST);
         assert_eq!(checked.source_warning_files, Some(1));
+        assert!(checked.attachment_coverage.is_none());
 
         let altered_manifest = manifest.replace("not-in-archive.mp4", "other-path.mp4");
         let changed = write_archive(
@@ -493,6 +558,56 @@ mod tests {
         assert_eq!(checked.issue_count, 1);
         assert_eq!(checked.issues[0].name, MANIFEST);
         assert_eq!(checked.source_warning_files, None);
+    }
+
+    #[test]
+    fn suppresses_attachment_summary_when_the_manifest_and_verified_files_do_not_agree() {
+        let temp = tempfile::tempdir().unwrap();
+        let (_cancel, signal) = watch::channel(false);
+        let audio = "001 - 课程/第一节.mp4";
+        let first = format!("{FIRST},字幕文件（fr）,字幕文件（de）\r\n");
+        let same_group = format!("{audio},字幕文件（fr）,字幕文件（de）\r\n");
+        let conflict = format!("{audio},字幕文件（fr）,封面文件\r\n");
+        for (index, (extra_rows, valid, damaged)) in [
+            (same_group.clone(), true, false),
+            (String::new(), false, false),
+            (format!("{same_group}{first}"), false, false),
+            (conflict, false, false),
+            (same_group, false, true),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let manifest = format!(
+                "\u{feff}{PATH_COLUMN},{RECOVERED_ATTACHMENT_COLUMN},{UNRESOLVED_ATTACHMENT_COLUMN}\r\n\
+                 {first}{extra_rows}{SECOND},,简介\r\n"
+            );
+            let files = [
+                (FIRST, &b"original subtitles"[..]),
+                (audio, &b"original video"[..]),
+                (SECOND, &b"another video"[..]),
+                (MANIFEST, manifest.as_bytes()),
+            ];
+            let checksums = files
+                .iter()
+                .map(|(name, bytes)| format!("{}  {name}\n", hex::encode(Sha256::digest(bytes))))
+                .collect::<String>();
+            let mut entries = files.to_vec();
+            if damaged {
+                entries[0].1 = b"changed subtitles";
+            }
+            entries.push((CHECKSUMS, checksums.as_bytes()));
+            let path = write_archive(temp.path(), &format!("delivery-{index}.zip"), &entries);
+            let checked = verify(&path, signal.clone(), |_| {}).unwrap();
+            assert_eq!(checked.issue_count, usize::from(damaged));
+            assert_eq!(checked.attachment_coverage.is_some(), valid);
+            if let Some(coverage) = checked.attachment_coverage {
+                assert_eq!(coverage.recovered_tasks, 1);
+                assert_eq!(coverage.unresolved_tasks, 2);
+                assert_eq!(coverage.unresolved[0].missing, "字幕文件（de）");
+                assert_eq!(coverage.unresolved[1].missing, "简介");
+            }
+        }
     }
 
     #[test]

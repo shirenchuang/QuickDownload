@@ -456,7 +456,8 @@ export type DeliverySelection = Pick<DeliveryFile, 'name' | 'bytes' | 'modifiedA
 export type DeliveryProgress = { current: string; completedFiles: number; totalFiles: number; copiedBytes: number; totalBytes: number }
 export type DeliveryReceipt = { name: string; files: number; bytes: number; recoveredTasks?: number; tasksWithUnresolvedAttachments?: number }
 export type DeliveryVerification = { name: string; method: 'sha256' | 'crc32'; files: number; issueCount: number;
-  issues: { name: string; reason: string }[]; sourceWarningFiles?: number }
+  issues: { name: string; reason: string }[]; sourceWarningFiles?: number;
+  attachmentCoverage?: { recoveredTasks: number; unresolvedTasks: number; unresolved: { folder: string; missing: string }[] } }
 export type HistoryRelinkPlan = {
   token: string
   directory: string

@@ -190,6 +190,7 @@ export default function HistoryDelivery({ tasks, batch, onClose }: {
     }
   }
 
+  const attachmentCoverage = verification?.attachmentCoverage
   if (verifying) return <Modal key="verify" title="校验成品 ZIP" className="batch-media-dialog history-delivery"
     onClose={onClose} closeDisabled={busy}>
     <div className="batch-media-body">
@@ -208,6 +209,20 @@ export default function HistoryDelivery({ tasks, batch, onClose }: {
         {!!verification.sourceWarningFiles && <p className="output-notice" role="status">
           清单标记 {verification.sourceWarningFiles} 个文件来自曾跳过缺失分片的任务。
         </p>}
+        {attachmentCoverage && <>
+          {attachmentCoverage.recoveredTasks > 0 && <p className="field-hint">
+            {attachmentCoverage.recoveredTasks} 项包含补齐附件。
+          </p>}
+          {attachmentCoverage.unresolvedTasks > 0 && <details className="delivery-group">
+            <summary>{attachmentCoverage.unresolvedTasks} 项仍有附件未交付</summary>
+            <ul className="delivery-verification-issues" aria-label="未交付的附件">
+              {attachmentCoverage.unresolved.map(({ folder, missing }) => <li key={folder}><strong>{folder}</strong><span>{missing}</span></li>)}
+            </ul>
+            {attachmentCoverage.unresolvedTasks > attachmentCoverage.unresolved.length && <p className="field-hint">
+              另有 {attachmentCoverage.unresolvedTasks - attachmentCoverage.unresolved.length} 项，详见包内成品清单。
+            </p>}
+          </details>}
+        </>}
         {verification.issues.length > 0 && <ul className="delivery-verification-issues" aria-label="校验发现的问题">
           {verification.issues.map(issue => <li key={issue.name}><strong>{issue.name}</strong><span>{issue.reason}</span></li>)}
         </ul>}
