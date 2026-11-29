@@ -369,6 +369,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
   const higherQualityControl = useRef<HTMLButtonElement>(null)
   const automaticTrackControl = useRef<HTMLButtonElement>(null)
   const mergeAudioControl = useRef<HTMLInputElement>(null)
+  const queryTracksControl = useRef<HTMLButtonElement>(null)
   const [focusAudio, setFocusAudio] = useState(planEdit?.focusAudio ?? false)
   useEffect(() => {
     if (!focusAudio) return
@@ -379,7 +380,8 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
       if (trackDetails) trackDetails.open = true
     }
     const frame = requestAnimationFrame(() => {
-      const control = merge ?? automaticTrackControl.current ?? higherQualityControl.current ?? qualityControl.current
+      const control = merge ?? queryTracksControl.current ?? automaticTrackControl.current ??
+        higherQualityControl.current ?? qualityControl.current
       control?.focus()
       setFocusAudio(false)
     })
@@ -479,6 +481,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
   const mediaAudioPreference = target.kind === 'sidecars' ? undefined : audioPreference
   const mediaVideoPreference = choosingVideo ? videoCodecPreference : undefined
   const manualVideo = Boolean(advanced?.formatSelector?.trim())
+  const querySavedTracks = planEdit?.focusAudio && single && manualVideo && !items[0].formats?.length
   const minimumSourceResolution = Number(batchMediaFilters.quality)
   const batchQualityCapped = !single && selected.length > 0 && choosingVideo && !manualVideo &&
     cap !== null && cap < minimumSourceResolution
@@ -798,6 +801,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
       const report = await loadDetails([{ ...analyzed[0], isFlat: true }])
       setDetailsError(report.warnings.join('\n'))
       setDetailsRetryAt(report.rateLimited?.[0]?.until)
+      if (querySavedTracks && report.items.some(item => mediaIdentity(item) === singleKey && item.formats?.length)) setFocusAudio(true)
     } catch (failure) {
       setDetailsError(message(failure))
     } finally {
@@ -1030,8 +1034,10 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
                 onCombineAudio={changeTrackAudio} onAutomaticTracks={restoreAutomaticTracks} onTrack={chooseMediaTrack}
                 onChapter={(start, end) => applyClip({ start, end }, true)} selectedClips={clips} onManual={openManualTracks} />}
               {(recovery || planEdit) && <>
-                <button className="secondary-button" type="button" disabled={enqueueing || refreshingDetails || waitingForDetails}
-                  onClick={() => void refreshSingleDetails()}><Icon name="retry" />{refreshingDetails ? '正在查询…' : planEdit ? '查询轨道和字幕' : '重新查询轨道和字幕'}</button>
+                <button className="secondary-button" type="button" ref={querySavedTracks && !waitingForDetails ? queryTracksControl : undefined}
+                  disabled={enqueueing || refreshingDetails || waitingForDetails} onClick={() => void refreshSingleDetails()}>
+                  <Icon name="retry" />{refreshingDetails ? '正在查询…' : querySavedTracks ? '查询可用音轨' : planEdit ? '查询轨道和字幕' : '重新查询轨道和字幕'}
+                </button>
                 {detailsError && <p className="dialog-error" role="alert">{detailsError}</p>}
                 {waitingForDetails && <p className="field-hint" role="status"><RetryTime until={detailsRetryAt} /></p>}
               </>}
