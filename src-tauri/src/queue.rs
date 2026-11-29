@@ -1183,23 +1183,7 @@ impl Queue {
         let mut remove_staging = None;
         let mut published = false;
         match (action, task.status) {
-            ("pause", _) if can_pause_running_task(task) => pause_task(task),
-            ("pause", Status::Waiting)
-                if task.waiting_for_destination
-                    || task.network_retry.is_some_and(|retry| retry.at > now)
-                    || site_limits::site_for_task(task)
-                        .is_some_and(|site| runtime.site_probe_wait(&site, now).is_some())
-                    || site_download_limit(&next.settings, task).is_some_and(
-                        |(site, limit)| {
-                            runtime
-                                .workers
-                                .values()
-                                .filter(|worker| worker.site.as_deref() == Some(site.as_str()))
-                                .count()
-                                >= limit
-                        },
-                    ) =>
-            {
+            ("pause", _) if task.status == Status::Waiting || can_pause_running_task(task) => {
                 pause_task(task);
             }
             ("finish_recording", Status::Downloading)
@@ -3363,15 +3347,6 @@ fn ready_at(task: &Task, limits: &SiteLimits) -> Option<u64> {
 
 fn ready_to_start(task: &Task, limits: &SiteLimits, now: u64) -> bool {
     task.status == Status::Waiting && ready_at(task, limits).is_none_or(|at| at <= now)
-}
-
-fn site_download_limit(settings: &Settings, task: &Task) -> Option<(String, usize)> {
-    if task.publish_pending || settings.connection.site_download_limits.is_empty() {
-        return None;
-    }
-    let site = site_limits::site_for_task(task)?;
-    let limit = *settings.connection.site_download_limits.get(&site)?;
-    Some((site, limit))
 }
 
 fn merge_ready(task: &Task, statuses: &HashMap<&str, Status>) -> bool {
@@ -6581,6 +6556,49 @@ mod tests {
         assert!(saved.download_batches["stopped"].stopped());
         assert_eq!(staging_dir(&saved.tasks[2]), staging);
         assert_eq!(fs::read(partial).unwrap(), b"fixture partial");
+    }
+
+    #[test]
+    fn pausing_one_waiting_task_preserves_its_schedule_and_partial_download() {
+        let temp = tempfile::tempdir().unwrap();
+        let queue = paused_queue(temp.path());
+        queue
+            .enqueue(vec![media(1), media(2)], options(Mode::Video))
+            .unwrap();
+        let scheduled_at = now_seconds() + 3600;
+        let (id, partial) = {
+            let mut runtime = queue.state.lock().unwrap();
+            let mut next = runtime.snapshot.clone();
+            let task = &mut next.tasks[0];
+            task.scheduled_at = Some(scheduled_at);
+            task.progress = Some(37.0);
+            let staging = staging_dir(task);
+            fs::create_dir_all(&staging).unwrap();
+            let partial = staging.join("episode.mp4.part");
+            fs::write(&partial, b"retained download").unwrap();
+            let id = task.id.clone();
+            runtime.commit(next).unwrap();
+            (id, partial)
+        };
+        queue.action(&id, "pause").unwrap();
+        drop(queue);
+
+        let queue = paused_queue(temp.path());
+        let saved = queue.snapshot();
+        assert!(saved.paused);
+        assert_eq!(saved.tasks[0].id, id);
+        assert_eq!(saved.tasks[0].status, Status::Paused);
+        assert_eq!(saved.tasks[1].status, Status::Waiting);
+        queue.action(&id, "resume").unwrap();
+
+        let resumed = queue.snapshot();
+        assert!(resumed.paused);
+        assert_eq!(resumed.tasks[0].id, id);
+        assert_eq!(resumed.tasks[0].status, Status::Waiting);
+        assert_eq!(resumed.tasks[0].scheduled_at, Some(scheduled_at));
+        assert_eq!(resumed.tasks[0].progress, Some(37.0));
+        assert_eq!(resumed.tasks[1].id, saved.tasks[1].id);
+        assert_eq!(fs::read(partial).unwrap(), b"retained download");
     }
 
     #[test]
