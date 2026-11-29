@@ -4187,6 +4187,13 @@ mod tests {
         assert_eq!(preview["rows"][0]["folderName"], "003 - 课程_第一课 (2)");
         assert_eq!(preview["rows"][1]["folderName"], "003 - 课程_第一课 (3)");
         assert_eq!(preview["batchMerge"]["folderName"], "003 - 课程_第一课 (4)");
+        let remaining = queue
+            .preview_enqueue(vec![items[1].clone()], recipe.clone(), None, None)
+            .unwrap();
+        assert_eq!(
+            remaining.rows[0].folder_name.as_deref(),
+            Some("003 - 课程_第一课 (2)")
+        );
         queue
             .enqueue_items(items.into(), recipe, None, None, false, batch())
             .unwrap();
