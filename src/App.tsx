@@ -91,7 +91,12 @@ export function App() {
   const [aria2Progress, setAria2Progress] = useState<Aria2InstallProgress>()
   const [aria2InstallError, setAria2InstallError] = useState('')
   const installingAria2 = useRef(false)
-  const [view, setView] = useState<View>('queue')
+  const [view, setActiveView] = useState<View>('queue')
+  const navigationRevision = useRef(0)
+  const setView = useCallback((next: View) => {
+    navigationRevision.current++
+    setActiveView(next)
+  }, [])
   const [filter, setFilter] = useState<Filter>('all')
   const [queueQuery, setQueueQuery] = useState('')
   const [batchScope, setBatchScope] = useState<string>()
@@ -367,7 +372,7 @@ export function App() {
       setFocusLink(true)
     }
     return true
-  }, [editLink, openBatch])
+  }, [editLink, openBatch, setView])
 
   useEffect(() => {
     if (!desktop) return
@@ -401,7 +406,7 @@ export function App() {
       document.removeEventListener('paste', onPaste)
       document.removeEventListener('keydown', onShortcut)
     }
-  }, [desktop, analyzing, enqueueing, receiveText, openBatch, view])
+  }, [desktop, analyzing, enqueueing, receiveText, openBatch, view, setView])
 
   function focusIntake() {
     setView('queue')
@@ -844,6 +849,7 @@ export function App() {
 
   async function enqueue(selected: MediaItem[], options: DownloadOptions, preferences?: EnqueuePreferences, allowDuplicate?: true) {
     const revision = analysisRevision.current
+    const navigationAtSubmit = navigationRevision.current
     const selectedKeys = selected.map(mediaIdentity)
     const processed = new Set([...submittedItems.current, ...selectedKeys])
     const inboxIds = new Set<number>()
@@ -864,11 +870,13 @@ export function App() {
     setDuplicateError('')
     try {
       const result = await api.enqueue(selected, options, { ...preferences, allowDuplicate })
-      setView('queue')
-      setFilter('all')
-      setQueueQuery('')
-      setBatchScope(undefined)
-      setSubscriptionScope(undefined)
+      if (navigationRevision.current === navigationAtSubmit) {
+        setView('queue')
+        setFilter('all')
+        setQueueQuery('')
+        setBatchScope(undefined)
+        setSubscriptionScope(undefined)
+      }
       if (result.mergeId || preferences?.batchMerge) {
         setDuplicateReport(null)
         if (result.added || result.mergeId) await refresh()
@@ -945,14 +953,17 @@ export function App() {
 
   async function retryWithOptions(selected: MediaItem[], options: DownloadOptions, preferences?: EnqueuePreferences) {
     if (!recoveryTask || selected.length !== 1) return false
+    const navigationAtSubmit = navigationRevision.current
     setEnqueueing(true)
     try {
       await api.retryWithOptions(recoveryTask.task.id, selected[0], options, preferences,
         preferences?.destinationOverride === undefined, recoveryTask.replacement ? true : undefined)
       setRecoveryTask(null)
-      setView('queue')
-      setFilter('all')
-      setQueueQuery('')
+      if (navigationRevision.current === navigationAtSubmit) {
+        setView('queue')
+        setFilter('all')
+        setQueueQuery('')
+      }
       await refresh()
       notify(recoveryTask.replacement ? preferences?.scheduledAt ? '已更换链接并设置重试时间' : '已更换链接并重新排队' :
         preferences?.scheduledAt ? '已保存选项并设置重试时间' : '已保存选项并重新排队')
