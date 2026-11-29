@@ -10,7 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
 
-from media_fixture import MediaRequestHandler, smoke_media_files
+from media_fixture import MediaRequestHandler, fragmented_vod_fixture, smoke_media_files
 from transfer_fixture import TransferHandler
 
 
@@ -39,6 +39,7 @@ SMOKE_TESTS = (
     'queue::destinations::tests::missing_destination_waits_while_other_downloads_run_and_resumes_after_restart',
     'queue::network_retry_tests::network_retry_resumes_real_partial_download_after_reopening_the_queue',
     'smoke::fresh_retry_downloads_every_byte_after_a_corrupted_partial',
+    'smoke::transfer_resilience_waits_for_retries_and_blocks_incomplete_hls',
     'queue::shutdown_tests::shutdown_resumes_at_the_actual_partial_offset',
     'queue::site_limit_tests::site_throttle_waits_through_reopen_and_recovers_in_order',
     'smoke::native_download_archive_import_export_skip_and_explicit_retry',
@@ -96,6 +97,7 @@ def main():
         address = ('127.0.0.1', 0)
         with ThreadingHTTPServer(address, handler) as server, ThreadingHTTPServer(address, transfer_handler) as transfer:
             smoke_media_files(Path(directory), server.server_port, str(ffmpeg))
+            fragmented_vod_fixture(Path(directory), str(ffmpeg))
             servers = (server, transfer)
             threads = [Thread(target=fixture.serve_forever, daemon=True) for fixture in servers]
             for fixture, thread in zip(servers, threads):

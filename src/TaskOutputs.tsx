@@ -128,7 +128,7 @@ function FileRow({ file, disabled, showTime, showPrimary, onLocate, onReview, on
       <strong title={file.name}>{filename}</strong>
       <small>{(file.translationSource ? translationLabel : transcriptionLabel(file)) ?? (file.editingSource ? '转换前媒体' : file.sourceTrack ?
         (file.kind === 'audio' ? '原始音轨' : '原始画面轨') : label)}{extension && ' · ' + extension} · {formatSize(file.bytes)}
-        {file.videoAudioTracks !== undefined && <> · <span className={file.videoAudioTracks === 0 ? 'task-audio-warning' : undefined}>
+        {file.videoAudioTracks !== undefined && <> · <span className={file.videoAudioTracks === 0 ? 'task-media-warning' : undefined}>
           {file.videoAudioTracks === 0 ? '无音轨' : `${file.videoAudioTracks} 条音轨`}
         </span></>}{showPrimary && file.primary && ' · 主成品'}</small>
       {file.transcriptionOrigin && <small className="output-transcription-source">原文件 · {file.transcriptionOrigin.name}</small>}
@@ -399,6 +399,7 @@ export function TaskOutputs({ task, chooseFile, captionView, transcription, onTr
       onExporting={setExporting} onPlay={play} />}
     <div hidden={reviewing !== null}>
       <p className="detail-name">{task.item.title}</p>
+      {task.skippedFragments && <p className="output-notice">下载时跳过了无法取得的分片，成品可能缺少部分内容。</p>}
       {!!task.mediaIssues?.length && <p className="output-notice">媒体兼容性提示 · {task.mediaIssues.map(issue => compatibilityIssues[issue]).join('；')}</p>}
       {task.publicationTime?.issue === 'unavailable' && <p className="output-notice">未取得来源发布日期，文件采用保存时间。</p>}
       {task.publicationTime?.issue === 'couldNotSet' && <p className="output-notice">部分文件或目录未能设置发布日期。</p>}
@@ -430,7 +431,7 @@ export function TaskOutputs({ task, chooseFile, captionView, transcription, onTr
         <span role="status">{loading ? '正在读取成品…' : files ? `${files.length} 个文件` : ''}</span>
         {canRepeat && <button className="secondary-button" type="button" aria-haspopup="dialog"
           disabled={working || relinking || locked} onClick={() => setRepeating(true)}>
-          <Icon name="tray" tiny />另存下载版本
+          <Icon name="tray" tiny />{task.skippedFragments ? '尝试下载完整版本' : '另存下载版本'}
         </button>}
         {(canRelink || showRelink) && <button className="secondary-button" type="button" disabled={working || relinking}
           aria-expanded={showRelink} onClick={() => setShowRelink(previous => !previous)}>

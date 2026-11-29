@@ -3684,7 +3684,8 @@ fn transfer_resilience_waits_for_retries_and_blocks_incomplete_hls() {
             .await
             .unwrap();
         assert_eq!(analysis.items.len(), cases.len(), "{:?}", analysis.warnings);
-        let queue = Queue::open(&directory.path().join("queue.sqlite3"), settings, tools).unwrap();
+        let database = directory.path().join("queue.sqlite3");
+        let queue = Queue::open(&database, settings.clone(), tools.clone()).unwrap();
         let mut chunked_contents = Vec::new();
         for ((name, transfer, expected), item) in cases.into_iter().zip(analysis.items) {
             let identity = item.identity();
@@ -3697,6 +3698,7 @@ fn transfer_resilience_waits_for_retries_and_blocks_incomplete_hls() {
                 .find(|task| task.item.identity() == identity)
                 .unwrap();
             assert_eq!(task.status, expected, "{name}: {:?}", task.error);
+            assert_eq!(task.skipped_fragments, name == "hls-skip.m3u8", "{name}");
             if expected == Status::Done {
                 let output = queue.output_path(&task.id).unwrap();
                 assert!(output.is_file());
@@ -3778,6 +3780,14 @@ fn transfer_resilience_waits_for_retries_and_blocks_incomplete_hls() {
             .as_str()
             .unwrap()
             .starts_with("bytes=0-"));
+        drop(queue);
+        let reopened = Queue::open(&database, settings, tools).unwrap();
+        let tasks = reopened.snapshot().tasks;
+        let incomplete: Vec<_> = tasks.iter().filter(|task| task.skipped_fragments).collect();
+        assert_eq!(incomplete.len(), 1);
+        assert_eq!(incomplete[0].status, Status::Done);
+        assert!(incomplete[0].item.url.contains("hls-skip.m3u8"));
+        assert!(reopened.output_path(&incomplete[0].id).unwrap().is_file());
     });
 }
 

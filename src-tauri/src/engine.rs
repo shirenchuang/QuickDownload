@@ -240,6 +240,7 @@ enum Aria2Source {
 pub enum Update {
     Started,
     Diagnostic(DiagnosticEvent),
+    FragmentSkipped,
     NetworkFailure(crate::network_retry::Reason),
     Transfer {
         progress: Option<f64>,
@@ -2050,6 +2051,8 @@ impl Tools {
                         size_result = Some(rejection);
                     } else if let Some(processor) = line.strip_prefix(transfer_progress::PROCESS_STARTED_PREFIX) {
                         update(if processor == "Merger" { Update::MergingTracks } else { Update::Processing });
+                    } else if reports_skipped_fragment(&line) {
+                        update(Update::FragmentSkipped);
                     } else if crate::media_fixup::is_repair_line(&line) {
                         update(Update::Processing);
                     } else if let Some(event) = DiagnosticEvent::from_component_line(&line) {
@@ -2487,6 +2490,21 @@ impl Tools {
         }
         Ok(DownloadOutcome::Published(artifacts))
     }
+}
+
+fn reports_skipped_fragment(line: &str) -> bool {
+    let Some(message) = line.strip_prefix("[download] ") else {
+        return false;
+    };
+    message
+        .strip_prefix("Skipping fragment ")
+        .or_else(|| {
+            message
+                .rsplit_once("; Skipping fragment ")
+                .map(|(_, number)| number)
+        })
+        .and_then(|number| number.strip_suffix(" ..."))
+        .is_some_and(|number| !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
 fn artifact_names(paths: &[PathBuf]) -> Result<Vec<String>, String> {

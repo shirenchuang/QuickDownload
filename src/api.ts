@@ -229,6 +229,7 @@ export type Task = {
   completedAt?: number | null
   publicationTime?: { modifiedAt: number | null; issue?: 'unavailable' | 'couldNotSet' }
   mediaIssues?: ('aspectRatio' | 'dashAudio' | 'hlsContainer' | 'duplicateMoov' | 'timestamps' | 'duration')[]
+  skippedFragments?: boolean
   videoAudio?: Record<string, { tracks: number }>
   mediaFiles?: string[]
   audioFiles?: string[]
