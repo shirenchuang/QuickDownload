@@ -1,7 +1,7 @@
 use crate::{
     batch_result,
     engine::{safe_component, safe_component_limited, INPUT_LIMIT},
-    history_export::csv_row,
+    history_export::{csv_row, fragment_warning, FRAGMENT_WARNING_COLUMN},
     model::{Task, MAX_SAFE_JSON_INTEGER},
     output_folders::storage::{inspect_destination, Storage},
     output_inventory::{self, OutputFile},
@@ -25,6 +25,7 @@ const MANIFEST: &str = "成品清单.csv";
 const BATCH_MANIFEST: &str = "批次清单.csv";
 pub(crate) const CHECKSUMS: &str = "SHA256SUMS.txt";
 const CHECKSUM_COLUMN: &str = "SHA-256";
+const PATH_COLUMN: &str = "压缩包内路径";
 
 mod verification;
 pub(crate) use verification::{verify, Verification};
@@ -34,6 +35,8 @@ pub(crate) use verification::{verify, Verification};
 pub(crate) struct PreviewGroup {
     task_id: String,
     title: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    skipped_fragments: bool,
     files: Vec<OutputFile>,
 }
 
@@ -167,6 +170,7 @@ pub(crate) fn preview(
                 result.groups.push(PreviewGroup {
                     task_id: id,
                     title: title.clone(),
+                    skipped_fragments: task.skipped_fragments,
                     files: inventory.files,
                 });
             }
@@ -248,11 +252,11 @@ pub(crate) fn export(
     let mut last_report = Instant::now();
     let mut manifest = b"\xef\xbb\xbf".to_vec();
     let mut checksums = Vec::new();
-    let mut columns = vec!["标题", "来源", "作者", "压缩包内路径", "大小（字节）"];
+    let mut columns = vec!["标题", "来源", "作者", PATH_COLUMN, "大小（字节）"];
     if include_links {
         columns.push("来源链接");
     }
-    columns.push(CHECKSUM_COLUMN);
+    columns.extend([FRAGMENT_WARNING_COLUMN, CHECKSUM_COLUMN]);
     csv_row(&mut manifest, &columns).map_err(zip_error)?;
     for (index, file) in files.into_iter().enumerate() {
         if *cancel.borrow() {
@@ -335,6 +339,7 @@ pub(crate) fn export(
         if include_links {
             record.push(link.as_deref().unwrap_or_default());
         }
+        record.push(fragment_warning(task.skipped_fragments));
         let digest = hex::encode(hash.finalize());
         record.push(&digest);
         csv_row(&mut manifest, &record).map_err(zip_error)?;

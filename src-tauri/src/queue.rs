@@ -5106,6 +5106,7 @@ mod tests {
                 dirs.push(directory);
             }
             next.tasks[0].media_files.push("已移动.mp4".into());
+            next.tasks[0].skipped_fragments = true;
             let ids = next
                 .tasks
                 .iter()
@@ -5119,6 +5120,8 @@ mod tests {
         assert_eq!(preview["warnings"][0]["relink"]["id"], ids[0]);
         let groups = preview["groups"].as_array().unwrap();
         assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0]["skippedFragments"], true);
+        assert!(groups[1].get("skippedFragments").is_none());
         assert!(groups
             .iter()
             .all(|group| group["files"].as_array().unwrap().len() == 2));
@@ -5201,6 +5204,7 @@ mod tests {
         assert!(manifest.contains("002 - =中文采访/采访.zh.srt"));
         assert!(manifest.contains("https://example.test/second"));
         assert!(manifest.contains("\"SHA-256\""));
+        assert_eq!(manifest.matches("已跳过缺失分片").count(), 2);
         assert!(!manifest.contains("token=private"));
         assert!(!manifest.contains(work.path().to_str().unwrap()));
         let mut checksums = String::new();
@@ -5215,6 +5219,7 @@ mod tests {
         assert_eq!(verified["method"], "sha256");
         assert_eq!(verified["files"], 5);
         assert_eq!(verified["issueCount"], 0);
+        assert_eq!(verified["sourceWarningFiles"], 2);
         assert!(delivery::export(
             &queue,
             selection(),
@@ -5316,6 +5321,7 @@ mod tests {
             }
             next.tasks[1].status = Status::Failed;
             next.tasks[1].error = Some("原始诊断可能含私密信息".into());
+            next.tasks[0].skipped_fragments = true;
             let batch = next.tasks[0].batch_id.clone().unwrap();
             let ids = vec![next.tasks[0].id.clone(), next.tasks[3].id.clone()];
             let filtered_ids = vec![next.tasks[2].id.clone(), next.tasks[0].id.clone()];
@@ -5325,6 +5331,7 @@ mod tests {
         };
         let preview = json!(delivery::preview(&queue, lookup.clone(), Some(&batch)).unwrap());
         assert_eq!(preview["groups"].as_array().unwrap().len(), 1);
+        assert_eq!(preview["groups"][0]["skippedFragments"], true);
         assert_eq!(preview["warnings"].as_array().unwrap().len(), 1);
         assert!(preview["warnings"][0].get("relink").is_none());
         let selection = |preview: &Value| {
@@ -5388,10 +5395,18 @@ mod tests {
         assert!(!manifest.contains("https://"));
         assert!(!manifest.contains("原始诊断"));
         assert!(!manifest.contains(work.path().to_str().unwrap()));
+        assert!(manifest.contains("\"分片下载提示\""));
+        assert_eq!(manifest.matches("已跳过缺失分片").count(), 1);
         let verified = json!(delivery::verify(&path, signal.clone(), |_| {}).unwrap());
         assert_eq!(verified["method"], "sha256");
         assert_eq!(verified["files"], 3);
         assert_eq!(verified["issueCount"], 0);
+        assert_eq!(verified["sourceWarningFiles"], 1);
+        let result_csv = work.path().join("批次结果.csv");
+        crate::batch_result::export(&queue.snapshot(), &batch, None, &result_csv).unwrap();
+        let result_csv = fs::read_to_string(result_csv).unwrap();
+        assert!(result_csv.contains("\"分片下载提示\""));
+        assert_eq!(result_csv.matches("已跳过缺失分片").count(), 1);
 
         let filtered_path = work.path().join("筛选成品.zip");
         delivery::export(

@@ -143,6 +143,13 @@ impl<'a> From<&'a Task> for HistoryRecord<'a> {
     }
 }
 
+pub(crate) const FRAGMENT_WARNING_COLUMN: &str = "分片下载提示";
+pub(crate) const FRAGMENT_WARNING_TEXT: &str = "已跳过缺失分片";
+
+pub(crate) fn fragment_warning(skipped: bool) -> &'static str {
+    if skipped { FRAGMENT_WARNING_TEXT } else { "" }
+}
+
 pub(crate) fn csv_row(output: &mut impl Write, fields: &[&str]) -> io::Result<()> {
     for (index, value) in fields.iter().enumerate() {
         if index > 0 {
@@ -184,7 +191,7 @@ fn write_csv(mut output: impl Write, records: &[HistoryRecord<'_>]) -> io::Resul
             "文件状态",
             "下载设置（JSON）",
             "来源订阅",
-            "分片下载提示",
+            FRAGMENT_WARNING_COLUMN,
         ],
     )?;
     for record in records {
@@ -232,11 +239,7 @@ fn write_csv(mut output: impl Write, records: &[HistoryRecord<'_>]) -> io::Resul
                 record.output_state.label(),
                 &serde_json::to_string(record.recipe).map_err(io::Error::other)?,
                 &subscriptions,
-                if record.skipped_fragments {
-                    "已跳过缺失分片"
-                } else {
-                    ""
-                },
+                fragment_warning(record.skipped_fragments),
             ],
         )?;
     }

@@ -1,5 +1,10 @@
-use super::{Progress, BATCH_MANIFEST, CHECKSUMS, CHECKSUM_COLUMN, MANIFEST, MAX_FILES};
-use crate::model::MAX_SAFE_JSON_INTEGER;
+use super::{
+    Progress, BATCH_MANIFEST, CHECKSUMS, CHECKSUM_COLUMN, MANIFEST, MAX_FILES, PATH_COLUMN,
+};
+use crate::{
+    history_export::{FRAGMENT_WARNING_COLUMN, FRAGMENT_WARNING_TEXT},
+    model::MAX_SAFE_JSON_INTEGER,
+};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -16,6 +21,7 @@ const MAX_MEMBER_BYTES: usize = 1024;
 const MAX_CHECKSUM_MEMBERS: usize = MAX_FILES + 2;
 const MAX_CHECKSUM_BYTES: usize = (64 + 2 + MAX_MEMBER_BYTES + 2) * MAX_CHECKSUM_MEMBERS;
 const MAX_REPORTED_ISSUES: usize = 50;
+const MAX_SOURCE_NOTICE_BYTES: u64 = 32 * 1024 * 1024;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -25,6 +31,8 @@ pub(crate) struct Verification {
     files: usize,
     issue_count: usize,
     issues: Vec<Issue>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_warning_files: Option<usize>,
 }
 
 #[derive(Debug, Serialize)]
@@ -159,7 +167,11 @@ pub(crate) fn verify(
         files: 0,
         issue_count: 0,
         issues: Vec::new(),
+        source_warning_files: None,
     };
+    let verify_source_notices = has_checksums && !fragments;
+    let mut verified_manifest = None;
+    let mut verified_files = HashSet::new();
     let total_files = members.len();
     let mut copied_bytes = 0;
     let mut last_report = Instant::now();
@@ -219,12 +231,28 @@ pub(crate) fn verify(
         copied_bytes += size;
         report(completed_files + 1, copied_bytes);
         match valid {
-            Ok(()) => result.files += 1,
+            Ok(()) => {
+                result.files += 1;
+                if verify_source_notices {
+                    match name.as_str() {
+                        MANIFEST => verified_manifest = Some(index),
+                        BATCH_MANIFEST => {}
+                        _ => {
+                            verified_files.insert(name);
+                        }
+                    }
+                }
+            }
             Err(reason) => result.report_issue(name, reason),
         }
     }
     for name in expected.into_keys() {
         result.report_issue(name, "ZIP 中缺少此文件");
+    }
+    if let Some(index) = verified_manifest {
+        result.source_warning_files =
+            source_warning_count(&mut archive, index, &mut verified_files)
+                .filter(|count| *count > 0);
     }
     check_cancelled()?;
     if !fs::metadata(path).is_ok_and(|after| {
@@ -235,6 +263,36 @@ pub(crate) fn verify(
         return Err("校验期间 ZIP 文件发生变化。请重新选择。".into());
     }
     Ok(result)
+}
+
+fn source_warning_count(
+    archive: &mut ZipArchive<File>,
+    manifest_index: usize,
+    verified_files: &mut HashSet<String>,
+) -> Option<usize> {
+    let entry = archive.by_index(manifest_index).ok()?;
+    if entry.size() > MAX_SOURCE_NOTICE_BYTES {
+        return None;
+    }
+    let mut reader = csv::Reader::from_reader(entry.take(MAX_SOURCE_NOTICE_BYTES));
+    let headers = reader.headers().ok()?;
+    let path = headers.iter().position(|field| field == PATH_COLUMN)?;
+    let warning = headers
+        .iter()
+        .position(|field| field == FRAGMENT_WARNING_COLUMN)?;
+    let mut count = 0;
+    for (index, record) in reader.records().enumerate() {
+        if index >= MAX_FILES {
+            return None;
+        }
+        let record = record.ok()?;
+        if record.get(warning) == Some(FRAGMENT_WARNING_TEXT)
+            && verified_files.remove(record.get(path)?)
+        {
+            count += 1;
+        }
+    }
+    Some(count)
 }
 
 fn check_legacy_manifest(archive: &mut ZipArchive<File>) -> Result<(), String> {
@@ -384,6 +442,57 @@ mod tests {
         assert!(verify(&bad_manifest, signal, |_| {})
             .unwrap_err()
             .contains("格式不正确"));
+    }
+
+    #[test]
+    fn reports_source_warnings_only_for_verified_manifest_and_payloads() {
+        let temp = tempfile::tempdir().unwrap();
+        let manifest = format!(
+            "\u{feff}{PATH_COLUMN},{FRAGMENT_WARNING_COLUMN},{CHECKSUM_COLUMN}\r\n\
+             {FIRST},{FRAGMENT_WARNING_TEXT},\r\n\
+             {SECOND},{FRAGMENT_WARNING_TEXT},\r\n\
+             {SECOND},{FRAGMENT_WARNING_TEXT},\r\n\
+             not-in-archive.mp4,{FRAGMENT_WARNING_TEXT},\r\n"
+        );
+        let checksums = [
+            (FIRST, &b"original subtitles"[..]),
+            (SECOND, &b"downloaded video"[..]),
+            (MANIFEST, manifest.as_bytes()),
+        ]
+        .into_iter()
+        .map(|(name, bytes)| format!("{}  {name}\n", hex::encode(Sha256::digest(bytes))))
+        .collect::<String>();
+        let changed = write_archive(
+            temp.path(),
+            "damaged-video-entry.zip",
+            &[
+                (FIRST, b"changed subtitles"),
+                (SECOND, b"downloaded video"),
+                (MANIFEST, manifest.as_bytes()),
+                (CHECKSUMS, checksums.as_bytes()),
+            ],
+        );
+        let (_cancel, signal) = watch::channel(false);
+        let checked = verify(&changed, signal.clone(), |_| {}).unwrap();
+        assert_eq!(checked.issue_count, 1);
+        assert_eq!(checked.issues[0].name, FIRST);
+        assert_eq!(checked.source_warning_files, Some(1));
+
+        let altered_manifest = manifest.replace("not-in-archive.mp4", "other-path.mp4");
+        let changed = write_archive(
+            temp.path(),
+            "damaged-manifest.zip",
+            &[
+                (FIRST, b"original subtitles"),
+                (SECOND, b"downloaded video"),
+                (MANIFEST, altered_manifest.as_bytes()),
+                (CHECKSUMS, checksums.as_bytes()),
+            ],
+        );
+        let checked = verify(&changed, signal, |_| {}).unwrap();
+        assert_eq!(checked.issue_count, 1);
+        assert_eq!(checked.issues[0].name, MANIFEST);
+        assert_eq!(checked.source_warning_files, None);
     }
 
     #[test]

@@ -57,6 +57,8 @@ export default function HistoryDelivery({ tasks, batch, onClose }: {
   const selectedFiles = preview?.groups.flatMap(group => group.files
     .filter(file => filesChecked.has(deliveryFileKey(group.taskId, file.name)))
     .map(({ name, bytes, modifiedAt }) => ({ taskId: group.taskId, name, bytes, modifiedAt }))) ?? []
+  const selectedTaskIds = new Set(selectedFiles.map(file => file.taskId))
+  const selectedWithWarnings = preview?.groups.filter(group => group.skippedFragments && selectedTaskIds.has(group.taskId)) ?? []
   const size = selectedFiles.reduce((total, file) => total + file.bytes, 0)
   const search = fileQuery.trim()
   const visibleGroups = useMemo(() => findDeliveryGroups(preview?.groups ?? [], search), [preview, search])
@@ -196,6 +198,9 @@ export default function HistoryDelivery({ tasks, batch, onClose }: {
           <div><strong>{verification.name}</strong><p>{verification.issueCount ? `发现 ${verification.issueCount} 项问题 · ` : '校验通过 · '}
             {verification.files} 个文件{verification.method === 'sha256' ? '与 SHA-256 清单一致' : '通过 ZIP CRC 校验'}</p></div>
         </div>
+        {!!verification.sourceWarningFiles && <p className="output-notice" role="status">
+          清单标记 {verification.sourceWarningFiles} 个文件来自曾跳过缺失分片的任务。
+        </p>}
         {verification.issues.length > 0 && <ul className="delivery-verification-issues" aria-label="校验发现的问题">
           {verification.issues.map(issue => <li key={issue.name}><strong>{issue.name}</strong><span>{issue.reason}</span></li>)}
         </ul>}
@@ -264,6 +269,13 @@ export default function HistoryDelivery({ tasks, batch, onClose }: {
           <button type="button" className="media-link-button" disabled={busy || !selectedFiles.length}
             onClick={() => { setFileChoice('manual'); setFilesChecked(new Set()) }}>清空选择</button>
         </div>
+        {selectedWithWarnings.length > 0 && <div className="delivery-source-warning">
+          <p role="status">{selectedWithWarnings.length} 项所选任务曾跳过缺失分片。打包时会在清单中标记。</p>
+          <button type="button" className="media-link-button" disabled={busy}
+            onClick={() => changeFileSelection([...deliveryFileKeys(selectedWithWarnings, 'all')], false)}>
+            取消勾选这些任务的文件
+          </button>
+        </div>}
         <TaskPages key={search} tasks={visibleGroups} label="按任务查看成品" listClassName="delivery-groups"
           empty={search ? '没有找到匹配的文件。' : '当前没有可打包的成品。'} renderTask={group => {
             const keys = group.files.map(file => deliveryFileKey(group.taskId, file.name))
@@ -271,7 +283,10 @@ export default function HistoryDelivery({ tasks, batch, onClose }: {
             const allChecked = keys.length === checkedCount
             const groupAction = (allChecked ? '取消勾选' : '勾选') + `这组的 ${keys.length} 个文件`
             return <details className="delivery-group" key={group.taskId} open={Boolean(search) || group === visibleGroups[0]}>
-              <summary><strong>{group.title}</strong><span>{checkedCount} / {keys.length}</span></summary>
+              <summary>
+                <strong>{group.title}</strong><span>{checkedCount} / {keys.length}</span>
+                {group.skippedFragments && <small className="task-media-warning">已跳过缺失分片</small>}
+              </summary>
               {keys.length > 1 && <button type="button" className="media-link-button delivery-group-toggle" disabled={busy}
                 aria-label={groupAction + ' · ' + group.title} onClick={() => changeFileSelection(keys, !allChecked)}>{groupAction}</button>}
               <ul className="batch-media-list" aria-label={group.title + '的成品'}>{group.files.map((file, index) => {
