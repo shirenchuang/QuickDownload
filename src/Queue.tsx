@@ -241,7 +241,7 @@ export function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, o
           </span>}
           {task.status === 'done' && !!task.mediaIssues?.length && <span>有兼容性提示</span>}
           {task.status === 'done' && !!task.missingAttachments?.length && <span className="task-media-warning">
-            {missingAttachmentNotice(task.missingAttachments)}
+            {missingAttachmentNotice(task.missingAttachments, task.missingSubtitleTracks)}
           </span>}
           {task.status === 'done' && task.skippedFragments && <span className="task-media-warning">
             {task.batchMerge ? '合并来源有缺段提示' : '已跳过缺失分片'}

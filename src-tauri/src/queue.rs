@@ -2373,6 +2373,7 @@ impl Queue {
                         || current.publication_time != artifacts.publication_time
                         || current.media_issues != artifacts.media_issues
                         || current.missing_attachments != artifacts.missing_attachments
+                        || current.missing_subtitle_tracks != artifacts.missing_subtitle_tracks
                         || current.video_audio != artifacts.video_audio
                     {
                         let current = &mut next.tasks[index];
@@ -2382,6 +2383,7 @@ impl Queue {
                         current.publication_time = artifacts.publication_time;
                         current.media_issues.clone_from(&artifacts.media_issues);
                         current.missing_attachments.clone_from(&artifacts.missing_attachments);
+                        current.missing_subtitle_tracks.clone_from(&artifacts.missing_subtitle_tracks);
                         current.video_audio.clone_from(&artifacts.video_audio);
                         if let Err(error) = runtime.commit(next.clone()) {
                             result = Err(error);
@@ -3316,6 +3318,7 @@ fn requeue_from_start(task: &mut Task, active: bool) -> Result<Option<PathBuf>, 
     task.publication_time = None;
     task.media_issues.clear();
     task.missing_attachments.clear();
+    task.missing_subtitle_tracks.clear();
     task.skipped_fragments = false;
     task.video_audio.clear();
     task.media_files.clear();
@@ -3538,6 +3541,7 @@ fn new_task(
         publication_time: None,
         media_issues: Vec::new(),
         missing_attachments: Vec::new(),
+        missing_subtitle_tracks: Vec::new(),
         attachment_recovery_sources: Vec::new(),
         skipped_fragments: false,
         video_audio: BTreeMap::new(),

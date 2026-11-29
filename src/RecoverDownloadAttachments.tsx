@@ -7,6 +7,7 @@ import { defaultOptions } from './Presets'
 import { hasSelectedSubtitles, SubtitlePicker } from './SubtitlePicker'
 import type { SubtitleOptions } from './SubtitlePicker'
 import { subtitleOutputLabel } from './subtitle-formats'
+import { subtitleLanguageCode } from './subtitle-preference'
 import { Icon, Modal } from './ui'
 
 function recordedLive(task: Task) {
@@ -30,6 +31,27 @@ export function canRecoverDownloadAttachments(task: Task) {
     (!recordedLive(task) && (missing.includes('subtitle') || missing.includes('embeddedSubtitles'))))
 }
 
+function recoverySubtitleSelection(task: Task, showVideo: boolean): SubtitleOptions {
+  const { subtitleLanguage, subtitleTracks, subtitlePreference } = task.options
+  const missing = task.missingSubtitleTracks
+  if (!showVideo && missing?.length) {
+    if (missing.every(track => track.automatic !== undefined)) {
+      return {
+        subtitleLanguage: null,
+        subtitleTracks: missing.map(track => ({ id: track.id, automatic: track.automatic === true })),
+      }
+    }
+    if (subtitlePreference?.mode === 'each') {
+      const languages = [...new Set(missing.flatMap(track => subtitleLanguageCode(track.id) ?? []))]
+      if (languages.length) return {
+        subtitleLanguage: null,
+        subtitlePreference: { ...subtitlePreference, languages, fallback: 'required' },
+      }
+    }
+  }
+  return { subtitleLanguage, subtitleTracks, subtitlePreference }
+}
+
 export default function RecoverDownloadAttachments({ task, onClose, onAdded, onOpenTask }: {
   task: Task
   onClose: () => void
@@ -49,11 +71,7 @@ export default function RecoverDownloadAttachments({ task, onClose, onAdded, onO
   const [subtitle, setSubtitle] = useState(showSubtitleFile)
   const [cover, setCover] = useState(missing.includes('cover'))
   const [description, setDescription] = useState(missing.includes('description'))
-  const [selection, setSelection] = useState<SubtitleOptions>({
-    subtitleLanguage: options.subtitleLanguage,
-    subtitleTracks: options.subtitleTracks,
-    subtitlePreference: options.subtitlePreference,
-  })
+  const [selection, setSelection] = useState(() => recoverySubtitleSelection(task, showVideo))
   const [item, setItem] = useState<MediaItem>()
   const [busy, setBusy] = useState<'source' | 'files' | 'video'>()
   const [error, setError] = useState('')

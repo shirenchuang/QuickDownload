@@ -17,7 +17,7 @@ pub(crate) struct Check {
 #[derive(Default)]
 pub(crate) struct Inspection {
     pub(crate) audio: BTreeMap<String, Check>,
-    pub(crate) video_without_subtitles: bool,
+    pub(crate) min_subtitle_tracks: Option<usize>,
 }
 
 fn stamp(path: &Path) -> Option<SourceStamp> {
@@ -56,8 +56,16 @@ pub(crate) async fn inspect(
                     .iter()
                     .filter(|track| track.kind == "audio")
                     .count();
-                checked.video_without_subtitles |=
-                    !media.tracks.iter().any(|track| track.kind == "subtitle");
+                let subtitles = media
+                    .tracks
+                    .iter()
+                    .filter(|track| track.kind == "subtitle")
+                    .count();
+                checked.min_subtitle_tracks = Some(
+                    checked
+                        .min_subtitle_tracks
+                        .map_or(subtitles, |lowest| lowest.min(subtitles)),
+                );
                 checked.audio.insert(
                     relative.replace('\\', "/"),
                     Check {

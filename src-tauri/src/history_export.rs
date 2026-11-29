@@ -1,6 +1,6 @@
 use crate::{
     engine::select_output,
-    model::{DownloadOptions, MissingAttachment, Mode, Status, Task},
+    model::{DownloadOptions, MissingAttachment, MissingSubtitleTrack, Mode, Status, Task},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -115,6 +115,8 @@ struct HistoryRecord<'a> {
     skipped_fragments: bool,
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     missing_attachments: &'a [MissingAttachment],
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    missing_subtitle_tracks: &'a [MissingSubtitleTrack],
     recipe: &'a DownloadOptions,
     #[serde(skip_serializing_if = "Option::is_none")]
     batch_merge: Option<&'a crate::model::BatchMerge>,
@@ -139,6 +141,7 @@ impl<'a> From<&'a Task> for HistoryRecord<'a> {
             output_state: output_state(task),
             skipped_fragments: task.skipped_fragments,
             missing_attachments: &task.missing_attachments,
+            missing_subtitle_tracks: &task.missing_subtitle_tracks,
             recipe: &task.options,
             batch_merge: task.batch_merge.as_ref(),
             subscription_origins: &task.subscription_origins,
@@ -154,10 +157,24 @@ pub(crate) fn fragment_warning(skipped: bool) -> &'static str {
     if skipped { FRAGMENT_WARNING_TEXT } else { "" }
 }
 
-pub(crate) fn attachment_warning(attachments: &[MissingAttachment]) -> String {
+pub(crate) fn attachment_warning(
+    attachments: &[MissingAttachment],
+    tracks: &[MissingSubtitleTrack],
+) -> String {
     attachments
         .iter()
-        .map(|attachment| attachment.label())
+        .map(|attachment| {
+            let languages = tracks.iter()
+                .filter(|track| *attachment == MissingAttachment::Subtitle
+                    || (*attachment == MissingAttachment::EmbeddedSubtitles && !track.file_only))
+                .map(|track| track.id.as_str())
+                .collect::<std::collections::BTreeSet<_>>();
+            if languages.is_empty() {
+                attachment.label().to_owned()
+            } else {
+                format!("{}（{}）", attachment.label(), languages.into_iter().collect::<Vec<_>>().join("、"))
+            }
+        })
         .collect::<Vec<_>>()
         .join("、")
 }
@@ -253,7 +270,7 @@ fn write_csv(mut output: impl Write, records: &[HistoryRecord<'_>]) -> io::Resul
                 &serde_json::to_string(record.recipe).map_err(io::Error::other)?,
                 &subscriptions,
                 fragment_warning(record.skipped_fragments),
-                &attachment_warning(record.missing_attachments),
+                &attachment_warning(record.missing_attachments, record.missing_subtitle_tracks),
             ],
         )?;
     }
@@ -374,6 +391,7 @@ mod tests {
             publication_time: None,
             media_issues: Vec::new(),
             missing_attachments: Vec::new(),
+            missing_subtitle_tracks: Vec::new(),
             attachment_recovery_sources: Vec::new(),
             skipped_fragments: false,
             video_audio: Default::default(),

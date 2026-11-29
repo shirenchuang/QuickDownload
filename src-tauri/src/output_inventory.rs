@@ -6,7 +6,7 @@ pub(crate) use subtitle::timed_text_as_srt;
 
 use crate::{
     automatic_transcription::SourceStamp, engine::published_dir, history_merge,
-    model::{MissingAttachment, Task},
+    model::{MissingAttachment, MissingSubtitleTrack, Subtitle, Task},
 };
 use serde::Serialize;
 use std::{
@@ -510,6 +510,39 @@ pub(crate) fn missing_file_attachments(
     .into_iter()
     .filter_map(|(missing, kind)| missing.then_some(kind))
     .collect()
+}
+
+pub(crate) fn missing_saved_subtitle_tracks(
+    task: &Task,
+    files: &[PathBuf],
+    reported_subtitles: &[String],
+    selected: &[&Subtitle],
+) -> Vec<MissingSubtitleTrack> {
+    let mut found = std::collections::BTreeSet::new();
+    for path in files {
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        let native = reported_subtitles.iter().any(|file| file == name);
+        let converted = classify(task, name, false) == FileKind::Subtitle
+            && path.extension().is_some_and(|extension| {
+                extension.eq_ignore_ascii_case(&task.options.subtitle_format)
+            });
+        if !native && !converted {
+            continue;
+        }
+        let Some((stem, _)) = name.rsplit_once('.') else { return Vec::new() };
+        let Some(track) = selected.iter().filter(|track| {
+            stem.strip_suffix(&track.id).is_some_and(|prefix| prefix.ends_with('.'))
+        }).max_by_key(|track| track.id.len()) else {
+            // Without an identifiable filename, a language-specific warning would be a guess.
+            return Vec::new();
+        };
+        found.insert(track.id.as_str());
+    }
+    selected.iter().filter(|track| !found.contains(track.id.as_str())).map(|track| {
+        MissingSubtitleTrack { id: track.id.clone(), automatic: Some(track.automatic), file_only: true }
+    }).collect()
 }
 
 fn source_track_kind(task: &Task, name: &str) -> Option<FileKind> {

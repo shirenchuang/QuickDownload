@@ -288,7 +288,7 @@ export default function HistoryDelivery({ tasks, batch, onClose }: {
                 <strong>{group.title}</strong><span>{checkedCount} / {keys.length}</span>
                 {group.skippedFragments && <small className="task-media-warning">已跳过缺失分片</small>}
                 {!!group.missingAttachments?.length && <small className="task-media-warning">
-                  {missingAttachmentNotice(group.missingAttachments)}
+                  {missingAttachmentNotice(group.missingAttachments, group.missingSubtitleTracks)}
                 </small>}
               </summary>
               {keys.length > 1 && <button type="button" className="media-link-button delivery-group-toggle" disabled={busy}

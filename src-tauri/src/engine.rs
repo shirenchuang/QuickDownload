@@ -272,6 +272,7 @@ pub struct DownloadArtifacts {
     pub publication_time: Option<crate::file_times::PublicationTime>,
     pub media_issues: Vec<crate::media_fixup::Issue>,
     pub(crate) missing_attachments: Vec<crate::model::MissingAttachment>,
+    pub(crate) missing_subtitle_tracks: Vec<crate::model::MissingSubtitleTrack>,
     pub(crate) video_audio: BTreeMap<String, crate::saved_video_audio::Check>,
 }
 
@@ -2468,18 +2469,35 @@ impl Tools {
         } else {
             crate::saved_video_audio::Inspection::default()
         };
-        let mut missing_attachments =
-            if options.saves_subtitle_sidecars() || options.wants_cover() || options.wants_description()
-            {
-                finished_output_files(&staging, options).map_or_else(
-                    |_| Vec::new(),
-                    |files| crate::output_inventory::missing_file_attachments(task, &files, &subtitle_files),
-                )
-            } else {
-                Vec::new()
-            };
-        if options.advanced.embed_subtitles && inspected.video_without_subtitles {
-            missing_attachments.push(crate::model::MissingAttachment::EmbeddedSubtitles);
+        use crate::model::MissingAttachment;
+        let mut missing_subtitle_tracks = if options.wants_subtitles() && !fallback {
+            subtitle_selection.unavailable_tracks(&tracks, &selected_subtitles)
+        } else {
+            Vec::new()
+        };
+        let unavailable = !missing_subtitle_tracks.is_empty();
+        let mut missing_attachments = Vec::new();
+        if options.saves_subtitle_sidecars() || options.wants_cover() || options.wants_description() {
+            if let Ok(files) = finished_output_files(&staging, options) {
+                missing_attachments = crate::output_inventory::missing_file_attachments(
+                    task, &files, &subtitle_files,
+                );
+                if options.saves_subtitle_sidecars() && !selected_subtitles.is_empty() {
+                    missing_subtitle_tracks.extend(crate::output_inventory::missing_saved_subtitle_tracks(
+                        task, &files, &subtitle_files, &selected_subtitles,
+                    ));
+                }
+            }
+        }
+        if options.saves_subtitle_sidecars() && !missing_subtitle_tracks.is_empty()
+            && !missing_attachments.contains(&MissingAttachment::Subtitle)
+        {
+            missing_attachments.insert(0, MissingAttachment::Subtitle);
+        }
+        if options.advanced.embed_subtitles && (unavailable || inspected.min_subtitle_tracks
+            .is_some_and(|count| count < selected_subtitles.len().max(1)))
+        {
+            missing_attachments.push(MissingAttachment::EmbeddedSubtitles);
         }
         if *cancelled.borrow() {
             return Err("任务已暂停".into());
@@ -2492,6 +2510,7 @@ impl Tools {
             publication_time,
             media_issues,
             missing_attachments,
+            missing_subtitle_tracks,
             video_audio: inspected.audio,
         };
         if size_limits.scope == SizeScope::Output && !size_limits.is_empty() {

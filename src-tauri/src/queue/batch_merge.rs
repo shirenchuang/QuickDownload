@@ -221,6 +221,7 @@ impl Queue {
             publication_time: None,
             media_issues: Vec::new(),
             missing_attachments: Vec::new(),
+            missing_subtitle_tracks: Vec::new(),
             video_audio,
         }))
     }

@@ -11,7 +11,7 @@ use crate::{
 
 fn saved_attachment_warning(task: &Task) -> String {
     if task.status == Status::Done {
-        attachment_warning(&task.missing_attachments)
+        attachment_warning(&task.missing_attachments, &task.missing_subtitle_tracks)
     } else {
         String::new()
     }

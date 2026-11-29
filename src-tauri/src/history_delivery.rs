@@ -5,7 +5,7 @@ use crate::{
         attachment_warning, csv_row, fragment_warning, FRAGMENT_WARNING_COLUMN,
         MISSING_ATTACHMENT_COLUMN,
     },
-    model::{MissingAttachment, Task, MAX_SAFE_JSON_INTEGER},
+    model::{MissingAttachment, MissingSubtitleTrack, Task, MAX_SAFE_JSON_INTEGER},
     output_folders::storage::{inspect_destination, Storage},
     output_inventory::{self, OutputFile},
     queue::Queue,
@@ -42,6 +42,8 @@ pub(crate) struct PreviewGroup {
     skipped_fragments: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     missing_attachments: Vec<MissingAttachment>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    missing_subtitle_tracks: Vec<MissingSubtitleTrack>,
     files: Vec<OutputFile>,
 }
 
@@ -177,6 +179,7 @@ pub(crate) fn preview(
                     title: title.clone(),
                     skipped_fragments: task.skipped_fragments,
                     missing_attachments: task.missing_attachments,
+                    missing_subtitle_tracks: task.missing_subtitle_tracks,
                     files: inventory.files,
                 });
             }
@@ -350,7 +353,7 @@ pub(crate) fn export(
             record.push(link.as_deref().unwrap_or_default());
         }
         record.push(fragment_warning(task.skipped_fragments));
-        let missing = attachment_warning(&task.missing_attachments);
+        let missing = attachment_warning(&task.missing_attachments, &task.missing_subtitle_tracks);
         record.push(&missing);
         let digest = hex::encode(hash.finalize());
         record.push(&digest);
