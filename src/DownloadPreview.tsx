@@ -154,13 +154,14 @@ function PlannedFiles({ row }: { row: SimulatedPlanRow }) {
   </div>
 }
 
-export default function DownloadPreview({ draft, defaultDestination, onClose, onConfirm, onReorder, onPreferencesChange, restored }: {
+export default function DownloadPreview({ draft, defaultDestination, onClose, onConfirm, onReorder, onPreferencesChange, onAdjustAudio, restored }: {
   draft: EnqueueDraft
   defaultDestination: string
   onClose: () => void
   onConfirm: (allowDuplicate?: true, excluded?: ReadonlySet<string>) => Promise<boolean>
   onReorder: (items: MediaItem[]) => void
   onPreferencesChange: (preferences: EnqueuePreferences) => void
+  onAdjustAudio: (excluded?: ReadonlySet<string>) => void
   restored?: {
     filename: string
     onEdit: (excluded?: ReadonlySet<string>) => void
@@ -589,9 +590,13 @@ export default function DownloadPreview({ draft, defaultDestination, onClose, on
           已查询 {checkedRows.length} / {reviewItems.length} 项。
           {incomplete.length > 0 && `${incomplete.length} 项未取得详情。`}
           {rows.length > 1 && processingCount > 0 && `${processingCount} 项涉及转码、精确截取或转写。`}
-          {rows.length > 1 && silentCount > 0 && <span className="download-plan-warning">{silentCount} 项包含预计无音轨的视频。</span>}
           {includesMedia && '成品大小在处理后确定。合并、转码及临时文件可能需要额外空间。'}
         </p>
+        {silentCount > 0 && <div className="download-plan-audio-action">
+          <p role="status">{rows.length === 1 ? '这项下载包含预计无音轨的视频。' : `${silentCount} 项包含预计无音轨的视频。`}</p>
+          <button className="media-link-button" type="button" disabled={!canReorder}
+            onClick={() => onAdjustAudio(excluded)}>调整声音设置</button>
+        </div>}
         {incomplete.length > 0 && <button className="media-link-button" type="button" disabled={!canReorder || !readyToRetry.length}
           onClick={() => void simulate(readyToRetry, readyToRetry.length > simulationPageSize)}>
           {readyToRetry.length ? `重试未取得详情的 ${readyToRetry.length} 项` : '等待限流结束后可重试'}

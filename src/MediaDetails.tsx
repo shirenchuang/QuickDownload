@@ -1,4 +1,5 @@
 import { useId, useState } from 'react'
+import type { Ref } from 'react'
 import type { Chapter, ClipRange, MediaFormat, MediaItem, QualityBasis } from './api'
 import { mediaFormatLimit } from './api'
 import { ChapterExport } from './ChapterExport'
@@ -220,6 +221,7 @@ type Props = {
   embedMetadata: boolean
   onEmbedMetadata: (value: boolean) => void
   combineAudio: boolean
+  mergeAudioControl?: Ref<HTMLInputElement>
   onCombineAudio: (value: boolean, recipe?: TrackRecipe) => void
   onAutomaticTracks: () => void
   onTrack: (recipe: TrackRecipe) => void
@@ -230,7 +232,7 @@ type Props = {
 
 export function MediaDetails({
   item, activeSelector, activeMultistreams, activeMode, embedMetadata, onEmbedMetadata,
-  combineAudio, onCombineAudio, onAutomaticTracks, onTrack, onChapter, onManual, selectedClips = [],
+  combineAudio, mergeAudioControl, onCombineAudio, onAutomaticTracks, onTrack, onChapter, onManual, selectedClips = [],
 }: Props) {
   const audioHelp = useId()
   const [trackTab, setTrackTab] = useState<{ mode: Props['activeMode']; audio: boolean }>()
@@ -282,6 +284,7 @@ export function MediaDetails({
           </div>
           {showMergeControl && <div className="track-control-row">
             <label className="checkline"><input type="checkbox" checked={mergeAudio} aria-describedby={audioHelp}
+              ref={selectedSplit && !mergeAudio ? mergeAudioControl : undefined}
               onChange={event => {
                 const combine = event.currentTarget.checked
                 onCombineAudio(combine, selectedSplit ? trackRecipe(selectedSplit.track.choice, combine) : undefined)
