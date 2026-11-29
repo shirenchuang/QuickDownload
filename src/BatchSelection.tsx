@@ -10,7 +10,7 @@ import { LiveBadge } from './MediaDetails'
 import { mediaCountLabels, metadataCounts, metadataMatcher, metadataRuleError, MetadataCountFields, MetadataLicenseField, VideoOrientationField } from './MediaMetadataFields'
 import type { MediaMetadataRules } from './MediaMetadataFields'
 import { RetryTime, useRetryClock } from './RetryTime'
-import { formatDuration } from './ui'
+import { formatDuration, Icon, SourceImage } from './ui'
 import { orientationLabels, videoOrientation } from './video-orientation'
 import './batch-selection.css'
 
@@ -108,6 +108,8 @@ export function BatchSelection({ items, unchecked, sort, mediaFilters, libraryKi
   let checkedCount = 0
   const visible = items.flatMap(item => {
     const key = mediaIdentity(item)
+    const position = item.sourceIndex || item.playlistIndex || undefined
+    const number = position === undefined ? '' : String(position)
     const checked = !unchecked.has(key)
     if (checked) checkedCount += 1
     const record = records?.get(key)
@@ -117,7 +119,7 @@ export function BatchSelection({ items, unchecked, sort, mediaFilters, libraryKi
     if (terms.length) {
       const title = normalText(item.title)
       const author = normalText(item.author ?? '')
-      if (!terms.every(term => title.includes(term) || author.includes(term))) return []
+      if (!terms.every(term => title.includes(term) || author.includes(term) || term === number)) return []
     }
     const range = rangeMatch(item, ranges)
     const media = mediaFilterMatch(item, mediaFilters)
@@ -131,7 +133,7 @@ export function BatchSelection({ items, unchecked, sort, mediaFilters, libraryKi
       unknownCount += 1
       if (!includeUnknown) return []
     }
-    return [{ item, key, checked, record }]
+    return [{ item, key, checked, record, position }]
   })
   if (sort !== 'original') visible.sort((a, b) => compareMedia(a.item, b.item, sort))
   const visibleChecked = visible.filter(row => row.checked).length
@@ -195,7 +197,7 @@ export function BatchSelection({ items, unchecked, sort, mediaFilters, libraryKi
         onChange(next)
       }}>{allVisibleChecked ? '取消勾选当前列表' : '勾选当前列表'}</button>
     </div>
-    <input className="batch-keyword" type="search" aria-label="按标题或作者搜索" placeholder="搜索标题或作者"
+    <input className="batch-keyword" type="search" aria-label="按标题、作者或原编号搜索" placeholder="搜索标题、作者或原编号"
       value={keyword} onChange={event => setKeyword(event.currentTarget.value)} />
     <div className="batch-toolbar">
       {platforms.length > 1 && <select aria-label="按来源筛选" value={platform} onChange={event => setPlatform(event.target.value)}>
@@ -298,21 +300,32 @@ export function BatchSelection({ items, unchecked, sort, mediaFilters, libraryKi
       </ul></details>}
     </div>}
     <div className="batch-items">
-      {visible.map(({ item, key, checked, record }) => {
+      {visible.map(({ item, key, checked, record, position }) => {
         const duration = knownDuration(item)
         const orientation = hasMediaFilters ? videoOrientation(item) : undefined
         const dimensions = hasMediaFilters ? sourceResolution(item).dimensions : undefined
         const until = rateLimits.get(key)
         const action = record?.status === 'saved' ? '查看成品' : '查看任务'
+        const positionLabel = position === undefined ? '' : `第 ${position} 项`
         return <div className="batch-item-row" key={key}>
           <label className="checkline batch-item">
-            <input type="checkbox" aria-label={item.title} checked={checked} onChange={() => {
+            <input type="checkbox" aria-label={positionLabel ? `${item.title}，${positionLabel}` : item.title} checked={checked} onChange={() => {
               const next = new Set(unchecked)
               if (checked) next.add(key)
               else next.delete(key)
               onChange(next)
             }} />
-            <span className="batch-item-name" title={item.title}>{item.title}{item.author && <small title={item.author}>{item.author}</small>}</span>
+            <span className="batch-item-cover" aria-hidden="true">
+              <SourceImage address={item.thumbnail} alternatives={item.thumbnailAlternatives} source={item.url} lazy
+                fallback={() => <Icon name="video" tiny />} />
+            </span>
+            <span className="batch-item-name">
+              <span className="batch-item-title" dir="auto" title={item.title}>{item.title}</span>
+              {(positionLabel || item.author) && <small className="batch-item-byline">
+                {positionLabel && <span className="batch-item-number" title={item.playlistTitle ?? undefined}>{positionLabel}</span>}
+                {item.author && <span className="batch-item-author" dir="auto" title={item.author}>{item.author}</span>}
+              </small>}
+            </span>
             <LiveBadge status={item.liveStatus} />
             {(record || duration !== null || item.viewCount != null || item.likeCount != null || item.commentCount != null || item.license || item.publishedOn || hasMediaFilters || (until !== undefined && until > now)) && <span className="batch-item-meta">
               {record && <span className="batch-item-record">{recordLabels[record.status]}</span>}
