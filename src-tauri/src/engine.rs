@@ -2458,12 +2458,21 @@ fn download_media_arguments(
                         .join("/")
                 };
                 let default = choose(None);
-                match options.active_audio_preference() {
+                let with_sound = match options.active_audio_preference() {
                     Some(preference) => {
                         preference.select(&default, |language| choose(Some(language)))
                     }
                     None => default,
+                };
+                if !options.allows_silent_video() {
+                    return with_sound;
                 }
+                let silent = filters
+                    .iter()
+                    .map(|filter| silent_video_format_options(options, &cap, filter, quality_first))
+                    .collect::<Vec<_>>()
+                    .join("/");
+                format!("{with_sound}/{silent}")
             },
             str::to_owned,
         );
@@ -2567,6 +2576,8 @@ fn video_preference_filters(options: &DownloadOptions) -> Vec<String> {
     filters
 }
 
+const MP4_COPY_VIDEO_FILTER: &str = "[vcodec!~=?'(?i)^(vp0?8x?|theora)([.]|$)']";
+
 fn video_format_options(
     options: &DownloadOptions,
     cap: &str,
@@ -2586,7 +2597,7 @@ fn video_format_options(
         if container == "mp4" && !options.edit_compatible_mp4 {
             // Common VP8 and Theora sources cannot be copied into MP4. Keep the
             // unfiltered choice as a fallback for existing sources and explicit preferences.
-            let copy_candidates = generic("[vcodec!~=?'(?i)^(vp0?8x?|theora)([.]|$)']");
+            let copy_candidates = generic(MP4_COPY_VIDEO_FILTER);
             return format!("{copy_candidates}/{}", generic(""));
         }
         return generic("");
@@ -2600,6 +2611,22 @@ fn video_format_options(
         "{video}{cap}{filters}[ext={container}]+ba[ext={audio_extension}]{language}/b{cap}{filters}[ext={container}]{language}/{}",
         generic(""),
     )
+}
+
+fn silent_video_format_options(
+    options: &DownloadOptions,
+    cap: &str,
+    filters: &str,
+    quality_first: bool,
+) -> String {
+    let video = format!("bv{cap}{filters}");
+    match (quality_first, options.container.as_str()) {
+        (true, "mp4") if !options.edit_compatible_mp4 => {
+            format!("{video}{MP4_COPY_VIDEO_FILTER}/{video}")
+        }
+        (false, container @ ("mp4" | "webm")) => format!("{video}[ext={container}]/{video}"),
+        _ => video,
+    }
 }
 
 fn unavailable_preferred_format(options: &DownloadOptions, message: &str) -> Option<&'static str> {

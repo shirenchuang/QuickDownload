@@ -73,6 +73,15 @@ def smoke_media_files(root: Path, port: int, ffmpeg_program="ffmpeg") -> None:
     for stream, disable in (("video", "-an"), ("audio", "-vn")):
         ffmpeg("-i", "fixture.mp4", disable, "-c", "copy",
                "-f", "hls", "-hls_playlist_type", "vod", "-hls_time", "2", f"{stream}.m3u8")
+    ffmpeg("-i", "fixture.mp4", "-t", "1", "-vf", "scale=1280:720", "-c:v", "libx264",
+           "-preset", "ultrafast", "-c:a", "copy", "-f", "hls", "-hls_playlist_type", "vod", "audible-720.m3u8")
+    (root / "silent-fallback.m3u8").write_text(
+        '#EXTM3U\n#EXT-X-VERSION:3\n'
+        '#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=640x360,CODECS="avc1.64001f"\n'
+        'video.m3u8\n'
+        '#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1280x720,CODECS="avc1.64001f,mp4a.40.2"\n'
+        'audible-720.m3u8\n', encoding="utf-8",
+    )
     ffmpeg("-i", "fixture.mp4", "-frames:v", "1", "cover.jpg")
     ffmpeg("-i", "fixture.mp4", "-vf", "scale=320:180", "-frames:v", "1", "cover-sm.png")
     (root / "master.m3u8").write_text(

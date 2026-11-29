@@ -3393,7 +3393,7 @@ fn effective_recipe(options: &DownloadOptions, item: &MediaItem) -> Result<Value
         Vec::new()
     };
     let video = options.wants_video().then(|| {
-        json!({
+        let mut recipe = json!({
             "container": options.container,
             "editCompatibleMp4": options.edit_compatible_mp4,
             "keepEditingSource": options.keep_editing_source,
@@ -3402,7 +3402,11 @@ fn effective_recipe(options: &DownloadOptions, item: &MediaItem) -> Result<Value
             "clips": options.clip_ranges().into_iter().map(|range| [range.start + 0.0, range.end]).collect::<Vec<_>>(),
             "fastClip": options.has_clips() && options.fast_clip,
             "removeRanges": remove_ranges.into_iter().map(|range| [range.start + 0.0, range.end]).collect::<Vec<_>>(),
-        })
+        });
+        if options.allows_silent_video() {
+            recipe["allowSilentVideo"] = json!(true);
+        }
+        recipe
     });
     let audio = (options.mode == Mode::Audio || options.wants_pack_audio()).then(|| {
         let mut recipe = json!({
