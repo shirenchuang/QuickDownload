@@ -1,11 +1,12 @@
 use crate::{engine_update, queue::Queue};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use std::time::Duration;
+use std::{future::Future, time::Duration};
 use tauri::{AppHandle, State};
 
 const GITHUB_API: &str = "https://api.github.com/repos/shirenchuang/QuickDownload";
 const GITHUB_REPOSITORY: &str = "https://github.com/shirenchuang/QuickDownload";
+const PREVIEW_INSTALLER_CHECKS: usize = 3;
 
 #[derive(Deserialize)]
 struct GithubRelease {
@@ -52,6 +53,8 @@ pub struct AppRelease {
     version: String,
     prerelease: bool,
     newer: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    changes: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     installer: Option<AppInstaller>,
 }
@@ -60,8 +63,10 @@ pub struct AppRelease {
 #[serde(rename_all = "camelCase")]
 struct AppInstaller {
     platform: &'static str,
+    version: String,
     url: String,
     preview_archive: bool,
+    bytes: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -110,14 +115,16 @@ impl InstallerTarget {
         release
             .assets
             .iter()
-            .any(|asset| asset.name == name && asset.state == "uploaded" && asset.size > 0)
-            .then(|| AppInstaller {
+            .find(|asset| asset.name == name && asset.state == "uploaded" && asset.size > 0)
+            .map(|asset| AppInstaller {
                 platform: self.platform(),
+                version: version.to_owned(),
                 url: format!(
                     "{GITHUB_REPOSITORY}/releases/download/{}/{name}",
                     release.tag_name
                 ),
                 preview_archive: false,
+                bytes: asset.size,
             })
     }
 
@@ -126,6 +133,7 @@ impl InstallerTarget {
         artifacts: PreviewArtifacts,
         run: u64,
         commit: &str,
+        version: &str,
     ) -> Option<AppInstaller> {
         let artifact = artifacts.artifacts.into_iter().find(|artifact| {
             !artifact.expired
@@ -138,11 +146,13 @@ impl InstallerTarget {
         })?;
         Some(AppInstaller {
             platform: self.platform(),
+            version: version.to_owned(),
             url: format!(
                 "{GITHUB_REPOSITORY}/actions/runs/{run}/artifacts/{}",
                 artifact.id
             ),
             preview_archive: true,
+            bytes: artifact.size_in_bytes,
         })
     }
 }
@@ -177,29 +187,90 @@ fn version_key(version: &str) -> Option<[u64; 3]> {
     (version == format!("{}.{}.{}", key[0], key[1], key[2])).then_some(key)
 }
 
+fn changes(body: Option<&str>) -> Vec<String> {
+    body.into_iter()
+        .flat_map(str::lines)
+        .map(str::trim)
+        .skip_while(|line| *line != "## 这版改善了什么")
+        .skip(1)
+        .take_while(|line| !line.starts_with('#'))
+        .filter_map(|line| line.strip_prefix("- "))
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .take(5)
+        .map(|line| {
+            let mut characters = line.chars();
+            let mut excerpt: String = characters.by_ref().take(200).collect();
+            if characters.next().is_some() {
+                excerpt.push('…');
+            }
+            excerpt
+        })
+        .collect()
+}
+
 fn select_release(
     releases: Vec<GithubRelease>,
     current: &str,
-) -> Result<(AppRelease, GithubRelease), String> {
+) -> Result<(AppRelease, Vec<GithubRelease>), String> {
     let current = version_key(current).ok_or("无法读取当前应用版本。")?;
-    let (key, release) = releases
+    let mut published = releases
         .into_iter()
         .filter(|release| !release.draft)
         .filter_map(|release| {
             let key = version_key(release.tag_name.strip_prefix('v')?)?;
             Some((key, release))
         })
-        .max_by_key(|(key, _)| *key)
-        .ok_or("GitHub 暂无可比较的已发布版本。")?;
-    Ok((
-        AppRelease {
-            version: release.tag_name[1..].to_owned(),
-            prerelease: release.prerelease,
-            newer: key > current,
-            installer: None,
-        },
-        release,
-    ))
+        .collect::<Vec<_>>();
+    published.sort_unstable_by_key(|(key, _)| std::cmp::Reverse(*key));
+    let (key, latest) = published.first().ok_or("GitHub 暂无可比较的已发布版本。")?;
+    let update = AppRelease {
+        version: latest.tag_name[1..].to_owned(),
+        prerelease: latest.prerelease,
+        newer: *key > current,
+        changes: changes(latest.body.as_deref()),
+        installer: None,
+    };
+    let newer = published
+        .into_iter()
+        .take_while(|(key, _)| *key > current)
+        .map(|(_, release)| release)
+        .collect();
+    Ok((update, newer))
+}
+
+async fn available_installer<F, Lookup>(
+    releases: Vec<GithubRelease>,
+    target: InstallerTarget,
+    mut lookup: Lookup,
+) -> Option<AppInstaller>
+where
+    F: Future<Output = Result<Option<PreviewArtifacts>, String>>,
+    Lookup: FnMut(u64) -> F,
+{
+    let mut remaining = PREVIEW_INSTALLER_CHECKS;
+    for release in releases {
+        let version = &release.tag_name[1..];
+        if let Some(installer) = target.release_asset(&release, version) {
+            return Some(installer);
+        }
+        if let Some(run) = preview_run(&release).filter(|_| remaining > 0) {
+            remaining -= 1;
+            match lookup(run).await {
+                Ok(Some(artifacts)) => {
+                    if let Some(installer) =
+                        target.preview_asset(artifacts, run, &release.target_commitish, version)
+                    {
+                        return Some(installer);
+                    }
+                }
+                Ok(None) => {}
+                // A network error or API rate limit should leave direct release assets usable.
+                Err(_) => remaining = 0,
+            }
+        }
+    }
+    None
 }
 
 async fn github_json<T: DeserializeOwned>(
@@ -207,17 +278,35 @@ async fn github_json<T: DeserializeOwned>(
     path: &str,
     seconds: u64,
     limit: usize,
-) -> Result<T, String> {
-    let response = engine_update::checked_response(
-        client
-            .get(format!("{GITHUB_API}{path}"))
-            .header("Accept", "application/vnd.github+json")
-            .timeout(Duration::from_secs(seconds))
-            .send()
-            .await,
-    )?;
+) -> Result<Option<T>, String> {
+    let response = client
+        .get(format!("{GITHUB_API}{path}"))
+        .header("Accept", "application/vnd.github+json")
+        .timeout(Duration::from_secs(seconds))
+        .send()
+        .await;
+    if response
+        .as_ref()
+        .is_ok_and(|response| response.status() == reqwest::StatusCode::NOT_FOUND)
+    {
+        return Ok(None);
+    }
+    let response = engine_update::checked_response(response)?;
     let body = engine_update::read_body(response, limit).await?;
-    serde_json::from_slice(&body).map_err(|_| "无法读取 GitHub 发布记录。".into())
+    serde_json::from_slice(&body)
+        .map(Some)
+        .map_err(|_| "无法读取 GitHub 发布记录。".into())
+}
+
+async fn lookup_preview(
+    client: &reqwest::Client,
+    run: u64,
+    deadline: tokio::time::Instant,
+) -> Result<Option<PreviewArtifacts>, String> {
+    let path = format!("/actions/runs/{run}/artifacts");
+    tokio::time::timeout_at(deadline, github_json(client, &path, 5, 128 * 1024))
+        .await
+        .map_err(|_| "核对预览安装包超时。")?
 }
 
 #[tauri::command]
@@ -226,24 +315,17 @@ pub async fn check_app_release(
     queue: State<'_, Queue>,
 ) -> Result<AppRelease, String> {
     let client = engine_update::client(&queue.settings().connection)?;
-    let releases = github_json(&client, "/releases?per_page=20", 12, 2 * 1024 * 1024).await?;
-    let (mut update, release) = select_release(releases, &app.package_info().version.to_string())?;
-    if !update.newer {
-        return Ok(update);
-    }
+    let releases = github_json(&client, "/releases?per_page=20", 12, 2 * 1024 * 1024)
+        .await?
+        .ok_or("找不到 QuickDownload 的发布记录。")?;
+    let (mut update, newer) = select_release(releases, &app.package_info().version.to_string())?;
     let Some(target) = InstallerTarget::for_platform(std::env::consts::OS, std::env::consts::ARCH)
     else {
         return Ok(update);
     };
-    update.installer = target.release_asset(&release, &update.version);
-    if update.installer.is_none() {
-        if let Some(run) = preview_run(&release) {
-            let path = format!("/actions/runs/{run}/artifacts");
-            if let Ok(artifacts) = github_json(&client, &path, 5, 128 * 1024).await {
-                update.installer = target.preview_asset(artifacts, run, &release.target_commitish);
-            }
-        }
-    }
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+    update.installer =
+        available_installer(newer, target, |run| lookup_preview(&client, run, deadline)).await;
     Ok(update)
 }
 
@@ -273,6 +355,7 @@ mod tests {
                 version: "0.12.0".into(),
                 prerelease: true,
                 newer: true,
+                changes: vec![],
                 installer: None,
             }
         );
@@ -308,6 +391,8 @@ mod tests {
                 format!("{GITHUB_REPOSITORY}/releases/download/v0.12.0/{filename}")
             );
             assert!(!installer.preview_archive);
+            assert_eq!(installer.version, "0.12.0");
+            assert_eq!(installer.bytes, 100);
         }
         let target = InstallerTarget::WindowsX64;
         assert!(target.release_asset(&release, "0.13.0").is_none());
@@ -340,24 +425,113 @@ mod tests {
         ]});
         let mut artifacts: PreviewArtifacts = serde_json::from_value(payload).unwrap();
         let intel = artifacts.artifacts.pop().unwrap();
-        assert!(platform.preview_asset(artifacts, run, COMMIT).is_none());
+        assert!(platform
+            .preview_asset(artifacts, run, COMMIT, "0.192.14")
+            .is_none());
         assert_eq!(
             platform.preview_asset(
                 PreviewArtifacts {
                     artifacts: vec![intel]
                 },
                 run,
-                COMMIT
+                COMMIT,
+                "0.192.14"
             ),
             Some(AppInstaller {
                 platform: "Intel Mac",
+                version: "0.192.14".into(),
                 url: format!("{GITHUB_REPOSITORY}/actions/runs/{run}/artifacts/15"),
                 preview_archive: true,
+                bytes: 100,
             })
         );
         release.body = Some(format!(
             "[三平台验证记录]({GITHUB_REPOSITORY}.example/actions/runs/{run})"
         ));
         assert_eq!(preview_run(&release), None);
+    }
+
+    const COMMIT: &str = "1ed2e871c66990e85d77867c1623b9e0588fc6d7";
+
+    fn preview_release(patch: u64, run: u64) -> GithubRelease {
+        serde_json::from_value(serde_json::json!({
+            "tag_name": format!("v0.192.{patch}"), "draft": false, "prerelease": true,
+            "target_commitish": COMMIT,
+            "body": format!("## 这版改善了什么\n\n- 修复下载。\n\n## 下载试用\n- [安装包](example)\n[三平台验证记录]({GITHUB_REPOSITORY}/actions/runs/{run})")
+        })).unwrap()
+    }
+
+    #[tokio::test]
+    async fn checks_next_newer_preview_when_latest_installer_is_missing() {
+        let (update, candidates) = select_release(
+            vec![
+                preview_release(29, 9),
+                preview_release(31, 1),
+                preview_release(30, 2),
+            ],
+            "0.192.29",
+        )
+        .unwrap();
+        assert_eq!(update.version, "0.192.31");
+        assert_eq!(update.changes, ["修复下载。"]);
+        let mut calls = vec![];
+        let installer = available_installer(candidates, InstallerTarget::WindowsX64, |run| {
+            calls.push(run);
+            let artifacts = (run == 2).then_some(PreviewArtifacts {
+                artifacts: vec![PreviewArtifact {
+                    id: 42,
+                    name: "QuickDownload-windows-x64".into(),
+                    expired: false,
+                    size_in_bytes: 256,
+                    workflow_run: Some(ArtifactRun {
+                        id: run,
+                        head_sha: COMMIT.to_owned(),
+                    }),
+                }],
+            });
+            std::future::ready(Ok(artifacts))
+        })
+        .await
+        .unwrap();
+        assert_eq!(calls, [1, 2]);
+        assert_eq!(installer.version, "0.192.30");
+        assert!(installer.url.ends_with("/actions/runs/2/artifacts/42"));
+    }
+
+    #[tokio::test]
+    async fn continues_to_direct_assets_after_preview_errors_or_the_lookup_limit() {
+        for error in [false, true] {
+            let mut releases = (31..=35)
+                .map(|patch| preview_release(patch, patch))
+                .collect::<Vec<_>>();
+            let mut stable = preview_release(30, 9);
+            stable.prerelease = false;
+            stable.assets.push(ReleaseAsset {
+                name: "QuickDownload-0.192.30-macOS-arm64.dmg".into(),
+                state: "uploaded".into(),
+                size: 1024,
+            });
+            releases.push(stable);
+            let (_, candidates) = select_release(releases, "0.192.29").unwrap();
+            let mut calls = vec![];
+            let installer = available_installer(candidates, InstallerTarget::AppleSilicon, |run| {
+                calls.push(run);
+                std::future::ready(if error {
+                    Err("transient error".to_owned())
+                } else {
+                    Ok(None)
+                })
+            })
+            .await
+            .unwrap();
+            assert_eq!(
+                calls.len(),
+                if error { 1 } else { PREVIEW_INSTALLER_CHECKS }
+            );
+            assert_eq!(installer.version, "0.192.30");
+            assert!(!installer.preview_archive);
+        }
+        let (_, current) = select_release(vec![preview_release(30, 9)], "0.192.30").unwrap();
+        assert!(current.is_empty());
     }
 }

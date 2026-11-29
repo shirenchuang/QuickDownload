@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { getVersion } from '@tauri-apps/api/app'
 import { api, message } from './api'
 import type { AppRelease } from './api'
+import { formatSize } from './size-limits'
 import { Icon } from './ui'
 
 const releasesPage = 'https://github.com/shirenchuang/QuickDownload/releases'
@@ -44,6 +45,7 @@ export function AppVersionSettings() {
   }
 
   const installer = release?.installer
+  const fallback = installer && installer.version !== release?.version
   return <section className="tool-panel" aria-labelledby="app-version-heading">
     <div className="tool-heading">
       <h2 id="app-version-heading">QuickDownload {version || '版本'}</h2>
@@ -58,15 +60,24 @@ export function AppVersionSettings() {
       ? `发现${release.prerelease ? '预览版' : '新版本'} ${release.version}`
       : '当前版本没有可用更新。'}</p>}
     {release?.newer && <div className="app-update-download">
+      {(!installer || fallback) && <p className="field-hint" role="status">
+        {release.version} 暂未确认这台电脑可用的安装包。
+        {fallback && ` 可先获取 ${installer.version}。`}
+      </p>}
       <div className="app-update-actions">
         {installer && <button className="primary-button" type="button"
           onClick={() => void open(installer.url)}>
-          <Icon name="tray" />{installer.previewArchive ? '获取' : '下载'} {installer.platform} 安装包
+          <Icon name="tray" />{installer.previewArchive ? '获取' : '下载'} {installer.platform} 安装包{fallback && ` ${installer.version}`}
         </button>}
         <button className="secondary-button" type="button"
           onClick={() => void open(`${releasesPage}/tag/v${release.version}`)}>打开 {release.version} 发布页</button>
       </div>
-      {installer?.previewArchive && <p className="field-hint">在浏览器登录 GitHub，下载 ZIP 后解压安装。</p>}
+      {installer && <p className="field-hint">{installer.previewArchive ? `ZIP · ${formatSize(installer.bytes)}。在浏览器登录 GitHub，下载后解压安装。` :
+        `安装包 · ${formatSize(installer.bytes)}`}</p>}
+      {Boolean(release.changes?.length) && <details className="app-update-changes">
+        <summary>{release.version} 有哪些改动</summary>
+        <ul>{release.changes?.map((change, index) => <li key={index}>{change}</li>)}</ul>
+      </details>}
     </div>}
     {error && <p className="dialog-error" role="alert">{error}</p>}
   </section>
