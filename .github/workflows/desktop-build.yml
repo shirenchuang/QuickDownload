@@ -7,13 +7,17 @@ on:
         description: Preview run ID to retest an existing Windows installer
         type: string
         default: ''
+      windows_upgrade_from_run:
+        description: Optional older preview run ID to test an in-place Windows upgrade
+        type: string
+        default: ''
 
 permissions:
   contents: read
 
 jobs:
   build:
-    if: inputs.windows_smoke_run == ''
+    if: inputs.windows_smoke_run == '' && inputs.windows_upgrade_from_run == ''
     name: ${{ matrix.platform }}
     strategy:
       fail-fast: false
@@ -179,7 +183,7 @@ jobs:
 
   installed-windows:
     name: Download with an installed copy on Windows
-    if: inputs.windows_smoke_run != ''
+    if: inputs.windows_smoke_run != '' || inputs.windows_upgrade_from_run != ''
     runs-on: windows-2025
     timeout-minutes: 10
     permissions:
@@ -192,13 +196,17 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - name: Validate the build run ID
+      - name: Validate the build run IDs
         env:
           BUILD_RUN_ID: ${{ inputs.windows_smoke_run }}
+          PREVIOUS_RUN_ID: ${{ inputs.windows_upgrade_from_run }}
         shell: pwsh
         run: |
           if ($env:BUILD_RUN_ID -notmatch '^[1-9][0-9]+$') {
-            throw 'Enter a numeric preview run ID.'
+            throw 'Enter the numeric run ID of the preview to test.'
+          }
+          if ($env:PREVIOUS_RUN_ID -and $env:PREVIOUS_RUN_ID -notmatch '^[1-9][0-9]+$') {
+            throw 'Enter a numeric baseline preview run ID.'
           }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -206,10 +214,25 @@ jobs:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.windows_smoke_run }}
           path: ${{ runner.temp }}/windows-installer
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.windows_upgrade_from_run != ''
+        with:
+          name: QuickDownload-windows-x64
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.windows_upgrade_from_run }}
+          path: ${{ runner.temp }}/windows-baseline
       - name: Install and test the Windows application
+        env:
+          PREVIOUS_RUN_ID: ${{ inputs.windows_upgrade_from_run }}
         shell: pwsh
         run: |
           $installers = @(Get-ChildItem -Path "$env:RUNNER_TEMP/windows-installer" -Filter 'QuickDownload_*_x64-setup.exe' -File)
           if ($installers.Count -ne 1) { throw 'Expected one Windows x64 installer.' }
-          powershell.exe -NoProfile -Sta -File .\scripts\verify-installed-windows.ps1 -InstallerPath $installers[0].FullName
+          $arguments = @('-InstallerPath', $installers[0].FullName)
+          if ($env:PREVIOUS_RUN_ID) {
+            $baseline = @(Get-ChildItem -Path "$env:RUNNER_TEMP/windows-baseline" -Filter 'QuickDownload_*_x64-setup.exe' -File)
+            if ($baseline.Count -ne 1) { throw 'Expected one baseline Windows x64 installer.' }
+            $arguments += @('-PreviousInstallerPath', $baseline[0].FullName)
+          }
+          powershell.exe -NoProfile -Sta -File .\scripts\verify-installed-windows.ps1 @arguments
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
