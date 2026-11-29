@@ -129,8 +129,12 @@ try {
     Invoke-Button $applicationProcess '历史记录'
     $null = Wait-Control $applicationProcess '查看文件 fixture' ([System.Windows.Automation.ControlType]::Button)
     if ($InstallUpgrade) {
+        Write-Host 'The upgraded application shows the original download in history.'
         Invoke-Button $applicationProcess '下载队列'
         Download-TestMedia $applicationProcess "http://127.0.0.1:${FixturePort}/plan-720.mp4" 'plan-720'
+        Write-Host 'The upgraded application shows the second download in history.'
+        $historySearch = Wait-Control $applicationProcess '搜索历史记录' ([System.Windows.Automation.ControlType]::Edit)
+        $historySearch.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('fixture')
         $null = Wait-Control $applicationProcess '查看文件 fixture' ([System.Windows.Automation.ControlType]::Button)
         $added = @(Get-PublishedMp4s | Where-Object FullName -ne $originalFile)
         if ($added.Count -ne 1) {
