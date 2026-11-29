@@ -130,11 +130,11 @@ struct PlannedFile {
     processing: Vec<Step>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct PlannedTrack {
-    id: String,
-    kind: &'static str,
+pub(crate) struct PlannedTrack {
+    pub(crate) id: String,
+    pub(crate) kind: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     language: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -275,6 +275,36 @@ impl SourceTrack {
             audio_channels: self.audio_channels(),
         }
     }
+}
+
+pub(crate) fn describe_saved_track(document: &serde_json::Value) -> Option<PlannedTrack> {
+    let label = |key: &str| {
+        document[key]
+            .as_str()
+            .filter(|value| !value.contains("://"))
+            .map(str::to_owned)
+    };
+    let number = |key: &str| document[key].as_number().cloned();
+    let id = document["format_id"].as_str()?.trim();
+    if id.is_empty() || id.len() > 512 || id.contains("://") || id.chars().any(char::is_control) {
+        return None;
+    }
+    let track = SourceTrack {
+        format_id: None,
+        filesize: None,
+        filesize_approx: None,
+        vcodec: label("vcodec"),
+        acodec: label("acodec"),
+        width: number("width"),
+        height: number("height"),
+        fps: document["fps"].as_f64(),
+        dynamic_range: label("dynamic_range"),
+        protocol: label("protocol"),
+        language: label("language"),
+        format_note: label("format_note"),
+        audio_channels: number("audio_channels"),
+    };
+    Some(track.description(id))
 }
 
 fn known_codec(codec: Option<&str>) -> bool {

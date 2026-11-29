@@ -1,4 +1,6 @@
-import type { PlannedVideoAudio, SimulatedPlanRow } from './api'
+import type { PlannedVideoAudio, SourceTrackDescription } from './api'
+import { audioChannelLabel } from './audio-preference'
+import { fpsLabel } from './video-picture'
 
 export const planFormatCheckLabels = {
   selected: '所选轨道已通过试读',
@@ -21,6 +23,18 @@ export function videoAudioSummary(states?: PlannedVideoAudio[]) {
   return states.includes('unknown') ? '部分成品的音轨待确认' : '预计各成品均含音轨'
 }
 
-export function trackDimensions(track: NonNullable<SimulatedPlanRow['tracks']>[number]) {
+export function trackDimensions(track: SourceTrackDescription) {
   return track.height ? (track.width ? `${track.width}×${track.height}` : `${track.height} 像素高`) : undefined
+}
+
+const sourceTrackLabel: Record<SourceTrackDescription['kind'], string> = {
+  video: '视频分轨',
+  audio: '音轨',
+  muxed: '自带声音',
+  unknown: '轨道信息未知',
+}
+
+export function trackDescription(track: SourceTrackDescription) {
+  return [sourceTrackLabel[track.kind], trackDimensions(track), track.dynamicRange, fpsLabel(track.fps), track.videoCodec,
+    track.audioCodec, track.audioChannels && audioChannelLabel(track.audioChannels), track.note, track.language, track.id].filter(Boolean).join(' · ')
 }

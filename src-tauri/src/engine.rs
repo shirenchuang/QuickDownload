@@ -45,6 +45,7 @@ mod douyin;
 pub(crate) mod extractor_catalog;
 mod hls_sections;
 mod simulation;
+pub(crate) use simulation::{describe_saved_track, PlannedTrack as SourceTrackDescription};
 mod transfer_progress;
 mod video_quality;
 pub(crate) mod wechat_channels;
