@@ -12,6 +12,7 @@
 .batch-workbook-links li { display: flex; align-items: baseline; gap: 8px; padding: 3px 0; min-width: 0; }
 .batch-workbook-links small { flex: none; color: var(--muted); font-size: 10px; }
 .batch-workbook-links span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11px var(--mono-font); }
+.batch-workbook-links strong { display: block; overflow: hidden; text-overflow: ellipsis; font: 600 12px var(--body-font); }
 .batch-workbook-range { margin-top: 8px; }
 .batch-workbook-range summary { cursor: pointer; font-size: 12px; color: var(--accent); }
 .batch-workbook-range .batch-workbook-fields { margin: 7px 0; }

@@ -64,6 +64,7 @@ export function BatchWorkbookPicker({ initial, existing, disabled, onBusyChange,
     onAdd({
       fileName: `${preview.fileName} · ${preview.sheets[preview.sheet]} · ${column}`,
       urls: selection.links.map(link => link.url),
+      titles: Object.fromEntries(selection.links.flatMap(link => link.title ? [[link.url, link.title]] : [])),
       duplicates: selection.duplicates,
       invalid: selection.invalid,
       ignored: selection.ignored,
@@ -101,7 +102,8 @@ export function BatchWorkbookPicker({ initial, existing, disabled, onBusyChange,
       </p>
       {selection.links.length > 0 && <ol className="batch-workbook-links" aria-label="链接示例">
         {selection.links.slice(0, 3).map(link => <li key={link.row + ':' + link.url}>
-          <small>第 {link.row} 行</small><span title={link.url}>{link.url}</span>
+          <small>第 {link.row} 行</small>
+          <span title={link.url}>{link.title && <strong>{link.title}</strong>}{link.url}</span>
         </li>)}
       </ol>}
       <details className="batch-workbook-range" open={tooMany || undefined}>
@@ -119,7 +121,7 @@ export function BatchWorkbookPicker({ initial, existing, disabled, onBusyChange,
         </div>
         <button className="secondary-button" type="button" onClick={changeRange} disabled={!changedRange}>核对行范围</button>
       </details>
-      {tooMany && <p className="field-hint">当前批次还能加入 {remaining} 条。可缩小行范围，分批加入。</p>}
+      {tooMany && <p className="field-hint">当前列表还能加入 {remaining} 条。可限定行范围后加入。</p>}
       {tooMany && prefix && <button className="media-link-button" type="button" disabled={changedRange}
         onClick={() => void read(preview.sheet, selection.index, selection.firstRow ?? undefined, prefix.row)}>
         预览前 {Math.min(fresh.length, remaining)} 条新链接

@@ -10,7 +10,7 @@ use url::Url;
 
 const MAX_URL_BYTES: usize = 8 * 1024;
 const MAX_REQUEST_BYTES: usize = 96 * 1024;
-const CAPACITY: usize = 2_000;
+pub(crate) const CAPACITY: usize = 2_000;
 const INSERT_LINK: &str = "INSERT INTO external_links (url, received_at, title) VALUES (?1, unixepoch(), ?2) ON CONFLICT(url) DO NOTHING";
 
 #[derive(Deserialize)]

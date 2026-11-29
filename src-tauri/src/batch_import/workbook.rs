@@ -1,10 +1,12 @@
-use super::{file_name, ignored_text, is_link_heading, read_file_bytes, remote_url};
-use crate::{engine::INPUT_LIMIT, portable_file::check_size};
+use super::{
+    file_name, http_prefix, ignored_text, is_link_heading, link_title, read_file_bytes, remote_url,
+};
+use crate::{external_links::CAPACITY as INBOX_CAPACITY, portable_file::check_size};
 use calamine::{DataType, Reader, SheetType, SheetVisible, Xlsx, XlsxFormulaMetadata};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{hash_map::Entry, BTreeMap, HashMap},
     io::Cursor,
     path::Path,
     sync::{Arc, LazyLock, Mutex},
@@ -20,8 +22,10 @@ const MAX_LINK_BYTES: usize = 16_384;
 const READ_ERROR: &str = "无法读取 Excel 工作簿。请确认文件可打开，或另存为 .xlsx 后重试。";
 
 static HYPERLINK_FORMULA: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?i)^\s*=?\s*(?:_xlfn\.)?HYPERLINK\s*\(\s*"((?:[^"]|"")*)"\s*[,;)]"#)
-        .expect("fixed HYPERLINK formula pattern")
+    Regex::new(
+        r#"(?i)^\s*=?\s*(?:_xlfn\.)?HYPERLINK\s*\(\s*"((?:[^"]|"")*)"\s*(?:\)|[,;](?:\s*"((?:[^"]|"")*)"\s*\)\s*$)?)"#,
+    )
+    .expect("fixed HYPERLINK formula pattern")
 });
 
 #[derive(Clone, Default)]
@@ -45,9 +49,14 @@ struct SheetColumn {
 }
 
 enum Cell {
-    Link(String),
+    Link(LinkTarget),
     Invalid,
     Ignored,
+}
+
+struct LinkTarget {
+    url: String,
+    title: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -99,6 +108,8 @@ struct ColumnPreview {
 struct WorkbookLink {
     row: u32,
     url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title: Option<String>,
 }
 
 impl WorkbookImports {
@@ -237,21 +248,21 @@ impl Workbook {
                 })
                 .collect(),
             selection: selected.map(|(index, column)| column.preview(index, first_row, last_row)),
-            limit: INPUT_LIMIT,
+            limit: INBOX_CAPACITY,
         })
     }
 }
 
 impl SheetColumn {
-    fn add(&mut self, row: u32, text: Option<&str>, target: Option<&str>) {
+    fn add(&mut self, row: u32, text: Option<&str>, target: Option<LinkTarget>) {
         let base = text.map(str::trim).filter(|text| !text.is_empty());
-        let field = target.map(str::trim).or(base);
+        let field = target.as_ref().map(|target| target.url.trim()).or(base);
         let parsed = field
             .filter(|text| text.len() <= MAX_LINK_BYTES)
             .and_then(remote_url);
         if target.is_none() && parsed.is_none() {
             if let Some(text) = base
-                .filter(|text| !super::http_prefix(text) && !ignored_text(text))
+                .filter(|text| !http_prefix(text) && !ignored_text(text))
                 .and_then(|text| crate::engine::format_label(text, 100))
             {
                 if self.heading.as_ref().is_none_or(|(prev_row, prev)| {
@@ -265,7 +276,16 @@ impl SheetColumn {
         let cell = match parsed {
             Some(url) => {
                 self.total_links += 1;
-                Cell::Link(url)
+                let display_title = |value: &str| {
+                    (!http_prefix(value.trim()))
+                        .then(|| link_title(value))
+                        .flatten()
+                };
+                let title = target.and_then(|target| {
+                    base.and_then(display_title)
+                        .or_else(|| target.title.as_deref().and_then(display_title))
+                });
+                Cell::Link(LinkTarget { url, title })
             }
             None if field.is_none_or(ignored_text) => Cell::Ignored,
             None => Cell::Invalid,
@@ -274,7 +294,7 @@ impl SheetColumn {
     }
 
     fn preview(&self, index: u32, first_row: Option<u32>, last_row: Option<u32>) -> ColumnPreview {
-        let mut seen = HashSet::new();
+        let mut seen = HashMap::<&str, Option<usize>>::new();
         let mut result = ColumnPreview {
             index,
             links: Vec::new(),
@@ -294,16 +314,31 @@ impl SheetColumn {
                 continue;
             }
             match cell {
-                Cell::Link(url) if seen.insert(url.as_str()) => {
-                    result.valid_count += 1;
-                    if result.links.len() < INPUT_LIMIT {
-                        result.links.push(WorkbookLink {
-                            row: *row,
-                            url: url.clone(),
-                        });
+                Cell::Link(link) => match seen.entry(link.url.as_str()) {
+                    Entry::Vacant(entry) => {
+                        result.valid_count += 1;
+                        let index =
+                            (result.links.len() < INBOX_CAPACITY).then_some(result.links.len());
+                        entry.insert(index);
+                        if index.is_some() {
+                            result.links.push(WorkbookLink {
+                                row: *row,
+                                url: link.url.clone(),
+                                title: link.title.clone(),
+                            });
+                        }
                     }
-                }
-                Cell::Link(_) => result.duplicates += 1,
+                    Entry::Occupied(entry) => {
+                        result.duplicates += 1;
+                        if let Some(previous) =
+                            entry.get().and_then(|index| result.links.get_mut(index))
+                        {
+                            if previous.title.is_none() {
+                                previous.title.clone_from(&link.title);
+                            }
+                        }
+                    }
+                },
                 Cell::Invalid => result.invalid += 1,
                 Cell::Ignored => result.ignored += 1,
             }
@@ -319,7 +354,10 @@ fn read_sheet(book: &mut Xlsx<Cursor<Vec<u8>>>, name: &str) -> Result<SheetColum
         .map_err(|_| READ_ERROR)?
     {
         if let Some(target) = hyperlink.target {
-            targets.entry(hyperlink.range.start).or_insert(target);
+            targets.entry(hyperlink.range.start).or_insert(LinkTarget {
+                url: target,
+                title: hyperlink.displayed_text,
+            });
         }
     }
     let mut reader = book.worksheet_cells_reader(name).map_err(|_| READ_ERROR)?;
@@ -341,11 +379,10 @@ fn read_sheet(book: &mut Xlsx<Cursor<Vec<u8>>>, name: &str) -> Result<SheetColum
             .remove(&record.pos)
             .or_else(|| literal_hyperlink(record.formula.as_ref()));
         if !record.value.is_empty() || target.is_some() {
-            columns.entry(index).or_default().add(
-                row + 1,
-                record.value.get_string(),
-                target.as_deref(),
-            );
+            columns
+                .entry(index)
+                .or_default()
+                .add(row + 1, record.value.get_string(), target);
         }
     }
     if count + targets.len() > MAX_CELLS {
@@ -358,7 +395,7 @@ fn read_sheet(book: &mut Xlsx<Cursor<Vec<u8>>>, name: &str) -> Result<SheetColum
         columns
             .entry(index)
             .or_default()
-            .add(row + 1, None, Some(&target));
+            .add(row + 1, None, Some(target));
     }
     columns.retain(|_, column| {
         column.entries.sort_by_key(|(row, _)| *row);
@@ -380,17 +417,23 @@ fn read_sheet(book: &mut Xlsx<Cursor<Vec<u8>>>, name: &str) -> Result<SheetColum
     Ok(columns)
 }
 
-fn literal_hyperlink(formula: Option<&XlsxFormulaMetadata>) -> Option<String> {
+fn literal_hyperlink(formula: Option<&XlsxFormulaMetadata>) -> Option<LinkTarget> {
     let formula = match formula? {
         XlsxFormulaMetadata::Normal { formula } | XlsxFormulaMetadata::Shared { formula, .. } => {
             formula
         }
         _ => return None,
     };
-    HYPERLINK_FORMULA
-        .captures(formula)?
-        .get(1)
-        .map(|url| url.as_str().replace("\"\"", "\""))
+    let arguments = HYPERLINK_FORMULA.captures(formula)?;
+    let read = |index| {
+        arguments
+            .get(index)
+            .map(|value| value.as_str().replace("\"\"", "\""))
+    };
+    Some(LinkTarget {
+        url: read(1)?,
+        title: read(2),
+    })
 }
 
 fn column_letter(mut index: u32) -> String {
@@ -423,7 +466,7 @@ mod tests {
         data.push_str(r#"<row r="2"><c r="A2" t="inlineStr"><is><t>https://other.test/cover</t></is></c><c r="B2" t="s"><v>1</v></c></row>
             <row r="3"><c r="B3" t="inlineStr"><is><t>打开课程</t></is></c></row>
             <row r="4"><c r="B4" t="str"><f>HYPERLINK("https://example.test/three","第三课")</f><v>第三课</v></c></row>
-            <row r="5"><c r="B5" t="s"><v>1</v></c></row>
+            <row r="5"><c r="B5" t="str"><f>HYPERLINK("https://example.test/one?auth=a&amp;b=2";"第一课 ""示范""")</f></c></row>
             <row r="6"><c r="B6" t="inlineStr"><is><t>https://not-the-target.test/private</t></is></c></row>
             <row r="7"><c r="B7" t="inlineStr"><is><t>https://</t></is></c></row>
             <row r="8"><c r="B8" t="str"><f>HYPERLINK("https://example.test/"&amp;D8,"打开")</f><v>打开</v></c></row>"#);
@@ -467,7 +510,7 @@ mod tests {
             (
                 "xl/worksheets/sheet2.xml",
                 format!(
-                    r#"<worksheet xmlns="{SHEET}" xmlns:r="{RELS}"><dimension ref="A1:XFD1048576"/><sheetData>{data}</sheetData><hyperlinks><hyperlink ref="B3" r:id="rId1"/><hyperlink ref="B6" r:id="rId2"/><hyperlink ref="B2000" r:id="rId3"/></hyperlinks></worksheet>"#
+                    r#"<worksheet xmlns="{SHEET}" xmlns:r="{RELS}"><dimension ref="A1:XFD1048576"/><sheetData>{data}</sheetData><hyperlinks><hyperlink ref="B3" r:id="rId1"/><hyperlink ref="B6" r:id="rId2"/><hyperlink ref="B2000" r:id="rId3" display="锚点课程"/></hyperlinks></worksheet>"#
                 ),
             ),
             (
@@ -524,6 +567,19 @@ mod tests {
                 (2000, "https://example.test/anchor"),
             ]
         );
+        assert_eq!(
+            selection
+                .links
+                .iter()
+                .map(|entry| entry.title.as_deref())
+                .collect::<Vec<_>>(),
+            [
+                Some("第一课 \"示范\""),
+                Some("打开课程"),
+                Some("第三课"),
+                Some("锚点课程"),
+            ]
+        );
         let query = |sheet, column, first_row, last_row| WorkbookRequest {
             import_id: preview.import_id.clone(),
             sheet,
@@ -563,9 +619,26 @@ mod tests {
         fixture(&path, 120);
         let state = WorkbookImports::default();
         let preview = state.open(&path).unwrap();
+        assert_eq!(preview.limit, INBOX_CAPACITY);
         let selection = preview.selection.unwrap();
         assert_eq!(selection.valid_count, 124);
-        assert_eq!(selection.links.len(), INPUT_LIMIT);
+        assert_eq!(selection.links.len(), 124);
+        let inbox =
+            crate::external_links::Inbox::open(&directory.path().join("inbox.sqlite")).unwrap();
+        let rows = serde_json::to_value(&selection.links).unwrap();
+        let incoming = serde_json::from_value(rows).unwrap();
+        let receipt = inbox.store_batch(incoming).unwrap();
+        assert_eq!(serde_json::to_value(receipt).unwrap()["added"], 124);
+        let saved = serde_json::to_value(inbox.links().unwrap()).unwrap();
+        assert_eq!(saved[0]["title"], "第一课 \"示范\"");
+        assert_eq!(saved[123]["title"], "锚点课程");
+        assert_eq!(saved[123]["url"], "https://example.test/anchor");
+
+        fixture(&path, INBOX_CAPACITY + 50);
+        let preview = state.open(&path).unwrap();
+        let selection = preview.selection.unwrap();
+        assert!(selection.valid_count > INBOX_CAPACITY);
+        assert_eq!(selection.links.len(), INBOX_CAPACITY);
         let last_row = selection.links.last().unwrap().row;
         let first_page = state
             .inspect(WorkbookRequest {
@@ -578,7 +651,7 @@ mod tests {
             .unwrap()
             .selection
             .unwrap();
-        assert_eq!(first_page.valid_count, INPUT_LIMIT);
+        assert_eq!(first_page.valid_count, INBOX_CAPACITY);
         std::fs::write(&path, "不是工作簿").unwrap();
         assert!(state.open(&path).is_err());
         File::create(&path).unwrap().set_len(MAX_BYTES + 1).unwrap();

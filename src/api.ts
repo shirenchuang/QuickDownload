@@ -306,7 +306,7 @@ export type WorkbookPreview = {
   sheet: number
   columns: { index: number; letter: string; heading: string | null; totalLinks: number }[]
   selection: {
-    index: number; links: { row: number; url: string }[]; validCount: number
+    index: number; links: { row: number; url: string; title?: string }[]; validCount: number
     duplicates: number; invalid: number; ignored: number; maxRow: number
     firstRow: number | null; lastRow: number | null
   } | null
