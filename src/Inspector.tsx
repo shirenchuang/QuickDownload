@@ -54,7 +54,10 @@ import { isVideoCodec, normalizedVideoCodecPreference, videoCodecLabels } from '
 import { dynamicRangeLabels, frameRateDraft, isDynamicRange, normalizedVideoPicturePreference, parseFrameRateDraft, videoPictureLabel } from './video-picture'
 import { folderGroupingLabel } from './FolderOrganization'
 import { formatSortPresets } from './format-sort'
-import { isLiveCandidate, isValidLiveLimit } from './live-recording'
+import {
+  defaultLiveCheckInterval, isLiveCandidate, isValidLiveCheckInterval, isValidLiveLimit,
+  maxLiveCheckInterval, mayWaitForLiveStart, minLiveCheckInterval,
+} from './live-recording'
 import { SourceCoverPicker } from './SourceCoverPicker'
 import { SourceDetailsCheck } from './SourceDetailsCheck'
 import type { LabeledQualityChoice } from './SourceDetailsCheck'
@@ -216,6 +219,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
   restoredDraft, onDraftChange, onDraftSubmitted, onVideoPassword, onOpenLibraryTask, libraryTasks }: PreparedProps) {
   const durationHintId = useId()
   const downloadChoiceId = useId()
+  const liveCheckHintId = useId()
   const [moreSettingsOpen, setMoreSettingsOpen] = useState(Boolean(recovery || (planEdit && !planEdit.fromHistory)))
   const startingOptions = planEdit?.draft.options ?? recovery?.options ?? restoredDraft?.options ?? initialPreset?.options
   const startingPreferences = planEdit?.draft.preferences
@@ -232,7 +236,9 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
   const [transcriptionBusy, setTranscriptionBusy] = useState(false)
   const [options, setOptions] = useState<DownloadOptions>(() => startingOptions
     ? { ...defaultOptions, ...startingOptions }
-    : { ...defaultOptions, mode: items.length === 1 && knownAudioOnly(items[0]) ? 'audio' : 'video', ...initialQuality(items) })
+    : { ...defaultOptions, mode: items.length === 1 && knownAudioOnly(items[0]) ? 'audio' : 'video', ...initialQuality(items),
+        advanced: items.length === 1 && items[0].liveStatus === 'is_upcoming'
+          ? { ...advancedDefaults, waitForVideo: defaultLiveCheckInterval } : defaultOptions.advanced })
   const [activePreset, setActivePreset] = useState(() => recovery ? '' : initialPreset?.id ?? '')
   const [unchecked, setUnchecked] = useState<ReadonlySet<string>>(() => new Set(planEdit?.unchecked ?? restoredDraft?.unchecked))
   const [batchMediaFilters, setBatchMediaFilters] = useState(emptyMediaFilters)
@@ -464,6 +470,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
   const canRecordLive = (choosingVideo || options.mode === 'audio') && !hasClip
   const hasKnownLive = selected.some(isLiveCandidate)
   const allCandidatesLive = candidates.length > 0 && candidates.every(isLiveCandidate)
+  const hasUpcoming = candidates.some(item => item.liveStatus === 'is_upcoming')
   const recordLive = canRecordLive && options.recordLive === true
   const target = useMemo<AdvancedTarget>(() => choosingVideo ? {
     kind: 'video', container: options.container, subtitleFormat: options.subtitleFormat, clipping: hasClip,
@@ -487,7 +494,12 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
     !recordLive && !hlsSections.length && !selectedHlsInBatch && !advanced?.chapterFilter &&
     !advanced?.splitChapters && !advanced?.removeChapters && !advanced?.sponsorRemove.length &&
     !advanced?.liveFromStart && advanced?.waitForVideo == null ? target.kind : 'sidecars'
-  const canLimitRecording = canRecordLive && (allCandidatesLive || recordLive || advanced?.waitForVideo != null)
+  const liveCheckInterval = advanced?.waitForVideo ?? null
+  const waitingForLive = liveCheckInterval !== null
+  const liveCheckError = waitingForLive && !isValidLiveCheckInterval(liveCheckInterval)
+    ? `开播检查间隔须为 ${minLiveCheckInterval} 到 ${maxLiveCheckInterval} 秒的整数。` : null
+  const manuallyRecording = recordLive || (waitingForLive && candidates.length > 0 && candidates.every(mayWaitForLiveStart))
+  const canLimitRecording = canRecordLive && (allCandidatesLive || (!hasKnownLive && manuallyRecording))
   const requestedLiveLimit = canLimitRecording && recordingDuration.trim() ? parseClipTime(recordingDuration) : undefined
   const liveLimitSeconds = isValidLiveLimit(requestedLiveLimit) ? requestedLiveLimit : undefined
   const editingVideo = editCompatibleMp4 || options.container === 'mov'
@@ -588,11 +600,11 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
     canRunAutomatic &&
     (!choosingVideo || (!videoSummary.audioOnly && (!needsSilentFallback || allowSilentVideo))) &&
     !packIsEmpty && !exceedsQualityCap && validTransfer && validFilename && validSizeLimits && validSelection && validMediaTags && !subtitleClipError && !removalError && !pictureError &&
-    !selectedHlsInBatch && !hlsUnavailable && hlsConflicts.length === 0 && (!batchMerge || !batchMergeUnavailable) && !invalidBatchSuccess && !liveLimitError &&
+    !selectedHlsInBatch && !hlsUnavailable && hlsConflicts.length === 0 && (!batchMerge || !batchMergeUnavailable) && !invalidBatchSuccess && !liveLimitError && !liveCheckError &&
     (!needsHlsRange || confirmedHlsRange)
 
   useEffect(() => {
-    if (validClip && validTransfer && validFilename && validSizeLimits && validSelection && validMediaTags && !subtitleClipError && !removalError && !pictureError && !liveLimitError) onOptionsChange?.({ ...options, advanced, includeSubtitles, packSubtitles, transcribeFallback, packAudio, hlsSections: undefined, audioPreference: mediaAudioPreference,
+    if (validClip && validTransfer && validFilename && validSizeLimits && validSelection && validMediaTags && !subtitleClipError && !removalError && !pictureError && !liveLimitError && !liveCheckError) onOptionsChange?.({ ...options, advanced, includeSubtitles, packSubtitles, transcribeFallback, packAudio, hlsSections: undefined, audioPreference: mediaAudioPreference,
       allowSilentVideo,
       afterDownloadTranscription: target.kind === 'sidecars' ? undefined : options.afterDownloadTranscription,
       audioLoudness,
@@ -602,7 +614,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
       sizeLimits: (replayOnly || coverOnly) && options.sizeLimits ? { ...options.sizeLimits, scope: 'output' } : options.sizeLimits,
       ...clipSettings, removeRanges: normalizedRemoval?.length ? normalizedRemoval : undefined, recordLive, liveLimitSeconds, editCompatibleMp4, keepEditingSource, keepAudioSource, keepSourceTracks,
     })
-  }, [options, advanced, includeSubtitles, packSubtitles, transcribeFallback, packAudio, allowSilentVideo, audioLoudness, clipSettings, validClip, validTransfer, validFilename, validSizeLimits, validSelection, validMediaTags, subtitleClipError, removalError, normalizedRemoval, pictureError, recordLive, liveLimitSeconds, liveLimitError, editCompatibleMp4, keepEditingSource, keepAudioSource, keepSourceTracks, onOptionsChange, mediaAudioPreference, mediaVideoPreference, videoPicture, preferredSourceFormats, replayOnly, coverOnly])
+  }, [options, advanced, includeSubtitles, packSubtitles, transcribeFallback, packAudio, allowSilentVideo, audioLoudness, clipSettings, validClip, validTransfer, validFilename, validSizeLimits, validSelection, validMediaTags, subtitleClipError, removalError, normalizedRemoval, pictureError, recordLive, liveLimitSeconds, liveLimitError, liveCheckError, editCompatibleMp4, keepEditingSource, keepAudioSource, keepSourceTracks, onOptionsChange, mediaAudioPreference, mediaVideoPreference, videoPicture, preferredSourceFormats, replayOnly, coverOnly])
 
   function assign<K extends keyof DownloadOptions>(key: K, value: DownloadOptions[K], patch?: Partial<DownloadOptions>) {
     const track = chosenTrack.current
@@ -661,7 +673,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
   }
 
   function optionsWithClip(): DownloadOptions | null {
-    if (!validClip || !validTransfer || !validFilename || !validSizeLimits || !validSelection || !validMediaTags || subtitleClipError || removalError || pictureError || liveLimitError) return null
+    if (!validClip || !validTransfer || !validFilename || !validSizeLimits || !validSelection || !validMediaTags || subtitleClipError || removalError || pictureError || liveLimitError || liveCheckError) return null
     return {
       ...options, ...clipSettings, recordLive, liveLimitSeconds, editCompatibleMp4, keepEditingSource, keepAudioSource, keepSourceTracks, packAudio, hlsSections: undefined, audioPreference, selection: normalizedSelectionRules(options.selection),
       allowSilentVideo,
@@ -1003,6 +1015,51 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
       {!transcriptionReady && <p className="fallback-note">{savedFallback ? '此计划使用自动转写。请先在这台电脑启用语音转写。' : '缺少字幕时自动在本机生成。'}</p>}
     </div>
   ) : null
+  const liveSetupInPrimary = canRecordLive && hasKnownLive
+  const liveSetup = canRecordLive && <details className="advanced live-options" data-primary={liveSetupInPrimary}
+    open={liveSetupInPrimary || recordLive || waitingForLive || Boolean(recordingDuration) || advanced?.liveFromStart}>
+    <summary>{liveSetupInPrimary && <Icon name="clock" tiny />}
+      <span>直播录制{liveLimitSeconds ? ` · ${formatDuration(liveLimitSeconds)} 自动保存` : ''}</span>
+      {liveSetupInPrimary && <Icon name="chevron" tiny />}
+    </summary>
+    {(!hasKnownLive || recordLive) && <>
+      <Check label="将所选链接作为直播流录制" checked={recordLive} disabled={enqueueing} onChange={value => assign('recordLive', value)} />
+      <p className="field-hint">适用于直接粘贴的 HLS 等直播流地址。</p>
+    </>}
+    {(!allCandidatesLive || hasUpcoming || waitingForLive) && <>
+      <Check label="等待开播" checked={waitingForLive} disabled={enqueueing} onChange={checked =>
+        assign('advanced', { ...advancedDefaults, ...options.advanced, waitForVideo: checked ? defaultLiveCheckInterval : null })} />
+      {hasUpcoming && <p className="field-hint">{waitingForLive
+        ? '保持应用运行，开播后会自动开始录制。'
+        : '如果任务开始时还未开播，本次录制会结束。'}</p>}
+      {waitingForLive && <div className="fields live-check-interval"><label>开播检查最短间隔（秒）
+        <input type="number" min={minLiveCheckInterval} max={maxLiveCheckInterval} step={1} value={liveCheckInterval || ''}
+          disabled={enqueueing} aria-invalid={Boolean(liveCheckError)} aria-describedby={liveCheckError ? liveCheckHintId : undefined}
+          onChange={event => assign('advanced', { ...advancedDefaults, ...options.advanced,
+            waitForVideo: event.currentTarget.valueAsNumber || 0 })} />
+      </label></div>}
+      {liveCheckError && <p id={liveCheckHintId} className="dialog-error" role="alert">{liveCheckError}</p>}
+    </>}
+    <Check label="尝试从直播开头录制" checked={advanced?.liveFromStart === true} disabled={enqueueing}
+      onChange={liveFromStart => assign('advanced', { ...advancedDefaults, ...options.advanced, liveFromStart })} />
+    {advanced?.liveFromStart && <p className="field-hint">是否能补录开头取决于来源站点和直播回看范围。</p>}
+    {canLimitRecording ? <fieldset className="live-duration" disabled={enqueueing}>
+      <legend>录制时长</legend>
+      <div className="live-duration-choices" role="group" aria-label="常用录制时长">
+        {recordingDurations.map(option => <button className="secondary-button" key={option.label} type="button"
+          aria-pressed={requestedLiveLimit === option.seconds}
+          onClick={() => changeRecordingDuration(option.seconds ? formatDuration(option.seconds) : '')}>{option.label}</button>)}
+      </div>
+      <div className="fields"><label>自定义录制时长
+        <input type="text" value={recordingDuration} placeholder="如 1:30:00" aria-invalid={liveLimitError !== null}
+          aria-describedby={durationHintId} onChange={event => changeRecordingDuration(event.currentTarget.value)} />
+      </label></div>
+      <p className="field-hint" id={durationHintId}>填时分秒或秒数。按录到的内容时长自动保存，也可从队列提前结束并保存。</p>
+      {liveLimitError && <p className="dialog-error" role="alert">{liveLimitError}</p>}
+    </fieldset> : hasKnownLive
+      ? <p className="field-hint">只勾选直播后可设置录制时长。</p>
+      : recordingDuration && <p className="field-hint">预设的录制时长适用于直播条目。</p>}
+  </details>
 
   return (
     <div className="inspector-form">
@@ -1135,6 +1192,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
               onClick={() => useQuality(null)}>改用最高可用</button>
           </p>}
         </section>
+        {liveSetupInPrimary && liveSetup}
 
         <details className="download-more" open={moreSettingsOpen} onToggle={event => setMoreSettingsOpen(event.currentTarget.open)}>
           <summary><Icon name="settings" />更多设置<Icon name="chevron" tiny /></summary>
@@ -1169,7 +1227,8 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
                 onSelect={cover => chooseSourceCover(items[0], cover)} />}
             </>}
             <div className="download-saved-settings">
-              <PresetControls activeId={activePreset} presets={presets} currentOptions={optionsWithClip} saveBlocked={filenameError || subtitleClipError || tagError || pictureError || liveLimitError} onApply={applyPreset} onSaved={setActivePreset}
+              <PresetControls activeId={activePreset} presets={presets} currentOptions={optionsWithClip}
+                saveBlocked={filenameError || subtitleClipError || tagError || pictureError || liveLimitError || liveCheckError} onApply={applyPreset} onSaved={setActivePreset}
                 onPresetsChanged={onPresetsChanged}
                 onReset={() => applyPreset('', { ...defaultOptions, ...initialQuality(items) })} />
             </div>
@@ -1324,27 +1383,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
             }</p>}
 
 
-            {canRecordLive && <details className="advanced live-options" open={allCandidatesLive || recordLive || Boolean(recordingDuration)}>
-              <summary>直播录制{liveLimitSeconds ? ` · ${formatDuration(liveLimitSeconds)} 自动保存` : ''}</summary>
-              {!allCandidatesLive && <>
-                <Check label="将所选链接作为直播流录制" checked={recordLive} onChange={value => assign('recordLive', value)} />
-                <p className="field-hint">适用于直接粘贴的 HLS 等直播流地址。</p>
-              </>}
-              {canLimitRecording ? <fieldset className="live-duration" disabled={enqueueing}>
-                <legend>录制时长</legend>
-                <div className="live-duration-choices" role="group" aria-label="常用录制时长">
-                  {recordingDurations.map(option => <button className="secondary-button" key={option.label} type="button"
-                    aria-pressed={requestedLiveLimit === option.seconds}
-                    onClick={() => changeRecordingDuration(option.seconds ? formatDuration(option.seconds) : '')}>{option.label}</button>)}
-                </div>
-                <div className="fields"><label>自定义录制时长
-                  <input type="text" value={recordingDuration} placeholder="如 1:30:00" aria-invalid={liveLimitError !== null}
-                    aria-describedby={durationHintId} onChange={event => changeRecordingDuration(event.currentTarget.value)} />
-                </label></div>
-                <p className="field-hint" id={durationHintId}>填时分秒或秒数。按录到的内容时长自动保存，也可从队列提前结束并保存。</p>
-                {liveLimitError && <p className="dialog-error" role="alert">{liveLimitError}</p>}
-              </fieldset> : recordingDuration && <p className="field-hint">预设的录制时长适用于直播条目。</p>}
-            </details>}
+            {!liveSetupInPrimary && liveSetup}
             {canClip && <ClipEditor detailRef={clipRef} open={clipOpen} drafts={clipDrafts} fast={fastClip}
               audio={options.mode === 'audio'} sourceAudio={sourceAudioClip} disabled={enqueueing} onOpen={setClipOpen}
               onFast={value => assign('fastClip', value, !value && sourceAudioClip ? { audioFormat: 'wav', audioQuality: undefined } : undefined)}
@@ -1491,7 +1530,9 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
           }}><Icon name={recovery ? 'retry' : 'tray'} />{recovery
             ? enqueueing ? '正在重新排队…' : recovery.replacingSource ? '更换链接并重试' : '保存并重试'
             : analyzing ? '正在解析…' : enqueueing ? '正在加入…' : batchMerge ? '安排合并 · ' + candidates.length + ' 项' :
-              schedule ? '预约下载' : candidates.length > 1 ? '下载 ' + candidates.length + (coverOnly ? ' 项封面' : ' 项') : allCandidatesLive && choosingVideo ? '录制直播' :
+              schedule ? '预约下载' : allCandidatesLive && canRecordLive
+                ? (hasUpcoming && waitingForLive ? '等待开播并录制' : '录制直播') + (candidates.length > 1 ? ` · ${candidates.length} 项` : '')
+                : candidates.length > 1 ? '下载 ' + candidates.length + (coverOnly ? ' 项封面' : ' 项') :
                 options.mode === 'video' && (videoSummary.silent || needsSilentFallback) ? '下载无声视频' :
                 '下载' + (modes.find(mode => mode.id === options.mode)?.label ?? '')}</button>
         </div>}

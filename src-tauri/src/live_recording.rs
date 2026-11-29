@@ -26,7 +26,11 @@ pub fn can_record(options: &DownloadOptions, item: &MediaItem) -> bool {
         && !options.has_clips()
         && (options.record_live
             || is_live_candidate(item)
-            || options.advanced.wait_for_video.is_some())
+            || (options.advanced.wait_for_video.is_some()
+                && !matches!(
+                    item.live_status.as_deref(),
+                    Some("not_live" | "was_live" | "post_live")
+                )))
 }
 
 pub fn validate_source(options: &DownloadOptions, item: &MediaItem) -> Result<(), String> {

@@ -1801,6 +1801,9 @@ impl Tools {
         }
         let mut advanced = options.advanced.clone();
         advanced.media_tags = advanced.resolved_media_tags(&task.item);
+        if live.is_none() {
+            advanced.wait_for_video = None;
+        }
         if selected_subtitles.is_empty() {
             advanced.embed_subtitles = false;
         }

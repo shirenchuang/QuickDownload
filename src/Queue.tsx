@@ -19,7 +19,7 @@ import type { CaptionVersionsView, TranscriptionSettingsValue } from './transcri
 import { clipRanges } from './clips'
 import { ActionMenu, formatDuration, formatSpeed, Icon, MediaThumbnail, Modal, Platform } from './ui'
 import { belongsToSubscription, canMoveTask, canRestartTask, indexCompletedDownloads, needsTaskAttention } from './task-origin'
-import { isLiveCandidate } from './live-recording'
+import { isLiveCandidate, mayWaitForLiveStart } from './live-recording'
 import type { DownloadPreset } from './Presets'
 
 const HistoryMerge = lazy(() => import('./HistoryMerge').then(module => ({ default: module.HistoryMerge })))
@@ -151,7 +151,8 @@ function canPauseSelection(task: Task) {
   if (task.batchMerge && (task.status === 'processing' || task.status === 'downloading')) return true
   if (task.status !== 'downloading' || task.recordingSeconds != null) return false
   const { options, item } = task
-  const live = options.recordLive || options.advanced?.waitForVideo != null || isLiveCandidate(item)
+  const live = options.recordLive || isLiveCandidate(item) ||
+    (options.advanced?.waitForVideo != null && mayWaitForLiveStart(item))
   const hasMedia = options.mode === 'video' || options.mode === 'audio' || (options.mode === 'pack' && options.packVideo)
   return !(live && hasMedia && clipRanges(options).length === 0)
 }
@@ -194,6 +195,8 @@ export function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, o
   const badge = taskStatuses[task.status]
   const transferring = task.status === 'downloading'
   const recording = transferring && task.recordingSeconds != null
+  const checkingLiveStart = transferring && !recording && !task.downloadStep &&
+    task.item.liveStatus === 'is_upcoming' && task.options.advanced?.waitForVideo != null
   const recordingLimit = task.options.liveLimitSeconds ? formatDuration(task.options.liveLimitSeconds) : undefined
   const merging = task.status === 'processing' && Boolean(task.batchMerge)
   const waitingForSite = task.status === 'waiting' && limitedUntil !== undefined
@@ -265,9 +268,9 @@ export function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, o
         </div>
       </div>
       <div className="task-actions">
-        <span className="task-badge" data-color={waitingForDestination || waitingForSite || siteRetry || waitingForSiteRecovery || retry || batchStopped || heldByQueue ? 'amber' : tint}>
-          {batchStopped || heldByQueue ? <Icon name="pause" /> : waitingForDestination ? <Icon name="folder" /> : 'icon' in badge && <Icon name={badge.icon} />}
-          {recording ? '录制中' : batchStopped ? '批次暂停' : waitingForDestination ? '等待保存位置' : waitingForSite || siteRetry ? '站点限流' :
+        <span className="task-badge" data-color={checkingLiveStart || waitingForDestination || waitingForSite || siteRetry || waitingForSiteRecovery || retry || batchStopped || heldByQueue ? 'amber' : tint}>
+          {checkingLiveStart ? <Icon name="clock" /> : batchStopped || heldByQueue ? <Icon name="pause" /> : waitingForDestination ? <Icon name="folder" /> : 'icon' in badge && <Icon name={badge.icon} />}
+          {recording ? '录制中' : checkingLiveStart ? '检查开播' : batchStopped ? '批次暂停' : waitingForDestination ? '等待保存位置' : waitingForSite || siteRetry ? '站点限流' :
             waitingForSiteRecovery ? '等待站点恢复' : retry ? '等待网络重试' : heldByQueue ? '队列已暂停' : planned ? '已计划' :
             waitingForSiteSlot ? '等待同站下载' : task.status === 'processing' ? processingLabel(task) :
             transferring && part ? '下载' + part :

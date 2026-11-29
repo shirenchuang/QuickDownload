@@ -9191,6 +9191,24 @@ esac
     }
 
     #[test]
+    fn waiting_for_a_broadcast_keeps_known_on_demand_items_on_the_regular_download_path() {
+        let mut options = DownloadOptions::default();
+        options.advanced.wait_for_video = Some(30);
+        let mut item = media(1);
+        for status in ["not_live", "was_live", "post_live"] {
+            item.live_status = Some(status.into());
+            assert!(!crate::live_recording::can_record(&options, &item));
+            options.record_live = true;
+            assert!(crate::live_recording::can_record(&options, &item));
+            options.record_live = false;
+        }
+        for status in [None, Some("is_upcoming"), Some("is_live")] {
+            item.live_status = status.map(str::to_owned);
+            assert!(crate::live_recording::can_record(&options, &item));
+        }
+    }
+
+    #[test]
     fn subscription_folders_preserve_destinations_and_recover_an_unavailable_disk() {
         use crate::subscriptions::destination::{Destination, UNAVAILABLE};
 
