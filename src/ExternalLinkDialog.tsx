@@ -8,9 +8,11 @@ import './external-inbox.css'
 
 type InboxScope = 'pending' | 'failed' | 'all'
 
-export default function ExternalLinkDialog({ initial, disabled, onClose, onRemove, onImported, onAnalyze }: {
+export default function ExternalLinkDialog({ initial, disabled, switchingDraft, draftError, onClose, onRemove, onImported, onAnalyze }: {
   initial: ExternalLink[]
   disabled: boolean
+  switchingDraft: boolean
+  draftError: string
   onClose: () => void
   onRemove: (ids: number[]) => Promise<void>
   onImported: () => Promise<void>
@@ -23,6 +25,7 @@ export default function ExternalLinkDialog({ initial, disabled, onClose, onRemov
     initial.some(link => link.analysisFailed) && initial.some(link => !link.analysisFailed) ? 'pending' : 'all')
   const [checked, setChecked] = useState(() => new Set(initial.map(link => link.id)))
   const [working, setWorking] = useState<'refresh' | 'remove' | 'import'>()
+  const busy = Boolean(working) || switchingDraft
   const [receipt, setReceipt] = useState<InboxImportReceipt>()
   const [error, setError] = useState('')
   const failedCount = links.filter(link => link.analysisFailed).length
@@ -98,11 +101,11 @@ export default function ExternalLinkDialog({ initial, disabled, onClose, onRemov
     }
   }
 
-  return <Modal title="链接收件箱" onClose={onClose} closeDisabled={Boolean(working)}>
+  return <Modal title="链接收件箱" onClose={onClose} closeDisabled={busy}>
     <div className="external-inbox-import">
-      <button type="button" className="secondary-button" data-autofocus={links.length === 0 || undefined} disabled={Boolean(working)}
+      <button type="button" className="secondary-button" data-autofocus={links.length === 0 || undefined} disabled={busy}
         onClick={() => void importFile()}><Icon name="folder" tiny />{working === 'import' ? '正在导入…' : '导入链接清单'}</button>
-      <button type="button" className="secondary-button" disabled={Boolean(working)}
+      <button type="button" className="secondary-button" disabled={busy}
         onClick={() => void reload()}><Icon name="retry" tiny />{working === 'refresh' ? '正在刷新…' : '刷新'}</button>
     </div>
     {receipt && <p className="external-inbox-receipt" role="status">
@@ -115,9 +118,9 @@ export default function ExternalLinkDialog({ initial, disabled, onClose, onRemov
       <div className="external-inbox-search">
         <Icon name="search" tiny />
         <input type="search" placeholder="搜索作品标题或链接" aria-label="搜索作品标题或链接" data-autofocus
-          value={query} disabled={Boolean(working)} onChange={event => { setQuery(event.target.value); setPage(0) }} />
+          value={query} disabled={busy} onChange={event => { setQuery(event.target.value); setPage(0) }} />
         {(failedCount > 0 || scope !== 'all') && <label className="external-inbox-scope">链接状态
-          <select value={scope} disabled={Boolean(working)} onChange={event => {
+          <select value={scope} disabled={busy} onChange={event => {
             setScope(event.target.value as InboxScope)
             setPage(0)
           }}>
@@ -132,7 +135,7 @@ export default function ExternalLinkDialog({ initial, disabled, onClose, onRemov
     {matched.length > 0 && <>
       <div className="external-inbox-toolbar">
         <label className="checkline">
-          <input type="checkbox" checked={allChecked} disabled={Boolean(working)}
+          <input type="checkbox" checked={allChecked} disabled={busy}
             ref={input => { if (input) input.indeterminate = !allChecked && selected.length > 0 }}
             onChange={event => selectPage(event.target.checked)} />
           <span>{last || query.trim() ? '本页全选' : '全选'}</span>
@@ -143,7 +146,7 @@ export default function ExternalLinkDialog({ initial, disabled, onClose, onRemov
         {visible.map(link => <li key={link.id}>
           <label>
             <input type="checkbox" checked={checked.has(link.id)} aria-label={'勾选 ' + (link.title ? `${link.title} · ` : '') + link.url}
-              disabled={Boolean(working)} onChange={event => {
+              disabled={busy} onChange={event => {
                 const included = event.target.checked
                 setChecked(previous => {
                   const next = new Set(previous)
@@ -166,9 +169,9 @@ export default function ExternalLinkDialog({ initial, disabled, onClose, onRemov
       </ul>
       {last > 0 && <nav className="external-inbox-pages" aria-label="收件箱分页">
         <span role="status">第 {page * batchLinkLimit + 1}–{page * batchLinkLimit + visible.length} 条，共 {matched.length} 条</span>
-        <button type="button" className="secondary-button" disabled={Boolean(working) || page === 0}
+        <button type="button" className="secondary-button" disabled={busy || page === 0}
           onClick={() => setPage(page - 1)}>上一页</button>
-        <button type="button" className="secondary-button" disabled={Boolean(working) || page === last}
+        <button type="button" className="secondary-button" disabled={busy || page === last}
           onClick={() => setPage(page + 1)}>下一页</button>
       </nav>}
     </>}
@@ -176,13 +179,15 @@ export default function ExternalLinkDialog({ initial, disabled, onClose, onRemov
     {links.length > 0 && matched.length === 0 && <p className="empty-list">当前范围没有匹配的链接。</p>}
     {waiting > 0 && <p className="detail-text" role="status">{waiting} 条所选链接正在等待限流结束。</p>}
     {error && <p className="dialog-error" role="alert">{error}</p>}
+    {draftError && <p className="dialog-error" role="alert">{draftError}</p>}
     <div className="dialog-actions external-inbox-actions">
-      <button type="button" className="secondary-button" disabled={Boolean(working) || selected.length === 0}
+      <button type="button" className="secondary-button" disabled={busy || selected.length === 0}
         onClick={() => void remove()}>{working === 'remove' ? '正在移除…' : '移除所选'}</button>
-      <button type="button" className="secondary-button" disabled={Boolean(working)} onClick={onClose}>关闭</button>
-      <button type="button" className="primary-button" disabled={disabled || Boolean(working) || readyToAnalyze.length === 0}
+      <button type="button" className="secondary-button" disabled={busy} onClick={onClose}>关闭</button>
+      <button type="button" className="primary-button" disabled={disabled || busy || readyToAnalyze.length === 0}
         onClick={() => onAnalyze(readyToAnalyze)}>
-        {waiting && !readyToAnalyze.length ? '等待限流结束' : `解析 ${readyToAnalyze.length} 条链接`}
+        {switchingDraft ? '正在暂存草稿…' : waiting && !readyToAnalyze.length ?
+          '等待限流结束' : `解析 ${readyToAnalyze.length} 条链接`}
       </button>
     </div>
   </Modal>

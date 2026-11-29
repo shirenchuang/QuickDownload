@@ -554,6 +554,7 @@ impl Queue {
              );",
         )?;
         archive::initialize(&db)?;
+        crate::download_drafts::initialize(&db)?;
         subscription_runs::initialize(&db)?;
         manual_transcription::initialize(&db)?;
         let saved: Option<String> = db
@@ -661,10 +662,7 @@ impl Queue {
     }
 
     pub(crate) fn store_download_draft(&self, payload: Option<&str>) -> Result<(), String> {
-        const MAX_DRAFT_BYTES: usize = 16 * 1024 * 1024;
-        if payload.is_some_and(|value| value.len() > MAX_DRAFT_BYTES) {
-            return Err("下载草稿超过保存容量。".into());
-        }
+        crate::download_drafts::check_size(payload)?;
         let runtime = self.state.lock().expect("queue lock");
         let result = match payload {
             Some(value) => runtime.db.execute(
@@ -677,6 +675,20 @@ impl Queue {
                 .execute("DELETE FROM download_draft WHERE id = 1", []),
         };
         result.map(|_| ()).map_err(|_| "无法保存下载草稿。".into())
+    }
+
+    pub(crate) fn parked_download_drafts(&self) -> Result<Vec<crate::download_drafts::DraftSummary>, String> {
+        let state = self.state.lock().expect("queue lock");
+        crate::download_drafts::parked(&state.db).map_err(|_| "无法读取暂存的下载草稿。".into())
+    }
+
+    pub(crate) fn switch_download_draft(
+        &self,
+        target: Option<i64>,
+        current: Option<&str>,
+    ) -> Result<crate::download_drafts::DraftSwitch, String> {
+        let mut state = self.state.lock().expect("queue lock");
+        crate::download_drafts::switch(&mut state.db, target, current)
     }
 
     pub(crate) fn snapshot_update(
@@ -3842,6 +3854,51 @@ mod tests {
             json!({"bilibili.com": {"mode": "browser", "browser": "chrome"}});
         let reopened = Queue::open(&temp.path().join("queue.sqlite3"), initial, tools).unwrap();
         assert_eq!(to_value(reopened.settings()).unwrap(), expected);
+    }
+
+    #[test]
+    fn switching_inbox_drafts_preserves_payloads_across_reopen() {
+        use serde_json::to_value;
+
+        let temp = tempfile::tempdir().unwrap();
+        let database = temp.path().join("queue.sqlite3");
+        let queue = paused_queue(temp.path());
+        let settings = queue.settings();
+        let tools = queue.tools.clone();
+        let first = json!({
+            "version": 2,
+            "items": [{"title": "第一批素材"}, {"title": "需要保留的素材"}],
+            "editor": {"unchecked": ["needs-review"], "schedule": "01:00"},
+            "failures": [{"position": 3, "scheduledRetryAt": 2100000000}],
+            "inboxIds": [4, 18, 22],
+            "playlists": [{"title": "课程合集", "nextStart": 101}],
+        }).to_string();
+        queue.store_download_draft(Some(r#"{"version":1}"#)).unwrap();
+        let parked = to_value(queue.switch_download_draft(None, Some(&first)).unwrap()).unwrap();
+        assert!(parked["active"].is_null());
+        assert_eq!(queue.read_download_draft().unwrap(), None);
+        assert_eq!(parked["parked"][0]["title"], "课程合集");
+        assert_eq!(parked["parked"][0]["items"], 2);
+        assert_eq!(parked["parked"][0]["playlists"], 1);
+        assert_eq!(parked["parked"][0]["failures"], 1);
+        let first_id = parked["parked"][0]["id"].as_i64().unwrap();
+        let second = json!({"version": 2, "items": [{"title": "第二批素材"}]}).to_string();
+        queue.store_download_draft(Some(&second)).unwrap();
+        assert!(queue.switch_download_draft(Some(first_id + 10), None).is_err());
+        assert_eq!(queue.read_download_draft().unwrap().as_deref(), Some(second.as_str()));
+        assert_eq!(to_value(queue.parked_download_drafts().unwrap()).unwrap(), parked["parked"]);
+        drop(queue);
+
+        let queue = Queue::open(&database, settings, tools).unwrap();
+        let switched = to_value(queue.switch_download_draft(Some(first_id), None).unwrap()).unwrap();
+        assert_eq!(switched["active"], first);
+        assert_eq!(queue.read_download_draft().unwrap().as_deref(), Some(first.as_str()));
+        assert_eq!(switched["parked"][0]["title"], "第二批素材");
+        assert!(queue.snapshot().tasks.is_empty());
+        let second_id = switched["parked"][0]["id"].as_i64().unwrap();
+        let switched = to_value(queue.switch_download_draft(Some(second_id), None).unwrap()).unwrap();
+        assert_eq!(switched["active"], second);
+        assert_eq!(switched["parked"][0]["title"], "课程合集");
     }
 
     #[test]

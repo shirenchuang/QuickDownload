@@ -610,12 +610,12 @@ dialog::backdrop { background: #25213b59; }
 .dialog-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 15px; }
 .dialog-error { color: var(--amber); font-size: 12px; margin-top: 7px; }
 .detail-text { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
-.duplicate-downloads { display: grid; gap: 6px; padding: 0; margin: 10px 0 0; list-style: none; }
-.duplicate-downloads li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
-.duplicate-downloads li > span { min-width: 0; overflow-wrap: anywhere; }
-.duplicate-downloads strong, .duplicate-downloads small { display: block; }
-.duplicate-downloads small { color: var(--muted); }
-.duplicate-downloads button { flex: none; }
+:is(.duplicate-downloads, .parked-drafts) { display: grid; gap: 6px; padding: 0; margin: 10px 0 0; list-style: none; }
+:is(.duplicate-downloads, .parked-drafts) li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
+:is(.duplicate-downloads, .parked-drafts) li > span { min-width: 0; overflow-wrap: anywhere; }
+:is(.duplicate-downloads, .parked-drafts) :is(strong, small) { display: block; }
+:is(.duplicate-downloads, .parked-drafts) small { color: var(--muted); }
+:is(.duplicate-downloads, .parked-drafts) button { flex: none; }
 .detail-name { margin-bottom: 5px; font-weight: 680; overflow-wrap: anywhere; }
 .diagnostic-recovery { margin-top: 6px; color: var(--muted); font-size: 12px; }
 .diagnostic-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-top: 8px; }

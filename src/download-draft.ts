@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, batchLinkLimit, message, safeWebUrl } from './api'
-import type { BatchMergeRequest, DownloadOptions, HlsSection, LinkFailure, MediaItem, PlaylistPageInfo } from './api'
+import type { BatchMergeRequest, DownloadOptions, HlsSection, LinkFailure, MediaItem, ParkedDownloadDraft, PlaylistPageInfo } from './api'
 import type { BatchOrder, MediaSort } from './batch-order'
 import type { ClipDraft } from './clips'
 import type { TrackRecipe } from './MediaDetails'
@@ -42,7 +42,7 @@ type DraftContent = {
   inboxIds?: (number | null)[]
 }
 
-type SavedDraft = DraftContent & { version: 1 | 2; savedAt: number }
+export type SavedDraft = DraftContent & { version: 1 | 2; savedAt: number }
 
 function decode(raw: string): SavedDraft {
   const value: SavedDraft = JSON.parse(raw)
@@ -82,13 +82,17 @@ function withoutScheduledRetries(draft: SavedDraft): DraftContent {
 
 export function useDownloadDraft(enabled: boolean) {
   const [saved, setSaved] = useState<SavedDraft | null>(null)
+  const [parked, setParked] = useState<ParkedDownloadDraft[]>([])
   const [error, setError] = useState('')
   const revision = useRef(0)
   const writer = useRef(Promise.resolve())
   const latest = useRef<SavedDraft | null>(null)
+  const switching = useRef(false)
+  const switchRevision = useRef(0)
   const cancelOnLoad = useRef(false)
 
   const save = useCallback((content: DraftContent | null) => {
+    if (switching.current) return writer.current
     const version = ++revision.current
     const entry: SavedDraft | null = content && { ...content, version: 2, savedAt: Date.now() }
     latest.current = entry
@@ -105,10 +109,36 @@ export function useDownloadDraft(enabled: boolean) {
     return writer.current
   }, [])
 
+  const switchTo = useCallback(async (id: number | null) => {
+    if (switching.current) throw new Error('正在切换下载草稿。')
+    switching.current = true
+    switchRevision.current++
+    try {
+      await writer.current
+      revision.current++
+      const current = latest.current
+      const result = await api.switchDownloadDraft(id, current && JSON.stringify(current))
+      const next = result.active ? decode(result.active) : null
+      latest.current = next
+      setSaved(next)
+      setParked(result.parked)
+      setError('')
+      return { draft: next, parked: result.parked }
+    } finally {
+      switching.current = false
+    }
+  }, [])
+
   useEffect(() => {
     if (!enabled) return
     let active = true
     const started = revision.current
+    const initialSwitch = switchRevision.current
+    void api.listParkedDownloadDrafts().then(drafts => {
+      if (active && initialSwitch === switchRevision.current) setParked(drafts)
+    }).catch(failure => {
+      if (active && initialSwitch === switchRevision.current) setError(message(failure))
+    })
     void api.readDownloadDraft().then(raw => {
       if (!active || started !== revision.current || !raw) return
       const loaded = decode(raw)
@@ -132,5 +162,5 @@ export function useDownloadDraft(enabled: boolean) {
     }
   }, [save])
 
-  return { saved, save, error, cancelScheduledRetries }
+  return { saved, parked, save, error, cancelScheduledRetries, switchTo }
 }

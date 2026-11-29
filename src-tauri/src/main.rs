@@ -21,6 +21,7 @@ mod clips;
 mod connection;
 mod cover_preview;
 mod diagnostics;
+mod download_drafts;
 mod editing_video;
 mod engine;
 mod engine_update;
@@ -649,6 +650,25 @@ async fn store_download_draft(
     payload: Option<String>,
 ) -> Result<(), String> {
     queue.store_download_draft(payload.as_deref())
+}
+
+#[tauri::command]
+fn list_parked_download_drafts(
+    queue: State<'_, Queue>,
+) -> Result<Vec<download_drafts::DraftSummary>, String> {
+    queue.parked_download_drafts()
+}
+
+#[tauri::command]
+async fn switch_download_draft(
+    queue: State<'_, Queue>,
+    target: Option<i64>,
+    current: Option<String>,
+) -> Result<download_drafts::DraftSwitch, String> {
+    let queue = queue.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || queue.switch_download_draft(target, current.as_deref()))
+        .await
+        .map_err(|_| "切换下载草稿时中断。")?
 }
 
 #[tauri::command]
@@ -2073,6 +2093,8 @@ fn main() {
             search_media,
             read_download_draft,
             store_download_draft,
+            list_parked_download_drafts,
+            switch_download_draft,
             enqueue,
             preview_enqueue,
             check_library_matches,
