@@ -79,6 +79,14 @@ impl Format {
             args.extend(["--audio-quality".into(), quality]);
         }
         match self.name {
+            "m4a" | "best" => {
+                // The MOV muxer adds aac_adtstoasc when the packets have ADTS headers.
+                // Forcing it on AAC from an ISMA container can discard the entire stream.
+                args.extend([
+                    "--postprocessor-args".into(),
+                    "ExtractAudio+ffmpeg_o:-bsf:a null".into(),
+                ]);
+            }
             "aac" => {
                 // Pinned yt-dlp may label either ADTS or MP4 as M4A in AAC mode.
                 // Normalize both cases into an actual ADTS .aac file.

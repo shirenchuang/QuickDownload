@@ -2364,6 +2364,22 @@ impl Tools {
                         error
                     }
                 })?;
+        if options.mode == Mode::Audio && options.audio_format == "m4a" {
+            update(Update::Processing);
+            let ffprobe = self
+                .ffprobe
+                .as_deref()
+                .ok_or("校验 M4A 音轨需要 ffprobe，请在设置中检查下载组件。")?;
+            let paths = media_check_candidates(
+                &staging,
+                &output,
+                options,
+                &media_files,
+                &subtitle_files,
+                "m4a",
+            );
+            validate_m4a_outputs(&paths, ffprobe, &mut cancelled).await?;
+        }
         if input.is_some()
             && options.wants_video()
             && !clipping
@@ -2432,7 +2448,14 @@ impl Tools {
             )
         });
         let video_audio = if let Some(ffprobe) = self.ffprobe.as_deref().filter(|_| options.wants_video()) {
-            let paths = audio_check_candidates(&staging, &output, options, &media_files, &subtitle_files);
+            let paths = media_check_candidates(
+                &staging,
+                &output,
+                options,
+                &media_files,
+                &subtitle_files,
+                &options.container,
+            );
             crate::saved_video_audio::inspect(&staging, paths, ffprobe, &mut cancelled).await
         } else {
             BTreeMap::new()
@@ -2474,12 +2497,13 @@ fn artifact_names(paths: &[PathBuf]) -> Result<Vec<String>, String> {
         .collect()
 }
 
-fn audio_check_candidates(
+fn media_check_candidates(
     root: &Path,
     output: &Path,
     options: &DownloadOptions,
     media_files: &[String],
     subtitle_files: &[String],
+    extension: &str,
 ) -> Vec<PathBuf> {
     if !media_files.is_empty() {
         return media_files.iter().map(|name| root.join(name)).collect();
@@ -2496,13 +2520,82 @@ fn audio_check_candidates(
         .chain(chapters.as_deref())
         .flat_map(|parent| output_files(parent).unwrap_or_default())
         .filter(|path| {
-            path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case(&options.container))
+            path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case(extension))
                 && path.file_name().and_then(|name| name.to_str()).is_some_and(|name| {
                     !options.advanced.is_chapter_sidecar(name)
                         && !subtitle_files.iter().any(|subtitle| subtitle == name)
                 })
         })
         .collect()
+}
+
+async fn validate_m4a_outputs(
+    paths: &[PathBuf],
+    ffprobe: &Path,
+    cancel: &mut watch::Receiver<bool>,
+) -> Result<(), String> {
+    if paths.is_empty() {
+        return Err("未找到可校验的 M4A 成品。".into());
+    }
+    let mut invalid = false;
+    for path in paths {
+        if !crate::history_merge::has_readable_audio(path, ffprobe, cancel).await? {
+            // Remove only the invalid file so a retry will not reuse it with --no-overwrites.
+            fs::remove_file(path).map_err(|error| {
+                format!("M4A 成品没有音轨，且无法清理暂存文件。{error}")
+            })?;
+            invalid = true;
+        }
+    }
+    if invalid {
+        return Err("M4A 成品没有可读取的音轨，请重新下载。".into());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires bundled FFmpeg and ffprobe"]
+async fn rejects_and_removes_header_only_m4a_before_publication() {
+    let root = tempfile::tempdir().unwrap();
+    let resources = PathBuf::from(std::env::var_os("QD_TEST_RESOURCES").unwrap());
+    let tools = Tools::discover(&resources, root.path().join("cache"));
+    let (ffmpeg, ffprobe) = tools.ffmpeg_tools().unwrap();
+    let bad = root.path().join("header-only.m4a");
+    let good = root.path().join("valid.m4a");
+    for (path, duration) in [(&bad, "0"), (&good, "1")] {
+        let output = Command::new(ffmpeg)
+            .args([
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440",
+                "-t",
+                duration,
+                "-c:a",
+                "aac",
+                "-f",
+                "ipod",
+            ])
+            .arg(path)
+            .output()
+            .await
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(path.metadata().unwrap().len() > 0);
+    }
+    let (_active, mut cancel) = watch::channel(false);
+    let error = validate_m4a_outputs(&[bad.clone(), good.clone()], ffprobe, &mut cancel)
+        .await
+        .unwrap_err();
+    assert!(error.contains("M4A 成品没有可读取的音轨"), "{error}");
+    assert!(!bad.exists());
+    assert!(good.is_file());
 }
 
 fn download_template(options: &DownloadOptions, clips: usize) -> String {
