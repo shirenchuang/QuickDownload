@@ -8,13 +8,16 @@ import type { Aria2InstallProgress, GuidedRetryRequest, InboxImportReceipt } fro
 import type { BatchImport, DownloadOptions, EnqueuePreferences, EnqueueResult, ExternalLink, LinkAnalysis, LinkFailure, MediaItem, PlaylistPageInfo, QueueSelectionAction, Settings as SettingsValue, Snapshot, SourceInfoImport, SubscriptionOrigin, Task, TaskAction, TaskFileResult, TaskProgress, Tools, WorkbookPreview } from './api'
 import { AnalysisFailures } from './AnalysisFailures'
 import { VideoPasswordDialog } from './VideoPasswordDialog'
-import { WebsiteRecoveryDialog } from './WebsiteRecoveryDialog'
+import { WebsiteRecoveryDialog, type WebsiteRetryLink } from './WebsiteRecoveryDialog'
 import type { WebsiteSetting } from './connection'
 import { ReplacementSourceDialog } from './ReplacementSourceDialog'
 import { replacementSettings } from './retry-suggestion'
 import { BatchWorkbookPicker } from './BatchWorkbookPicker'
 import { BackgroundTranscriptionProvider, TranscriptionStatus } from './BackgroundTranscription'
-import { insertRecovered, linksInText, mergePlaylistMembers, mergePlaylistPage, nextLinkRetryAt, playlistPageSize, recordInputPositions, type PlaylistLoading } from './link-analysis'
+import {
+  insertRecovered, linksInText, mergePlaylistMembers, mergePlaylistPage, nextLinkRetryAt, playlistPageSize,
+  recordInputPositions, scheduleWebsiteLinkRetries, websiteFailureKind, websiteFailureUrl, type PlaylistLoading,
+} from './link-analysis'
 import { mergeLinkTimes } from './clips'
 import { Inspector } from './Inspector'
 import { inboxDraftTargets, useDownloadDraft } from './download-draft'
@@ -59,7 +62,7 @@ const settingFocusTargets = {
   engine: 'engine-maintenance-title', installer: 'app-installer-repair',
 } as const
 type WebsiteRecovery = { url: string; label: string; field: WebsiteSetting['kind'] } &
-  ({ target: 'task'; id: string } | { target: 'link'; position: number; revision: number })
+  ({ target: 'task'; id: string } | { target: 'link'; position: number; revision: number; candidates: WebsiteRetryLink[] })
 const playlistIdentity = (playlist: PlaylistPageInfo) => playlist.sourceUrl
 
 function updateTaskProgress(tasks: Task[], progress?: TaskProgress[]) {
@@ -1310,6 +1313,20 @@ export function App() {
     setWebsiteRecovery({ target: 'task', id: task.id, url: task.item.url, label: task.item.title, field })
   }
 
+  function editWebsiteForLink(url: string, failure: LinkFailure, field: WebsiteSetting['kind']) {
+    const candidates = failures.flatMap(row => {
+      if (row.position === failure.position || websiteFailureKind(row) !== field) return []
+      const candidate = websiteFailureUrl(row, analysisInputs[row.position - 1])
+      return candidate ? [{ id: String(row.position), url: candidate,
+        title: `第 ${row.position} 条链接 · ${new URL(candidate).host}`,
+        retryAt: nextLinkRetryAt(row) ?? row.rateLimitedUntil }] : []
+    })
+    setWebsiteRecovery({
+      target: 'link', url, field, label: analysisInputs.length === 1 ? '当前链接' : `第 ${failure.position} 条链接`,
+      revision: analysisRevision.current, position: failure.position, candidates,
+    })
+  }
+
   async function saveWebsiteRecovery(site: string, setting: WebsiteSetting, retry: boolean, relatedIds: string[]) {
     if (!websiteRecovery) return
     const taskId = retry && websiteRecovery.target === 'task' ? websiteRecovery.id : undefined
@@ -1329,11 +1346,14 @@ export function App() {
       return
     }
     if (retry && websiteRecovery.target === 'link' && websiteRecovery.revision === analysisRevision.current) {
-      const failure = failures.find(row => row.position === websiteRecovery.position)
-      if (failure && (failure.rateLimitedUntil ?? 0) <= Math.floor(Date.now() / 1000)) {
-        void retryLinks([failure])
-        return
+      const selected = new Set(relatedIds)
+      const reviewed = new Map([[websiteRecovery.position, websiteRecovery.url]])
+      for (const candidate of websiteRecovery.candidates) {
+        if (selected.has(candidate.id)) reviewed.set(Number(candidate.id), candidate.url)
       }
+      const now = Date.now() / 1000
+      setFailures(previous => websiteRecovery.revision === analysisRevision.current
+        ? scheduleWebsiteLinkRetries(previous, analysisInputs, reviewed, websiteRecovery.field, now) : previous)
     }
     notify('网站设置已保存')
   }
@@ -1663,10 +1683,7 @@ export function App() {
               <AnalysisFailures failures={failures} urls={analysisInputs} retrying={retryingLinks}
                 disabled={analyzing || enqueueing || loadingPlaylist !== null} onRetry={entries => void retryLinks(entries)}
                 onSchedule={scheduleLinkRetries} onCancelScheduled={cancelLinkRetry}
-                onOpen={url => void openSourcePage(url)} onSettings={(url, failure, field) => setWebsiteRecovery({
-                  target: 'link', url, field, label: analysisInputs.length === 1 ? '当前链接' : `第 ${failure.position} 条链接`,
-                  revision: analysisRevision.current, position: failure.position,
-                })}
+                onOpen={url => void openSourcePage(url)} onSettings={editWebsiteForLink}
                 onExtension={url => { setExtensionCreatorUrl(url); setFocusSettings('extension'); setView('settings') }}
                 onCheckSite={(url, failure) => setExtractorCatalog({ url, failure })}
                 onVideoPassword={(url, failure) => {
@@ -1867,6 +1884,7 @@ export function App() {
       }} />}
     {websiteRecovery && <WebsiteRecoveryDialog url={websiteRecovery.url} label={websiteRecovery.label}
       field={websiteRecovery.field} taskId={websiteRecovery.target === 'task' ? websiteRecovery.id : undefined} retryAt={recoveryRetryAt}
+      linkCandidates={websiteRecovery.target === 'link' ? websiteRecovery.candidates : undefined}
       initial={snapshot?.settings.connection} onClose={() => setWebsiteRecovery(undefined)} onSave={saveWebsiteRecovery} />}
     {movingTasks && <Suspense fallback={<p className="sr-only" role="status">正在打开保存位置…</p>}>
       <PendingMoveDialog tasks={movingTasks} defaultDestination={destination} onClose={() => setMovingTasks(undefined)}
