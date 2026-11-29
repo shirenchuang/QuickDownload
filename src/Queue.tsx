@@ -4,23 +4,19 @@ import { api, message } from './api'
 import { isActiveTranscriptionJob, useBackgroundTranscription } from './BackgroundTranscription'
 import type { DownloadBatch, GuidedRetryRequest, GuidedRetryResult, PlaybackCompatibility, QueueSelectionAction, Task, TaskAction } from './api'
 import { formatSize } from './size-limits'
-import { describeContent } from './download-content'
 import { HistoryExport } from './HistoryExport'
 import { displaySchedule, EditSchedule } from './SchedulePicker'
 import { TaskOutputs } from './TaskOutputs'
-import type { RepeatDownloadContext } from './TaskOutputs'
+import type { DownloadHistoryContext } from './TaskOutputs'
+import { TaskDownloadVersions } from './TaskDownloadVersions'
+import { taskDownloadSpec, taskStatuses } from './task-download-summary'
 import { PlaybackCompatibilityDialog } from './ConvertHistoryVideo'
 import { RelinkOutputs } from './RelinkOutputs'
 import { TaskPages } from './TaskPages'
 import { automaticTranscriptionLabel, hardCaptionProgressLabel, isTranscribableTask } from './transcription'
 import type { TranscriptionSettingsValue } from './transcription'
 import { clipRanges } from './clips'
-import { audioFormats, audioRateLabel, includesPackAudio } from './audio-formats'
-import { formatClipTime } from './MediaDetails'
-import { ActionMenu, formatDuration, formatSpeed, Icon, MediaThumbnail, Modal, Platform, qualityLabel } from './ui'
-import { extensionOf, subtitleOutputLabel } from './subtitle-formats'
-import { hlsSectionLabel } from './HlsSections'
-import { mergeModes } from './merge-modes'
+import { ActionMenu, formatDuration, formatSpeed, Icon, MediaThumbnail, Modal, Platform } from './ui'
 import { belongsToSubscription, canMoveTask, canRestartTask, needsTaskAttention } from './task-origin'
 import { isLiveCandidate } from './live-recording'
 import type { DownloadPreset } from './Presets'
@@ -75,7 +71,7 @@ type CompletionProps = {
   transcriptionAvailable: boolean
   onTranscriptionConfigured: (settings: TranscriptionSettingsValue) => void
   onPlayError: (error: string) => void
-  repeatDownload?: RepeatDownloadContext
+  downloadHistory?: DownloadHistoryContext
 }
 
 export function batchPauseReason(batch: DownloadBatch) {
@@ -90,7 +86,7 @@ function taskSearchMatcher(query: string) {
   const terms = normalized(query).trim().split(/\s+/).filter(Boolean)
   return (task: Task) => {
     if (!terms.length) return true
-    const fields = [task.item.title, task.item.author, task.item.source, task.item.url, task.item.license, task.outputPath, fileSpec(task),
+    const fields = [task.item.title, task.item.author, task.item.source, task.item.url, task.item.license, task.outputPath, taskDownloadSpec(task),
       ...(task.subscriptionOrigins ?? []).map(origin => origin.name)]
     const text = normalized(fields.filter(Boolean).join(' '))
     return terms.every(term => text.includes(term))
@@ -136,58 +132,6 @@ function TaskEmpty({ view, intakeActive = false }: { view: 'queue' | 'history'; 
     {(!queue || !intakeActive) && <p>{queue ? '粘贴链接或分享文字，解析后选择下载内容。' : '下载完成后，可以在这里播放、定位或导出成品。'}</p>}
   </div>
 }
-
-function outputExtensions(files?: string[]) {
-  return [...new Set(files?.flatMap(file => {
-    const suffix = extensionOf(file)
-    return suffix ? [suffix] : []
-  }))].join(' / ')
-}
-
-function fileSpec(task: Pick<Task, 'options' | 'batchMerge' | 'mediaFiles' | 'audioFiles' | 'subtitleFiles'> & { item?: Task['item'] }) {
-  if (task.batchMerge) return '合并视频 · ' + mergeModes[task.batchMerge.mode].format
-  const options = task.options
-  const actualFormats = outputExtensions(task.mediaFiles)
-  const clips = clipRanges(options)
-  const clipSuffix = options.removeRanges?.length ? ` · 移除 ${options.removeRanges.length} 段` : clips.length > 1
-    ? ' · ' + clips.length + ' 个片段'
-    : clips.length === 1 ? ' · ' + formatClipTime(clips[0].start) + '–' + formatClipTime(clips[0].end) : ''
-  const nativeSubtitles = options.subtitleFormat === 'original' && task.subtitleFiles?.length
-    ? ' · ' + subtitleOutputLabel('original', task.subtitleFiles) : ''
-  const hls = hlsSectionLabel(options.hlsSections)
-  const hlsSuffix = hls ? ' · ' + hls : ''
-  const rate = audioRateLabel(options)
-  if (options.mode === 'pack') {
-    const audio = includesPackAudio(options)
-      ? ' · 独立音轨' + (task.audioFiles?.length ? ' · ' + task.audioFiles.length + ' 个文件' : '') +
-        ' · ' + (outputExtensions(task.audioFiles) || audioFormats[options.audioFormat].label) + (rate ? ' · ' + rate : '')
-      : ''
-    return '素材包' + clipSuffix + hlsSuffix + audio + nativeSubtitles
-  }
-  if (options.mode === 'chat') return '回放聊天 · JSON'
-  if (options.mode === 'cover') return describeContent(options)
-  if (options.mode === 'subs') return subtitleOutputLabel(options.subtitleFormat, task.subtitleFiles)
-  if (options.mode === 'audio') {
-    if (options.audioFormat === 'original') return (actualFormats ? '原始音轨 · ' + actualFormats : '原始音轨') + hlsSuffix
-    if (options.audioFormat === 'best') return (actualFormats ? '自动选择 · ' + actualFormats : '自动选择') + hlsSuffix
-    return [audioFormats[options.audioFormat].label, rate].filter(Boolean).join(' · ') + hlsSuffix
-  }
-  const quality = options.advanced?.formatSelector ? '手动选轨' : qualityLabel(options.quality, options.qualityBasis === 'shortEdge' ? undefined : task.item)
-  const spec = `${quality} · ${options.container === 'original' ? actualFormats || '随来源' : options.container.toUpperCase()}`
-  return spec + clipSuffix + hlsSuffix + nativeSubtitles
-}
-
-const statuses = {
-  downloading: { label: '下载中', tint: 'green' },
-  processing: { label: '处理中', tint: 'green', icon: 'bars' },
-  waiting: { label: '等待中', tint: 'neutral', icon: 'clock' },
-  paused: { label: '任务已暂停', tint: 'neutral', icon: 'pause' },
-  failed: { label: '下载失败', tint: 'amber', icon: 'alert' },
-  archived: { label: '归档跳过', tint: 'neutral', icon: 'check' },
-  filtered: { label: '筛选跳过', tint: 'neutral', icon: 'list' },
-  limited: { label: '大小不符', tint: 'amber', icon: 'alert' },
-  done: { label: '已完成', tint: 'green', icon: 'check' },
-} as const
 
 function processingLabel(task: Task) {
   if (task.batchMerge) return '合并中'
@@ -243,8 +187,8 @@ export function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, o
     batchStopped?: boolean
     queuePaused?: boolean
   }) {
-  const { label, tint } = statuses[task.status]
-  const badge = statuses[task.status]
+  const { label, tint } = taskStatuses[task.status]
+  const badge = taskStatuses[task.status]
   const transferring = task.status === 'downloading'
   const recording = transferring && task.recordingSeconds != null
   const recordingLimit = task.options.liveLimitSeconds ? formatDuration(task.options.liveLimitSeconds) : undefined
@@ -286,7 +230,7 @@ export function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, o
           aria-label={'查看详情 ' + name} onClick={onOutputs}>{name}</button> : name}</h2>
         <div className="task-meta">
           {!task.batchMerge && <><Platform source={task.item.source} /><span aria-hidden="true">·</span></>}
-          <span className="outspec">{fileSpec(task)}</span>
+          <span className="outspec">{taskDownloadSpec(task)}</span>
           {silentVideos > 0 && <span className="task-audio-warning" title="下载完成时检测的音轨">
             {checkedAudio.length === 1 ? '无音轨' : `${silentVideos} 个视频无音轨`}
           </span>}
@@ -415,7 +359,7 @@ export function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, o
 }
 
 function useCompletionActions(props: Props, options: CompletionProps, media: Task[]) {
-  const { transcription, transcriptionAvailable, onTranscriptionConfigured, onPlayError, repeatDownload } = options
+  const { transcription, transcriptionAvailable, onTranscriptionConfigured, onPlayError, downloadHistory } = options
   const [inspecting, setInspecting] = useState<{ task: Task; chooseFile?: boolean; transcriptionOnly?: boolean } | null>(null)
   const [opening, setOpening] = useState<string | null>(null)
   const [compatibility, setCompatibility] = useState<{ taskId: string; source: PlaybackCompatibility }>()
@@ -481,7 +425,7 @@ function useCompletionActions(props: Props, options: CompletionProps, media: Tas
   const dialogs = <>
     {compatibility && <PlaybackCompatibilityDialog {...compatibility} onClose={() => setCompatibility(undefined)} />}
     {inspecting && inspectedTask && <TaskOutputs key={inspectedTask.id} task={inspectedTask} chooseFile={inspecting.chooseFile} transcriptionOnly={inspecting.transcriptionOnly}
-      transcription={transcription} onTranscriptionConfigured={onTranscriptionConfigured} onClose={() => setInspecting(null)} repeatDownload={repeatDownload} />}
+      transcription={transcription} onTranscriptionConfigured={onTranscriptionConfigured} onClose={() => setInspecting(null)} downloadHistory={downloadHistory} />}
     {transcribing && <Suspense fallback={<p className="sr-only" role="status">正在打开转写工具…</p>}>
       <BatchTranscriptionDialog tasks={media} settings={transcription}
         historyTask={transcribing.task} title={transcribing.task ? '转写下载成品' : undefined}
@@ -492,18 +436,20 @@ function useCompletionActions(props: Props, options: CompletionProps, media: Tas
   return { renderTask, dialogs, showAutomatic: background.showAutomatic, openBatchTranscription: () => setTranscribing({}) }
 }
 
-export function LibraryTaskDialog({ task, transcription, onTranscriptionConfigured, onClose, children, repeatDownload }:
-  Pick<CompletionProps, 'transcription' | 'onTranscriptionConfigured' | 'repeatDownload'> & { task?: Task; onClose: () => void; children?: ReactNode }) {
+export function LibraryTaskDialog({ task, transcription, onTranscriptionConfigured, onClose, children, downloadHistory }:
+  Pick<CompletionProps, 'transcription' | 'onTranscriptionConfigured' | 'downloadHistory'> & { task?: Task; onClose: () => void; children?: ReactNode }) {
   if (task?.status === 'done') return <TaskOutputs key={task.id} task={task} transcription={transcription}
-    onTranscriptionConfigured={onTranscriptionConfigured} onClose={onClose} repeatDownload={repeatDownload} />
+    onTranscriptionConfigured={onTranscriptionConfigured} onClose={onClose} downloadHistory={downloadHistory} />
   return <Modal title="下载任务" className="library-task-dialog" onClose={onClose}>
     {task ? children : <p className="field-hint" role="status">此任务已从队列或历史记录移除。请重新核对下载记录。</p>}
+    {task && downloadHistory && <TaskDownloadVersions key={task.id} task={task} tasks={downloadHistory.tasks}
+      onOpen={id => { onClose(); downloadHistory.onOpenTask(id) }} />}
   </Modal>
 }
 
 export function Queue({ filter, onFilter, query, onQuery, searchRef, onReschedule, downloadBatches, onResumeBatch, batchScope, onBatchScope, intakeActive, queuePaused,
   subscriptionId, libraryTaskId, onCloseLibraryTask, onApplySelection, onApplyGuidedRetries, selectionLocked, onMoveTasks, onPendingUpdated, presets,
-  transcription, transcriptionAvailable, onTranscriptionConfigured, onPlayError, repeatDownload, ...props }:
+  transcription, transcriptionAvailable, onTranscriptionConfigured, onPlayError, downloadHistory, ...props }:
   Props & SearchProps & CompletionProps & { filter: Filter; onFilter: (filter: Filter) => void; onReschedule: (id: string, at: number) => Promise<void>
     downloadBatches?: Record<string, DownloadBatch>; onResumeBatch: (id: string) => Promise<void>
     batchScope?: string; onBatchScope: (id?: string) => void;
@@ -552,7 +498,7 @@ export function Queue({ filter, onFilter, query, onQuery, searchRef, onReschedul
       (!scopedBatch || task.batchId === batchScope) && belongsToSubscription(task, subscriptionId) && matches(task)))
   }, [props.tasks, scopedBatch, batchScope, subscriptionId, query])
   const completion = useCompletionActions(props, {
-    transcription, transcriptionAvailable, onTranscriptionConfigured, onPlayError, repeatDownload,
+    transcription, transcriptionAvailable, onTranscriptionConfigured, onPlayError, downloadHistory,
   }, [])
   const recent = filter === 'all' ? completed[0] : undefined
   const visiblePausedBatches = pausedBatches.filter(({ id }) =>
@@ -738,7 +684,7 @@ export function Queue({ filter, onFilter, query, onQuery, searchRef, onReschedul
         subscriptionId ? '此订阅暂无排队任务。' : <TaskEmpty view="queue" intakeActive={intakeActive} /> : '这个筛选下没有任务。'}
       renderTask={task => renderQueuedTask(task)} />}
     {libraryTaskId && <LibraryTaskDialog task={matchedTask} transcription={transcription}
-      onTranscriptionConfigured={onTranscriptionConfigured} onClose={onCloseLibraryTask} repeatDownload={repeatDownload}>
+      onTranscriptionConfigured={onTranscriptionConfigured} onClose={onCloseLibraryTask} downloadHistory={downloadHistory}>
         {matchedTask && matchedTask.status !== 'done' && <div className="task-list" data-populated="true">
           {renderQueuedTask(matchedTask, true)}
         </div>}
@@ -758,7 +704,7 @@ export function Queue({ filter, onFilter, query, onQuery, searchRef, onReschedul
       <BatchRetryDialog ids={guidedIds} onApply={onApplyGuidedRetries} onClose={() => setGuidedIds(undefined)} />
     </Suspense>}
     {presetTasks && <Suspense fallback={<p className="sr-only" role="status">正在打开下载方案…</p>}>
-      <PendingPresetDialog tasks={presetTasks} presets={presets} describe={options => fileSpec({ options })}
+      <PendingPresetDialog tasks={presetTasks} presets={presets} describe={options => taskDownloadSpec({ options })}
         onApplied={onPendingUpdated} onClose={() => setPresetTasks(undefined)} />
     </Suspense>}
     {transcriptionTasks && <Suspense fallback={<p className="sr-only" role="status">正在打开转写设置…</p>}>
@@ -777,7 +723,7 @@ const transcriptionFilters = {
 type TranscriptionFilter = keyof typeof transcriptionFilters
 
 export function History({ query, onQuery, searchRef, onExported, onPlayError, transcription, transcriptionAvailable,
-  onTranscriptionConfigured, subscriptionScoped, batchScoped, repeatDownload, ...props }: Props & SearchProps & CompletionProps & {
+  onTranscriptionConfigured, subscriptionScoped, batchScoped, downloadHistory, ...props }: Props & SearchProps & CompletionProps & {
   onExported: (count: number) => void
   subscriptionScoped?: boolean
   batchScoped?: boolean
@@ -812,7 +758,7 @@ export function History({ query, onQuery, searchRef, onExported, onPlayError, tr
   const media = useMemo(() => complete.filter(isTranscribableTask), [complete])
 
   const completion = useCompletionActions(props, {
-    transcription, transcriptionAvailable, onTranscriptionConfigured, onPlayError, repeatDownload,
+    transcription, transcriptionAvailable, onTranscriptionConfigured, onPlayError, downloadHistory,
   }, media)
 
   return (

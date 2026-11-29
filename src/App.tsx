@@ -1316,7 +1316,7 @@ export function App() {
     transcriptionAvailable: desktop && Boolean(snapshot),
     onTranscriptionConfigured: transcriptionInstalled,
     onPlayError: (error: string) => notify(error, true),
-    repeatDownload: { editorContext: downloadEditorContext, onPlanAdded: planAdded },
+    downloadHistory: { editorContext: downloadEditorContext, onPlanAdded: planAdded, tasks, onOpenTask: openLibraryTask },
   }
   const batchResultsButton = <button className="secondary-button" type="button" disabled={!snapshot} aria-haspopup="dialog"
     onClick={() => setBatchResultsOpen(true)}><Icon name="list" />批次结果</button>
@@ -1708,7 +1708,7 @@ export function App() {
     </Modal>}
     {transcriptionTask && <TaskOutputs key={transcriptionTask.id} task={transcriptionTask} transcriptionOnly={transcriptionOutput?.versionsOnly}
       transcription={snapshot?.settings.transcription} onTranscriptionConfigured={transcriptionInstalled}
-      onClose={() => setTranscriptionOutput(undefined)} />}
+      onClose={() => setTranscriptionOutput(undefined)} downloadHistory={completionProps.downloadHistory} />}
     {toast && <div className="toast" data-error={toast.error} role={toast.error ? 'alert' : 'status'}>{toast.text}</div>}
   </BackgroundTranscriptionProvider>
 }
