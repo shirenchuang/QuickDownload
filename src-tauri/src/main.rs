@@ -118,18 +118,7 @@ fn get_snapshot(
 ) -> AppSnapshot {
     let (revision, mut snapshot, task_progress) = queue.snapshot_update(revision);
     if let Some(snapshot) = &mut snapshot {
-        for task in &mut snapshot.tasks {
-            task.site_limit_retry_available = queue::can_retry_site_limit(task);
-            task.diagnostics = None;
-            task.automatic_transcription_checkpoints.clear();
-            if matches!(
-                task.status,
-                model::Status::Waiting | model::Status::Paused | model::Status::Failed
-            ) {
-                task.rate_limited_until = site_limits::deadline(&snapshot.site_limits, task);
-            }
-        }
-        snapshot.site_limits.clear();
+        prepare_snapshot(snapshot);
     }
     AppSnapshot {
         queue: snapshot,
@@ -137,6 +126,22 @@ fn get_snapshot(
         task_progress,
         external_links: inbox.status(),
     }
+}
+
+fn prepare_snapshot(snapshot: &mut Snapshot) {
+    for task in &mut snapshot.tasks {
+        task.site_limit_retry_available = queue::can_retry_site_limit(task);
+        task.network_retry_available = queue::can_retry_transient_network(task);
+        task.diagnostics = None;
+        task.automatic_transcription_checkpoints.clear();
+        if matches!(
+            task.status,
+            model::Status::Waiting | model::Status::Paused | model::Status::Failed
+        ) {
+            task.rate_limited_until = site_limits::deadline(&snapshot.site_limits, task);
+        }
+    }
+    snapshot.site_limits.clear();
 }
 
 #[tauri::command]

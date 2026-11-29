@@ -118,6 +118,7 @@ pub(crate) enum SelectionAction {
     Resume,
     Retry,
     RetryNetwork,
+    RetrySiteOnce,
     Schedule { scheduled_at: u64 },
     ClearSchedule,
 }
@@ -151,6 +152,15 @@ pub(crate) fn can_retry_site_limit(task: &Task) -> bool {
         && retry_trace(task).is_http_rate_limit()
 }
 
+pub(crate) fn can_retry_transient_network(task: &Task) -> bool {
+    task.status == Status::Failed
+        && can_retry_network_failure(task)
+        && task
+            .diagnostics
+            .as_ref()
+            .is_some_and(|trace| trace.retryable_network.is_some())
+}
+
 fn pause_task(task: &mut Task) {
     task.status = Status::Paused;
     task.speed = None;
@@ -165,6 +175,11 @@ fn requeue_task(task: &mut Task) {
     task.status = Status::Waiting;
     task.error = None;
     task.diagnostics = None;
+}
+
+fn requeue_site_retry(task: &mut Task) {
+    requeue_task(task);
+    task.rate_limit_retry_used = true;
 }
 
 fn hold_for_destination(runtime: &mut Runtime, task: &mut Task) {
@@ -1234,8 +1249,7 @@ impl Queue {
             ("retry_site_once", Status::Failed)
                 if !runtime.workers.contains_key(id) && can_retry_site_limit(task) =>
             {
-                requeue_task(task);
-                task.rate_limit_retry_used = true;
+                requeue_site_retry(task);
             }
             ("restart_from_start", Status::Paused | Status::Failed) => {
                 if runtime.workers.contains_key(id) {
@@ -1435,14 +1449,13 @@ impl Queue {
                 | (SelectionAction::Retry, Status::Failed) => {
                     requeue_task(task);
                 }
-                (SelectionAction::RetryNetwork, Status::Failed)
-                    if can_retry_network_failure(task)
-                        && task
-                            .diagnostics
-                            .as_ref()
-                            .is_some_and(|trace| trace.retryable_network.is_some()) =>
-                {
+                (SelectionAction::RetryNetwork, _) if can_retry_transient_network(task) => {
                     requeue_task(task);
+                }
+                (SelectionAction::RetrySiteOnce, _)
+                    if !runtime.workers.contains_key(&task.id) && can_retry_site_limit(task) =>
+                {
+                    requeue_site_retry(task);
                 }
                 (SelectionAction::Schedule { scheduled_at }, Status::Waiting) => {
                     task.scheduled_at = Some(scheduled_at);
@@ -3384,6 +3397,7 @@ fn new_task(
         waiting_for_site_recovery: false,
         rate_limit_retry_used: false,
         site_limit_retry_available: false,
+        network_retry_available: false,
         network_retry: None,
         completed_at: None,
         publication_time: None,

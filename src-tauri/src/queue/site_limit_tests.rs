@@ -2,6 +2,82 @@ use super::*;
 use crate::smoke::options;
 
 #[test]
+fn exposes_retry_availability_without_diagnostics_and_schedules_only_selected_429_failures() {
+    let root = tempfile::tempdir().unwrap();
+    let queue = tests::paused_queue(root.path());
+    queue
+        .enqueue((1..=4).map(tests::media).collect(), options(Mode::Video))
+        .unwrap();
+    let until = {
+        let mut runtime = queue.state.lock().unwrap();
+        let mut snapshot = runtime.snapshot.clone();
+        let site = site_limits::site_for_task(&snapshot.tasks[0]).unwrap();
+        let until = site_limits::record(&mut snapshot.site_limits, &site, now_seconds());
+        for (task, error) in snapshot.tasks.iter_mut().zip([
+            "HTTP Error 429",
+            "HTTP Error 503",
+            "HTTP Error 403",
+            "HTTP Error 429",
+        ]) {
+            task.status = Status::Failed;
+            task.error = Some(error.to_owned());
+            task.diagnostics = Some(DiagnosticTrace::legacy(error));
+        }
+        snapshot.tasks[1]
+            .diagnostics
+            .as_mut()
+            .unwrap()
+            .retryable_network = Some(crate::network_retry::Reason::ServiceUnavailable);
+        snapshot.tasks[0].progress = Some(37.0);
+        snapshot.tasks[0].scheduled_at = Some(until + 60);
+        runtime.commit(snapshot).unwrap();
+        until
+    };
+    let before = queue.snapshot();
+    let ids: Vec<_> = before
+        .tasks
+        .iter()
+        .take(3)
+        .map(|task| task.id.clone())
+        .collect();
+    let mut projected = before.clone();
+    crate::prepare_snapshot(&mut projected);
+    let task_rows = serde_json::to_value(projected).unwrap();
+    let rows = task_rows["tasks"].as_array().unwrap();
+    assert!(rows.iter().all(|row| row.get("diagnostics").is_none()));
+    assert_eq!(rows[0]["siteLimitRetryAvailable"], true);
+    assert_eq!(rows[0]["rateLimitedUntil"], until);
+    assert_eq!(rows[1]["networkRetryAvailable"], true);
+    assert!(rows[2].get("siteLimitRetryAvailable").is_none());
+    assert!(rows[2].get("networkRetryAvailable").is_none());
+
+    let scheduled = queue
+        .apply_selection(&ids, SelectionAction::RetrySiteOnce)
+        .unwrap();
+    assert_eq!(scheduled.applied, 1);
+    assert_eq!(scheduled.skipped, 2);
+    let after = queue.snapshot();
+    let task = &after.tasks[0];
+    assert_eq!(task.status, Status::Waiting);
+    assert!(task.rate_limit_retry_used);
+    assert_eq!(task.progress, Some(37.0));
+    assert_eq!(task.staging_folder, before.tasks[0].staging_folder);
+    assert_eq!(task.scheduled_at, Some(until + 60));
+    assert_eq!(site_limits::deadline(&after.site_limits, task), Some(until));
+    assert!(after.paused);
+    assert!(after.tasks[1..]
+        .iter()
+        .all(|task| task.status == Status::Failed));
+
+    let network = queue
+        .apply_selection(&ids, SelectionAction::RetryNetwork)
+        .unwrap();
+    assert_eq!(network.applied, 1);
+    assert_eq!(queue.snapshot().tasks[1].status, Status::Waiting);
+    assert!(!queue.snapshot().tasks[1].rate_limit_retry_used);
+}
+
+#[test]
 fn queue_reports_expired_site_limit_during_a_recovery_probe() {
     let root = tempfile::tempdir().unwrap();
     let queue = tests::paused_queue(root.path());
