@@ -6835,7 +6835,7 @@ fn soft_subtitle_mp4_and_legacy_copy_keep_captions_and_originals() {
             queue
                 .finish_manual_transcription_job(job_id, true, false, None, std::iter::empty())
                 .unwrap();
-            let resumed = queue.resume_manual_transcription_job(job_id).unwrap();
+            let resumed = queue.resume_manual_transcription_job(job_id, false).unwrap();
             assert_eq!(resumed.pending_sources(), vec![saved_source.clone()]);
             let Work::SavedSubtitleVideo { subtitle, video } = resumed.work else {
                 panic!("caption render settings must survive stopping the job");

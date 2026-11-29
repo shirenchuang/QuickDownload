@@ -95,7 +95,11 @@ impl Queue {
         Ok(receipt)
     }
 
-    pub(crate) fn resume_automatic_transcription(&self, id: &str) -> Result<(), String> {
+    pub(crate) fn resume_automatic_transcription(
+        &self,
+        id: &str,
+        original_language: bool,
+    ) -> Result<(), String> {
         let mut runtime = self.state.lock().expect("queue lock");
         if runtime.stopping {
             return Err("应用正在退出，请重开后继续转写。".into());
@@ -111,9 +115,23 @@ impl Queue {
                 if task.status == Status::Done && task.output_path.is_none() {
                     return Err("找不到原成品，请在任务详情中重新关联文件。".into());
                 }
+                if original_language {
+                    let changed = task.status == Status::Done
+                        && task
+                            .options
+                            .after_download_transcription
+                            .as_mut()
+                            .is_some_and(Options::keep_original_language);
+                    if !changed {
+                        return Err("这项任务没有可切换的转写语言。".into());
+                    }
+                }
                 task.automatic_transcription = None;
                 task.automatic_transcription_progress = None;
                 runtime.commit(next)
+            }
+            None | Some(State::Running) if original_language => {
+                Err("这项转写已排队或正在处理。".into())
             }
             None | Some(State::Running) => Ok(()),
             Some(State::Finished) => Err("这项自动转写已完成，可在「转写版本」查看结果。".into()),
@@ -452,6 +470,77 @@ mod tests {
         assert!(!has_checkpoint());
     }
 
+    #[test]
+    fn resumes_failed_automatic_translation_in_the_original_language() {
+        let root = tempfile::tempdir().unwrap();
+        let queue = paused_queue(root.path());
+        let task = completed_task(&queue);
+        let translated = serde_json::from_value(json!({
+            "output": "softMp4", "translateToChinese": true, "bilingual": true
+        }))
+        .unwrap();
+        queue
+            .set_queued_transcription(
+                vec![QueuedTarget {
+                    id: task.id.clone(),
+                    expected: task.options.after_download_transcription,
+                    was_cancelled: false,
+                }],
+                Some(translated),
+            )
+            .unwrap();
+        assert!(queue.claim_automatic_transcription(&task.id).unwrap());
+        assert!(queue
+            .resume_automatic_transcription(&task.id, true)
+            .is_err());
+        let folder = published_dir(&task);
+        let source = folder.join("第一课.mp4");
+        let output = folder.join("第一课 - 双语转写.mp4");
+        fs::write(&source, "原片").unwrap();
+        fs::write(&output, "双语成品").unwrap();
+        let stamp =
+            crate::automatic_transcription::SourceStamp::from_metadata(&source.metadata().unwrap());
+        queue
+            .record_transcription_files(
+                &task.id,
+                "第一课.mp4",
+                &source,
+                &[&output],
+                stamp,
+                true,
+                None,
+            )
+            .unwrap();
+        queue
+            .finish_automatic_transcription(
+                &task.id,
+                State::Failed {
+                    error: "翻译服务不可用".into(),
+                },
+            )
+            .unwrap();
+        queue
+            .resume_automatic_transcription(&task.id, true)
+            .unwrap();
+        drop(queue);
+
+        let queue = paused_queue(root.path());
+        let (next_id, next_options) = queue.next_automatic_transcription().unwrap();
+        assert_eq!(next_id, task.id);
+        assert_eq!(
+            serde_json::to_value(next_options).unwrap(),
+            json!({
+                "output": "softMp4", "translateToChinese": false
+            })
+        );
+        let task = queue.finished_task(&task.id).unwrap();
+        assert!(
+            crate::output_inventory::available_transcription_checkpoints(&task)
+                .contains("第一课.mp4")
+        );
+        assert_eq!(fs::read_to_string(output).unwrap(), "双语成品");
+    }
+
     fn completed_task(queue: &Queue) -> Task {
         let recipe = DownloadOptions {
             after_download_transcription: Some(
@@ -574,8 +663,8 @@ mod tests {
                 .len(),
                 1
             );
-            queue.resume_automatic_transcription(&task.id).unwrap();
-            queue.resume_automatic_transcription(&task.id).unwrap();
+            queue.resume_automatic_transcription(&task.id, false).unwrap();
+            queue.resume_automatic_transcription(&task.id, false).unwrap();
             let jobs = HistoryJobs::default();
             crate::automatic_transcription::start(
                 queue.clone(),

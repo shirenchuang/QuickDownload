@@ -591,6 +591,7 @@ export type ManualTranscriptionJob = {
   kind: 'transcription' | 'translation' | 'savedSubtitleVideo'
   phase: 'running' | 'interrupted' | 'stopped' | 'finished' | 'failed'
   versionsInHistory: boolean
+  canKeepOriginalLanguage?: boolean
   sources: (BatchMediaSource & { files: string[]; error: string | null })[]
   error: string | null
 }
@@ -943,7 +944,8 @@ export const api = {
   cancelAutomaticTranscription: (id: string) => invoke<void>('cancel_automatic_transcription', { id }),
   setQueuedTranscription: (targets: QueuedTranscriptionTarget[], options: AutomaticTranscriptionOptions | null) =>
     invoke<QueuedTranscriptionResult>('set_queued_transcription', { targets, options }),
-  resumeAutomaticTranscription: (id: string) => invoke<void>('resume_automatic_transcription', { id }),
+  resumeAutomaticTranscription: (id: string, originalLanguage = false) =>
+    invoke<void>('resume_automatic_transcription', { id, originalLanguage }),
   saveDeepSeekTranslationKey: async (apiKey: string | null) => {
     const configured = await invoke<boolean>('save_deepseek_translation_key', { apiKey })
     deepSeekKeyChanges.dispatchEvent(new CustomEvent('change', { detail: configured }))
@@ -959,8 +961,8 @@ export const api = {
       request: { sources, ...output, jobId, saveNextToSource: true }, onProgress: new Channel(update),
     }),
   listManualTranscriptionJobs: () => invoke<ManualTranscriptionJob[]>('list_manual_transcription_jobs'),
-  resumeManualTranscriptionJob: (jobId: string, update: (progress: BatchTranscriptionProgress) => void) =>
-    invoke<BatchTranscriptionReceipt>('resume_manual_transcription_job', { jobId, onProgress: new Channel(update) }),
+  resumeManualTranscriptionJob: (jobId: string, update: (progress: BatchTranscriptionProgress) => void, originalLanguage = false) =>
+    invoke<BatchTranscriptionReceipt>('resume_manual_transcription_job', { jobId, originalLanguage, onProgress: new Channel(update) }),
   revealManualTranscriptionFile: (jobId: string, sourceIndex: number, fileIndex: number) =>
     invoke<void>('reveal_manual_transcription_file', { jobId, sourceIndex, fileIndex }),
   replaceLocalManualTranscriptionSource: (jobId: string, localId: string) =>

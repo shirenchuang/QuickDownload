@@ -1911,10 +1911,11 @@ pub async fn resume_manual_transcription_job(
     jobs: State<'_, HistoryJobs>,
     key_store: State<'_, crate::subtitle_translation::KeyStore>,
     job_id: Uuid,
+    original_language: Option<bool>,
     on_progress: Channel<batch_transcription::Progress>,
 ) -> Result<batch_transcription::Receipt, String> {
     let (_reservation, cancel) = jobs.reserve(job_id, true)?;
-    let job = queue.resume_manual_transcription_job(job_id)?;
+    let job = queue.resume_manual_transcription_job(job_id, original_language.unwrap_or_default())?;
     run_manual_transcription(&queue, &jobs, key_store.inner(), &job, cancel, on_progress).await
 }
 
