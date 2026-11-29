@@ -56,6 +56,9 @@
   .output-file-actions { grid-column: 2; flex-wrap: wrap; }
 }
 .output-notice { margin-top: 9px; color: var(--amber); font-size: 12px; }
+.attachment-recovery-link { margin-bottom: 6px; }
+.attachment-recovery-choices { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-block: 10px; }
+.attachment-recovery-actions { flex-wrap: wrap; }
 .output-actions { justify-content: space-between; }
 .task-download-versions { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line); }
 .task-download-versions > summary {

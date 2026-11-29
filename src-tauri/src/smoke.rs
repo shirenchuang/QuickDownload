@@ -7087,6 +7087,108 @@ fn reports_missing_requested_attachments_while_keeping_the_video() {
 }
 
 #[test]
+#[ignore = "requires yt-dlp, FFmpeg, and the local transfer fixture"]
+fn recovers_download_attachments_without_refetching_the_video() {
+    tauri::async_runtime::block_on(async {
+        let work = tempfile::tempdir().unwrap();
+        let resources = std::env::var_os("QD_TEST_RESOURCES").unwrap();
+        let tools = Tools::discover(Path::new(&resources), work.path().join("cache"));
+        let base = std::env::var("QD_TRANSFER_TEST_BASE_URL").unwrap();
+        let run = Uuid::new_v4();
+        let client = reqwest::Client::new();
+        let stats = || async {
+            let response = client
+                .get(format!("{base}/transfer-stats?run={run}"))
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .bytes()
+                .await
+                .unwrap();
+            serde_json::from_slice::<serde_json::Value>(&response).unwrap()
+        };
+        let destination = work.path().join("作品");
+        fs::create_dir(&destination).unwrap();
+        let settings = Settings {
+            destination: destination.to_string_lossy().into_owned(),
+            concurrency: 1,
+            connection: Default::default(),
+            transcription: Default::default(),
+            folder_by: Default::default(),
+        };
+        let queue = Queue::open(&work.path().join("queue.sqlite3"), settings, tools.clone()).unwrap();
+        queue.set_archive_skipping(true).unwrap();
+        let mut original_options = options(Mode::Video);
+        original_options.include_subtitles = true;
+        original_options.subtitle_language = Some("de".into());
+        let items = tools
+            .analyze(
+                vec![format!("{base}/transfer-attachment-repair.html?run={run}")],
+                &Default::default(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(items.items.len(), 1, "{:?}", items.warnings);
+        queue.enqueue(items.items, original_options).unwrap();
+        let original = wait_for_finished(&queue).await.remove(0);
+        assert_eq!(original.status, Status::Done, "{:?}", original.error);
+        assert_eq!(
+            original.missing_attachments,
+            [crate::model::MissingAttachment::Subtitle]
+        );
+        let path = queue.output_path(&original.id).unwrap();
+        let original_bytes = fs::read(&path).unwrap();
+        assert_eq!(queue.archive_info().unwrap().count, 1);
+        let before = stats().await;
+        assert!(before["attachment-repair"]["attempts"].as_u64().unwrap() > 0);
+
+        let mut previous = original.item.clone();
+        previous.is_flat = true;
+        let current = tools
+            .batch_media_details(vec![previous], &Default::default(), Some(&queue))
+            .await
+            .unwrap()
+            .items;
+        assert_eq!(current.len(), 1);
+        assert_eq!(current[0].identity(), original.item.identity());
+        let mut attachments = options(Mode::Pack);
+        attachments.pack_video = false;
+        attachments.pack_subtitles = true;
+        attachments.pack_cover = true;
+        attachments.pack_description = true;
+        attachments.subtitle_language = Some("en".into());
+        queue
+            .enqueue_to(current, attachments, &destination, false)
+            .unwrap();
+        let results = wait_for_finished(&queue).await;
+        assert_eq!(results.len(), 2);
+        let recovered = &results[1];
+        assert_eq!(recovered.status, Status::Done, "{:?}", recovered.error);
+        assert!(
+            recovered.missing_attachments.is_empty(),
+            "{:?}",
+            recovered.missing_attachments
+        );
+        let recovered_folder = queue.output_path(&recovered.id).unwrap();
+        assert_ne!(recovered_folder, path.parent().unwrap());
+        let extensions = recovered_folder
+            .read_dir()
+            .unwrap()
+            .filter_map(|file| file.unwrap().path().extension()?.to_str().map(str::to_owned))
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(extensions, ["description", "jpg", "srt"].map(str::to_owned).into());
+        assert_eq!(fs::read(&path).unwrap(), original_bytes);
+        assert_eq!(
+            stats().await["attachment-repair"]["attempts"],
+            before["attachment-repair"]["attempts"]
+        );
+        assert_eq!(queue.archive_info().unwrap().count, 1);
+    });
+}
+
+#[test]
 #[ignore = "requires yt-dlp, FFmpeg, and a running tests/media_fixture.py"]
 fn real_media_queue_and_reopen() {
     tauri::async_runtime::block_on(async {
