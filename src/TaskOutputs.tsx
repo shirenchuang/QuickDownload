@@ -21,6 +21,7 @@ import { ConvertHistoryVideo, PlaybackCompatibilityDialog } from './ConvertHisto
 import { HistoryClips, SubtitleClipDialog } from './HistoryClips'
 import { HistoryTagEditor } from './HistoryTagEditor'
 import { RelinkOutputs } from './RelinkOutputs'
+import RecoverDownloadAttachments, { canRecoverDownloadAttachments } from './RecoverDownloadAttachments'
 import { TaskDownloadVersions } from './TaskDownloadVersions'
 import { missingAttachmentNotice, taskDownloadSpec, taskStatuses } from './task-download-summary'
 import { captionVersionTitles } from './transcription'
@@ -364,6 +365,7 @@ export function TaskOutputs({ task, chooseFile, captionView, transcription, onTr
   const [showRelink, setShowRelink] = useState(false)
   const [relinking, setRelinking] = useState(false)
   const [repeating, setRepeating] = useState(false)
+  const [recoveringAttachments, setRecoveringAttachments] = useState(false)
   const reviewOrigin = useRef<HTMLButtonElement>(null)
   const translationCount = Object.keys(task.subtitleTranslations ?? {}).length
 
@@ -419,6 +421,7 @@ export function TaskOutputs({ task, chooseFile, captionView, transcription, onTr
   const locked = exporting
   const canRelink = !loading && Boolean(inventory?.missingPrimary || (!inventory && error) || inventory?.files.length === 0)
   const canRepeat = downloadHistory && !chooseFile && !captionView && !task.batchMerge && safeWebUrl(task.item.url)
+  const canRecoverAttachments = canRepeat && canRecoverDownloadAttachments(task)
   const showDownloadHistory = downloadHistory && !chooseFile && !captionView
   const inputs = task.batchMerge?.inputs
 
@@ -434,6 +437,9 @@ export function TaskOutputs({ task, chooseFile, captionView, transcription, onTr
         : '下载时跳过了无法取得的分片，成品可能缺少部分内容。'}</p>}
       {!!task.mediaIssues?.length && <p className="output-notice">媒体兼容性提示 · {task.mediaIssues.map(issue => compatibilityIssues[issue]).join('；')}</p>}
       {!!task.missingAttachments?.length && <p className="output-notice">{missingAttachmentNotice(task.missingAttachments)}。</p>}
+      {canRecoverAttachments && <button type="button" className="media-link-button attachment-recovery-link"
+        aria-haspopup="dialog" disabled={working || relinking || locked}
+        onClick={() => setRecoveringAttachments(true)}>补下载附件</button>}
       {task.publicationTime?.issue === 'unavailable' && <p className="output-notice">未取得来源发布日期，文件采用保存时间。</p>}
       {task.publicationTime?.issue === 'couldNotSet' && <p className="output-notice">部分文件或目录未能设置发布日期。</p>}
       {inventory && <p className="output-directory" title={inventory.directory}>{inventory.directory}</p>}
@@ -480,6 +486,14 @@ export function TaskOutputs({ task, chooseFile, captionView, transcription, onTr
     </div>
   </Modal>
     {compatibility && <PlaybackCompatibilityDialog taskId={task.id} source={compatibility} onClose={() => setCompatibility(undefined)} />}
+    {recoveringAttachments && downloadHistory && <RecoverDownloadAttachments task={task}
+      onClose={() => setRecoveringAttachments(false)} onAdded={result => {
+        downloadHistory.onPlanAdded(result, false)
+        onClose()
+      }} onOpenTask={id => {
+        onClose()
+        downloadHistory.onOpenTask(id)
+      }} />}
     {repeating && downloadHistory && <Suspense fallback={<Modal title="另存下载版本" onClose={() => setRepeating(false)}>
       <p className="detail-text" role="status">正在打开下载选项…</p>
     </Modal>}>

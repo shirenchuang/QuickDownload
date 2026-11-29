@@ -45,7 +45,7 @@ def batch_merge_files(root: Path, port: int, ffmpeg: str = "ffmpeg") -> None:
 class TransferHandler(MediaRequestHandler):
     routes = {"inherited", "capped", "unlimited", "recovery", "disabled", "backoff", "socket-timeout",
               "paced", "paced-cut", "throttled", "bundle", "site-limit", "site-limit-always", "site-peer",
-              "chunked", "chunked-unranged", "queue-interrupt", "parallel"}
+              "chunked", "chunked-unranged", "queue-interrupt", "parallel", "attachment-repair"}
     rate_routes = {"inherited", "capped", "unlimited", "parallel"}
     hls_routes = {"hls-skip", "hls-abort", "hls-resume-fragments"}
     runs = {}
@@ -197,6 +197,16 @@ class TransferHandler(MediaRequestHandler):
                 self.record_event(run, route, "pageTimes")
             media_query = escape(urlencode({"run": run, "case": route}), quote=True)
             filename = "rate-fixture.mp4" if route in self.rate_routes else "fixture.mp4"
+            if route == "attachment-repair":
+                self.response(
+                    "text/html; charset=utf-8",
+                    "<!doctype html><title>Attachment repair fixture</title>"
+                    '<meta property="og:description" content="Attachment repair description.">'
+                    f'<meta property="og:image" content="http://127.0.0.1:{self.server.server_port}/cover.jpg">'
+                    f'<video poster="/cover.jpg"><source src="/{filename}?{media_query}" type="video/mp4">'
+                    '<track kind="subtitles" default srclang="en" src="/fixture.vtt"></video>',
+                )
+                return
             if route == "paced":
                 self.response(
                     "text/html; charset=utf-8",
