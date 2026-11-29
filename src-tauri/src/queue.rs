@@ -6552,6 +6552,7 @@ mod tests {
                     ),
                     subtitles: false,
                     transcription: Some(&caption.files[0]),
+                    embedded_subtitle: None,
                     ffmpeg,
                     ffprobe,
                 },

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, message } from './api'
-import type { BatchFileProgress, Chapter, ClipRange, HistoryClipsReceipt, HistoryVideoFormat, OutputReview, OutputTrack } from './api'
+import type { BatchFileProgress, Chapter, ClipRange, HistoryClipsReceipt, HistoryVideoFormat, OutputReview, OutputTrack, PreviewedSubtitleTrack } from './api'
 import { AudioEncodingSelect } from './AudioEncodingSelect'
 import { AudioLoudnessSelect } from './AudioLoudnessSelect'
 import { audioExportFormats, supportsAudioQuality } from './audio-formats'
@@ -14,7 +14,7 @@ import { extensionOf } from './subtitle-formats'
 import { Icon, Modal } from './ui'
 
 export function HistoryClips({ taskId, name, duration, chapters, video, audioTracks, preferMkv, hasTextSubtitles,
-  locked, initialRange, transcriptionVersion, onBusyChange }: {
+  locked, initialRange, transcriptionVersion, embeddedTrack, onBusyChange }: {
   taskId: string
   name: string
   duration: number | null
@@ -26,6 +26,7 @@ export function HistoryClips({ taskId, name, duration, chapters, video, audioTra
   locked: boolean
   initialRange?: ClipRange
   transcriptionVersion?: string
+  embeddedTrack?: PreviewedSubtitleTrack
   onBusyChange: (busy: boolean) => void
 }) {
   const [drafts, setDrafts] = useState<ClipDraft[]>(() => [{
@@ -51,7 +52,7 @@ export function HistoryClips({ taskId, name, duration, chapters, video, audioTra
   const fast = format === 'mkv'
   const canAlignTranscription = audio ? audioFormat !== 'original' : !fast
   const transcriptionExtension = transcriptionVersion && extensionOf(transcriptionVersion)
-  const alignedExtension = transcriptionExtension === 'LRC' ? 'SRT' :
+  const alignedExtension = embeddedTrack || transcriptionExtension === 'LRC' ? 'SRT' :
     transcriptionExtension && ['SRT', 'VTT', 'ASS'].includes(transcriptionExtension) ? transcriptionExtension : undefined
   const ranges = draftRanges(drafts)
   const invalid = ranges.some(range => !isValidRange(range) ||
@@ -76,13 +77,12 @@ export function HistoryClips({ taskId, name, duration, chapters, video, audioTra
     setJobId(id)
     onBusyChange(true)
     try {
-      const transcription = transcriptionVersion ? {
-        transcriptionVersion,
-        includeTranscription: Boolean(alignedExtension && canAlignTranscription && includeTranscription),
-      } : undefined
+      const include = Boolean(alignedExtension && canAlignTranscription && includeTranscription)
+      const subtitle = embeddedTrack ? { embeddedSubtitle: { track: embeddedTrack, include } } :
+        transcriptionVersion ? { transcriptionVersion, includeTranscription: include } : undefined
       const result = audio && audioTrack !== undefined
-        ? await api.exportHistoryAudioClips(taskId, name, ranges, { track: audioTrack, format: audioFormat, ...encoding, loudness }, id, setProgress, transcription)
-        : await api.exportHistoryClips(taskId, name, ranges, format, hasTextSubtitles && subtitles && !fast, id, setProgress, transcription)
+        ? await api.exportHistoryAudioClips(taskId, name, ranges, { track: audioTrack, format: audioFormat, ...encoding, loudness }, id, setProgress, subtitle)
+        : await api.exportHistoryClips(taskId, name, ranges, format, hasTextSubtitles && subtitles && !fast && !embeddedTrack, id, setProgress, subtitle)
       if (result) setReceipt({ ...result, jobId: id })
     } catch (failure) {
       setError(message(failure))
@@ -185,11 +185,11 @@ export function HistoryClips({ taskId, name, duration, chapters, video, audioTra
         <label className="checkline">
           <input type="checkbox" checked={includeTranscription && canAlignTranscription}
             disabled={busy || !canAlignTranscription} onChange={event => setIncludeTranscription(event.currentTarget.checked)} />
-          <span>同时保存这版字幕（{alignedExtension}）</span>
+          <span>{embeddedTrack ? `同时保存第 ${embeddedTrack.index + 1} 轨字幕（SRT）` : `同时保存这版字幕（${alignedExtension}）`}</span>
         </label>
         {!canAlignTranscription && <p className="field-hint">切换到精确截取格式即可保存对齐字幕。</p>}
       </>}
-      {!audio && hasTextSubtitles && !fast && <label className="checkline">
+      {!audio && hasTextSubtitles && !fast && !embeddedTrack && <label className="checkline">
         <input type="checkbox" checked={subtitles} disabled={busy} onChange={event => setSubtitles(event.currentTarget.checked)} />
         <span>{alignedExtension ? '另存原视频内嵌字幕（SRT）' : '为每个片段另存对齐的 SRT 字幕'}</span>
       </label>}
@@ -213,7 +213,7 @@ export function HistoryClips({ taskId, name, duration, chapters, video, audioTra
             const index = result.openIndex
             return <li key={result.number}>
               <span title={result.name ?? undefined}>{result.name ?? `片段 ${result.number}`}{result.subtitles.length > 0 && ` · ${result.subtitles.length} 份字幕`}</span>
-              {result.transcriptionMissing && <p className="field-hint">这段时间内没有转写字幕。</p>}
+              {result.transcriptionMissing && <p className="field-hint">这段时间内没有所选字幕。</p>}
               {result.error && <p className="dialog-error">{result.error}</p>}
               {index !== null && <div className="embedded-track-actions">
                 <button type="button" className="media-link-button" aria-label={`播放片段 ${result.number}`} disabled={busy}
@@ -230,17 +230,22 @@ export function HistoryClips({ taskId, name, duration, chapters, video, audioTra
   </details>
 }
 
-export function SubtitleClipDialog({ taskId, name, subtitle, range, onClose }: {
+type ReviewedMedia = Extract<OutputReview, { kind: 'media' }>
+
+export function SubtitleClipDialog({ taskId, name, source, range, onClose }: {
   taskId: string
   name: string
-  subtitle: string
+  source: { subtitle: string } | { media: ReviewedMedia; track: PreviewedSubtitleTrack }
   range: ClipRange
   onClose: () => void
 }) {
-  const [media, setMedia] = useState<Extract<OutputReview, { kind: 'media' }>>()
+  const reviewedMedia = 'media' in source ? source.media : undefined
+  const [loadedMedia, setMedia] = useState<ReviewedMedia>()
+  const media = reviewedMedia ?? loadedMedia
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   useEffect(() => {
+    if (reviewedMedia) return
     let current = true
     api.reviewTaskOutput(taskId, name).then(result => {
       if (!current) return
@@ -248,7 +253,7 @@ export function SubtitleClipDialog({ taskId, name, subtitle, range, onClose }: {
       else setError('无法读取字幕对应的音视频。')
     }, failure => { if (current) setError(message(failure)) })
     return () => { current = false }
-  }, [taskId, name])
+  }, [taskId, name, reviewedMedia])
   const audio = media?.tracks.filter(track => track.kind === 'audio') ?? []
   const video = media?.tracks.filter(track => track.kind === 'video') ?? []
   return <Modal title="截取字幕对应片段" closeDisabled={busy} onClose={onClose}>
@@ -259,7 +264,8 @@ export function SubtitleClipDialog({ taskId, name, subtitle, range, onClose }: {
         chapters={media.chapters ?? []} video={video.length > 0} audioTracks={audio}
         preferMkv={video.some(track => track.dynamicRange != null && track.dynamicRange !== 'SDR')}
         hasTextSubtitles={media.tracks.some(track => track.kind === 'subtitle' && track.subtitleExport?.text === true)}
-        initialRange={range} transcriptionVersion={subtitle} locked={false} onBusyChange={setBusy} /> :
+        initialRange={range} transcriptionVersion={'subtitle' in source ? source.subtitle : undefined}
+        embeddedTrack={'track' in source ? source.track : undefined} locked={false} onBusyChange={setBusy} /> :
         <p className="dialog-error" role="alert">原文件中没有可截取的音视频轨道。</p>}
     <div className="dialog-actions">
       <button type="button" className="secondary-button" disabled={busy} onClick={onClose}>返回字幕</button>
