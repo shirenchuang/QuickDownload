@@ -52,6 +52,10 @@ const navigation = [
   { view: 'settings', label: '设置', icon: 'settings' },
 ] as const
 type View = typeof navigation[number]['view']
+const settingFocusTargets = {
+  login: 'website-login', extension: 'export-browser-extension', wechat: 'wechat-share-link',
+  engine: 'engine-maintenance-title', installer: 'app-installer-repair',
+} as const
 type WebsiteRecovery = { url: string; label: string; field: WebsiteSetting['kind'] } &
   ({ target: 'task'; id: string } | { target: 'link'; position: number; revision: number })
 const playlistIdentity = (playlist: PlaylistPageInfo) => playlist.sourceUrl
@@ -152,7 +156,7 @@ export function App() {
   const [toast, setToast] = useState<{ text: string; error: boolean } | null>(null)
   const [focusLink, setFocusLink] = useState(false)
   const [focusSearch, setFocusSearch] = useState(false)
-  const [focusSettings, setFocusSettings] = useState<'login' | 'extension' | 'wechat'>()
+  const [focusSettings, setFocusSettings] = useState<keyof typeof settingFocusTargets>()
   const [extensionCreatorUrl, setExtensionCreatorUrl] = useState<string>()
   const [extractorCatalog, setExtractorCatalog] = useState<{ url?: string; failure?: LinkFailure }>()
   const [loginSite, setLoginSite] = useState<string>()
@@ -286,8 +290,7 @@ export function App() {
 
   useEffect(() => {
     if (view === 'settings' && focusSettings && snapshot) {
-      const control = focusSettings === 'extension' ? document.getElementById('export-browser-extension') :
-        focusSettings === 'login' ? document.getElementById('website-login') : document.getElementById('wechat-share-link')
+      const control = document.getElementById(settingFocusTargets[focusSettings])
       if (focusSettings === 'wechat') control?.closest('details')?.setAttribute('open', '')
       control?.focus({ preventScroll: true })
       control?.scrollIntoView({ block: 'center' })
@@ -1288,7 +1291,13 @@ export function App() {
     (task.status === 'processing' && task.batchMerge))
   const hasFailed = scopedTasks.some(task => task.status === 'failed')
   const showRecoveryOptions = view === 'queue' && Boolean(recoveryTask)
-  const toolsReady = Boolean(tools?.ytDlp && tools.ffmpeg && tools.ffprobe)
+  const missingInstallerTools = ([
+    [tools?.ffmpeg, 'FFmpeg'], [tools?.ffprobe, 'ffprobe'], [tools?.deno, 'Deno'],
+  ] as const).filter(([available]) => available === false).map(([, name]) => name)
+  const missingEngine = tools?.ytDlp === false
+  const needsInstallerRecovery = missingInstallerTools.length > 0
+  const missingToolNames = missingEngine ? ['yt-dlp', ...missingInstallerTools] : missingInstallerTools
+  const toolsReady = Boolean(tools?.ytDlp && tools.ffmpeg && tools.ffprobe && !needsInstallerRecovery)
   const externalLinks = snapshot?.externalLinks
   const externalBusy = analyzing || enqueueing || loadingPlaylist !== null || Boolean(recoveryTask)
   const aria2Package = tools?.aria2Package
@@ -1428,6 +1437,19 @@ export function App() {
               {snapshot.sleepRequest === 'active' ? '已暂缓系统自动休眠，屏幕可照常关闭。' :
                 snapshot.sleepRequest === 'unavailable' ? '系统未接受防休眠请求。' : '防休眠将在任务运行时生效。'}
             </p>}
+            {desktop && (toolsError || missingToolNames.length > 0) && <aside className="app-notice download-tool-recovery" aria-label="下载工具检查">
+              <p role={toolsError ? 'alert' : 'status'}>{toolsError ? '无法检测下载工具，可以重新检测。' :
+                `未检测到 ${missingToolNames.join('、')}。${needsInstallerRecovery ? '完整安装包包含这些工具。' : '安装 yt-dlp 后即可解析链接。'}`}</p>
+              <div className="download-tool-recovery-actions">
+                {missingToolNames.length > 0 && <button className="secondary-button" type="button" onClick={() => {
+                  setFocusSettings(needsInstallerRecovery ? 'installer' : 'engine')
+                  setView('settings')
+                }}>{needsInstallerRecovery ? '获取完整安装包' : '修复 yt-dlp'}</button>}
+                <button className="secondary-button" type="button" disabled={checkingTools} onClick={() => void checkTools()}>
+                  {checkingTools ? '正在检测…' : '重新检测'}
+                </button>
+              </div>
+            </aside>}
             <section className="intake" aria-labelledby="intake-label" data-dragging={dragging}>
               <div className="intake-heading">
                 <h2 id="intake-label">添加链接</h2>
@@ -1565,6 +1587,7 @@ export function App() {
           {view === 'settings' && <section>
             <div className="heading"><h1>设置</h1></div>
             {snapshot && <Settings initial={snapshot.settings} tools={tools} toolsError={toolsError} checkingTools={checkingTools}
+              showInstallerRecovery={needsInstallerRecovery}
               extensionCreatorUrl={extensionCreatorUrl}
               aria2InstallState={aria2InstallState}
               taskNotifications={Boolean(snapshot.taskNotifications)}

@@ -240,6 +240,7 @@ fn select_release(
     releases: Vec<GithubRelease>,
     current: &str,
     running_under_rosetta: bool,
+    allow_reinstall: bool,
 ) -> Result<(AppRelease, Vec<GithubRelease>), String> {
     let current = version_key(current).ok_or("无法读取当前应用版本。")?;
     let mut published = releases
@@ -263,7 +264,9 @@ fn select_release(
     };
     let newer = published
         .into_iter()
-        .take_while(|(key, _)| *key > current || (running_under_rosetta && *key == current))
+        .take_while(|(key, _)| {
+            *key > current || ((running_under_rosetta || allow_reinstall) && *key == current)
+        })
         .map(|(_, release)| release)
         .collect();
     Ok((update, newer))
@@ -352,6 +355,7 @@ async fn lookup_preview(
 pub async fn check_app_release(
     app: AppHandle,
     queue: State<'_, Queue>,
+    allow_reinstall: Option<bool>,
 ) -> Result<AppRelease, String> {
     let client = engine_update::client(&queue.settings().connection)?;
     let releases = github_json(&client, "/releases?per_page=20", 12, 2 * 1024 * 1024)
@@ -362,6 +366,7 @@ pub async fn check_app_release(
         releases,
         &app.package_info().version.to_string(),
         translated,
+        allow_reinstall.unwrap_or_default(),
     )?;
     let Some(target) =
         InstallerTarget::for_platform(std::env::consts::OS, std::env::consts::ARCH, translated)
@@ -398,7 +403,7 @@ mod tests {
     #[test]
     fn picks_the_highest_published_numeric_version_including_previews() {
         assert_eq!(
-            select_release(fixture(), "0.9.8", false).unwrap().0,
+            select_release(fixture(), "0.9.8", false, false).unwrap().0,
             AppRelease {
                 version: "0.12.0".into(),
                 prerelease: true,
@@ -409,9 +414,19 @@ mod tests {
                 newer_preview_archive: None,
             }
         );
-        assert!(!select_release(fixture(), "0.12.0", false).unwrap().0.newer);
-        assert!(!select_release(fixture(), "0.12.1", false).unwrap().0.newer);
-        assert!(select_release(Vec::new(), "0.12.0", false).is_err());
+        assert!(
+            !select_release(fixture(), "0.12.0", false, false)
+                .unwrap()
+                .0
+                .newer
+        );
+        assert!(
+            !select_release(fixture(), "0.12.1", false, false)
+                .unwrap()
+                .0
+                .newer
+        );
+        assert!(select_release(Vec::new(), "0.12.0", false, false).is_err());
     }
 
     #[test]
@@ -521,6 +536,7 @@ mod tests {
             ],
             "0.192.29",
             false,
+            false,
         )
         .unwrap();
         assert_eq!(update.version, "0.192.31");
@@ -565,7 +581,7 @@ mod tests {
                 size: 1024,
             });
             releases.push(stable);
-            let (_, candidates) = select_release(releases, "0.192.29", false).unwrap();
+            let (_, candidates) = select_release(releases, "0.192.29", false, false).unwrap();
             let mut calls = vec![];
             let (installer, newer_preview) =
                 available_installers(&candidates, InstallerTarget::AppleSilicon, |run| {
@@ -586,7 +602,8 @@ mod tests {
             assert_eq!(installer.version, "0.192.30");
             assert!(!installer.preview_archive);
         }
-        let (_, current) = select_release(vec![preview_release(30, 9)], "0.192.30", false).unwrap();
+        let (_, current) =
+            select_release(vec![preview_release(30, 9)], "0.192.30", false, false).unwrap();
         assert!(current.is_empty());
     }
 
@@ -607,6 +624,7 @@ mod tests {
             let (_, mut candidates) = select_release(
                 vec![preview_release(31, 31), previous, preview_release(33, 33)],
                 "0.192.30",
+                false,
                 false,
             )
             .unwrap();
@@ -665,8 +683,13 @@ mod tests {
                 size: 1024,
             });
         }
-        let (release, candidates) =
-            select_release(vec![preview_release(31, 31), current], "0.192.32", true).unwrap();
+        let (release, candidates) = select_release(
+            vec![preview_release(31, 31), current],
+            "0.192.32",
+            true,
+            false,
+        )
+        .unwrap();
         assert!(!release.newer);
         assert!(release.running_under_rosetta);
         assert_eq!(candidates.len(), 1);
@@ -683,8 +706,37 @@ mod tests {
             .url
             .ends_with("/QuickDownload-0.192.32-macOS-arm64.dmg"));
         let (_, candidates) =
-            select_release(vec![preview_release(31, 31)], "0.192.32", true).unwrap();
+            select_release(vec![preview_release(31, 31)], "0.192.32", true, false).unwrap();
         assert!(candidates.is_empty());
+    }
+
+    #[tokio::test]
+    async fn repairing_missing_tools_can_offer_the_installed_version() {
+        for target in [
+            InstallerTarget::AppleSilicon,
+            InstallerTarget::IntelMac,
+            InstallerTarget::WindowsX64,
+        ] {
+            let releases = || {
+                let mut current = preview_release(32, 32);
+                current.assets.push(ReleaseAsset {
+                    name: target.asset_name("0.192.32"),
+                    state: "uploaded".into(),
+                    size: 1024,
+                });
+                vec![preview_release(31, 31), current]
+            };
+            let (_, normal) = select_release(releases(), "0.192.32", false, false).unwrap();
+            assert!(normal.is_empty());
+            let (release, repair) = select_release(releases(), "0.192.32", false, true).unwrap();
+            assert!(!release.newer && !release.running_under_rosetta);
+            assert_eq!(repair.len(), 1);
+            let (installer, _) =
+                available_installers(&repair, target, |_| std::future::ready(Ok(None))).await;
+            assert_eq!(installer.unwrap().version, "0.192.32");
+            let (_, repair) = select_release(releases(), "0.192.33", false, true).unwrap();
+            assert!(repair.is_empty());
+        }
     }
 
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]

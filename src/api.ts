@@ -771,7 +771,7 @@ export const api = {
   resolveLoginSite: (url: string) => invoke<string>('resolve_login_site', { url }),
   saveWebsiteSetting: (site: string, setting: WebsiteSetting) => invoke<void>('save_website_setting', { site, setting }),
   openSourcePage: (url: string, browser?: ExtensionBrowser) => invoke<void>('open_source_page', { url, browser }),
-  checkAppRelease: () => invoke<AppRelease>('check_app_release'),
+  checkAppRelease: (allowReinstall = false) => invoke<AppRelease>('check_app_release', { allowReinstall }),
   batchMediaDetails: (items: MediaItem[]) =>
     invoke<MediaDetailsReport>('batch_media_details', { items }),
   hlsSections: (item: MediaItem) => invoke<HlsSection[]>('hls_sections', { item }),

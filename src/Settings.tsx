@@ -23,6 +23,7 @@ type Props = {
   tools: Tools | null
   toolsError: string
   checkingTools: boolean
+  showInstallerRecovery: boolean
   aria2InstallState?: Aria2InstallState
   taskNotifications: boolean
   onTaskNotifications: (enabled: boolean) => Promise<void>
@@ -46,7 +47,7 @@ const aria2Sources = { bundled: '随应用提供', downloaded: '已下载安装'
 const extensionBrowserNames: Record<ExtensionBrowser, string> = { chrome: 'Chrome', edge: 'Edge', chromium: 'Chromium' }
 const extensionAddresses: Record<ExtensionBrowser, string> = { chrome: 'chrome://extensions', edge: 'edge://extensions', chromium: 'chrome://extensions' }
 
-export function Settings({ initial, tools, toolsError, checkingTools, aria2InstallState, taskNotifications, onTaskNotifications, returnToQueue, initialLoginSite, initialWeChatLink, extensionCreatorUrl, presets, defaultPresetId, onDefaultPreset, onCheckTools, onOpenFolder, onOpenExtractorCatalog, onSave, onTranscriptionInstalled, onOpenTranscription }: Props) {
+export function Settings({ initial, tools, toolsError, checkingTools, showInstallerRecovery, aria2InstallState, taskNotifications, onTaskNotifications, returnToQueue, initialLoginSite, initialWeChatLink, extensionCreatorUrl, presets, defaultPresetId, onDefaultPreset, onCheckTools, onOpenFolder, onOpenExtractorCatalog, onSave, onTranscriptionInstalled, onOpenTranscription }: Props) {
   const [destination, setDestination] = useState(initial.destination)
   const [concurrency, setConcurrency] = useState(initial.concurrency)
   const [connection, setConnection] = useState(initial.connection ?? defaultConnection)
@@ -217,7 +218,7 @@ export function Settings({ initial, tools, toolsError, checkingTools, aria2Insta
   }
 
   return <>
-    <AppVersionSettings />
+    <AppVersionSettings showInstallerRecovery={showInstallerRecovery} />
     <form className="settings-form" onSubmit={save}>
       <div className="setting-field">
         <label htmlFor="save-path">保存位置</label>
@@ -312,7 +313,7 @@ export function Settings({ initial, tools, toolsError, checkingTools, aria2Insta
           {aria2Error && <p className="dialog-error" role="alert">{aria2Error}</p>}
         </details>
       </section>
-      <EngineUpdateSettings onChanged={onCheckTools} />
+      <EngineUpdateSettings missing={tools?.ytDlp === false} onChanged={onCheckTools} />
       {tools?.ytDlp && <details className="advanced">
         <summary>yt-dlp 命令行</summary>
         <p className="field-hint">在终端运行帮助命令可查看当前下载引擎的全部参数。</p>
