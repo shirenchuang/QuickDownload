@@ -178,6 +178,8 @@ pub(crate) struct Options {
     pub container: Container,
     pub keep_subtitles: bool,
     pub default_track: Option<usize>,
+    // Position among audio streams, which is stable across compatibility conversion.
+    pub preferred_audio: Option<usize>,
 }
 
 pub(crate) async fn attach(
@@ -255,18 +257,9 @@ pub(crate) async fn attach(
         Container::Mkv => "0:V",
         Container::Mp4 => "0:v",
     };
-    command.args([
-        "-map",
-        video_mapping,
-        "-map",
-        "0:a?",
-        "-map_metadata",
-        "0",
-        "-map_chapters",
-        "0",
-        "-c",
-        "copy",
-    ]);
+    command.args(["-map", video_mapping]);
+    history_merge::map_audio_for_playback(&mut command, &source.tracks, options.preferred_audio)?;
+    command.args(["-map_metadata", "0", "-map_chapters", "0", "-c", "copy"]);
     if options.container == Container::Mkv {
         command.args(["-map", "0:t?", "-default_mode", "passthrough"]);
     } else {
@@ -351,6 +344,7 @@ pub(crate) async fn attach(
         existing,
         tracks.len(),
         options.default_track,
+        options.preferred_audio,
     )?;
     draft
         .as_file()
@@ -402,19 +396,23 @@ fn validate_output(
     existing: usize,
     added: usize,
     default_track: Option<usize>,
+    preferred_audio: Option<usize>,
 ) -> Result<(), String> {
-    for kind in ["video", "audio"] {
-        let codecs = |media: &OutputMedia| {
-            media
-                .tracks
-                .iter()
-                .filter(|track| track.kind == kind)
-                .map(|track| track.codec.clone())
-                .collect::<Vec<_>>()
-        };
-        if codecs(source) != codecs(output) {
-            return Err("带字幕的视频未保留全部音视频轨道，保存已停止。".into());
-        }
+    let codecs = |media: &OutputMedia, kind| {
+        media
+            .tracks
+            .iter()
+            .filter(|track| track.kind == kind)
+            .map(|track| track.codec.clone())
+            .collect::<Vec<_>>()
+    };
+    let mut audio = codecs(source, "audio");
+    if let Some(index) = preferred_audio {
+        audio[..=index].rotate_right(1);
+        history_merge::check_default_playback_audio(output, audio.len())?;
+    }
+    if codecs(source, "video") != codecs(output, "video") || audio != codecs(output, "audio") {
+        return Err("带字幕的视频未保留全部音视频轨道，保存已停止。".into());
     }
     let subtitles = output
         .tracks
@@ -584,6 +582,7 @@ mod tests {
             let options = || Options {
                 container,
                 keep_subtitles: keep,
+                preferred_audio: None,
                 default_track: Some(1),
             };
             attach(
@@ -699,6 +698,7 @@ mod tests {
         let options = || Options {
             container: Container::Mkv,
             keep_subtitles: true,
+            preferred_audio: None,
             default_track: None,
         };
         let font = dir.join("style-font.ttf");

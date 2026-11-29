@@ -1009,6 +1009,7 @@ pub async fn attach_history_subtitles(
         container,
         keep_subtitles,
         default_track,
+        preferred_audio: None,
     };
     if let Err(error) =
         subtitle_attach::attach(&source, &path, files, options, ffmpeg, ffprobe, &mut cancel).await

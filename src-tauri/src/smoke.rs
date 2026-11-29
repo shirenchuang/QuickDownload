@@ -6641,6 +6641,7 @@ fn soft_subtitle_mp4_and_legacy_copy_keep_captions_and_originals() {
                 track(),
                 subtitle_attach::Container::Mp4,
                 recode,
+                None,
                 (ffmpeg, ffprobe),
                 &mut cancel,
             )
@@ -6719,6 +6720,7 @@ fn soft_subtitle_mp4_and_legacy_copy_keep_captions_and_originals() {
                 track(),
                 subtitle_attach::Container::Mkv,
                 false,
+                None,
                 (ffmpeg, ffprobe),
                 &mut cancel,
             )
