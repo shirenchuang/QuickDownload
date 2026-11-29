@@ -3,6 +3,7 @@ use crate::{
     engine::{safe_component, safe_component_limited, INPUT_LIMIT},
     history_export::csv_row,
     model::MAX_SAFE_JSON_INTEGER,
+    output_folders::storage::{inspect_destination, Storage},
     output_inventory::{self, OutputFile},
     queue::Queue,
 };
@@ -11,12 +12,12 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{hash_map::Entry, HashMap, HashSet},
     fs::{self, File},
-    io::{Read, Write},
+    io::{self, Read, Write},
     path::Path,
     time::{Duration, Instant},
 };
 use tokio::sync::watch;
-use zip::{write::SimpleFileOptions, CompressionMethod, ZipWriter};
+use zip::{result::ZipError, write::SimpleFileOptions, CompressionMethod, ZipWriter};
 
 const MAX_FILES: usize = 5000;
 const BATCH_TASK_LIMIT: usize = 1000;
@@ -187,6 +188,14 @@ pub(crate) fn export(
     progress: impl Fn(Progress),
 ) -> Result<Receipt, String> {
     let total_bytes = validate(&files, batch.as_ref().map(|scope| scope.id))?;
+    if *cancel.borrow() {
+        return Err("已取消成品导出。".into());
+    }
+    let parent = destination
+        .parent()
+        .filter(|path| path.is_absolute())
+        .ok_or("请选择本机的 ZIP 保存位置。")?;
+    check_destination(inspect_destination(parent, true), total_bytes)?;
     let batch_manifest = batch
         .map(|scope| {
             let mut packed = HashMap::new();
@@ -202,14 +211,10 @@ pub(crate) fn export(
             )
         })
         .transpose()?;
-    let parent = destination
-        .parent()
-        .filter(|path| path.is_absolute())
-        .ok_or("请选择本机的 ZIP 保存位置。")?;
     let mut draft = tempfile::Builder::new()
         .prefix(".quickdownload-delivery-")
         .tempfile_in(parent)
-        .map_err(zip_error)?;
+        .map_err(write_error)?;
     let mut archive = ZipWriter::new(draft.as_file_mut());
     let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
     let total_files = files.len();
@@ -266,7 +271,7 @@ pub(crate) fn export(
                 &entry_name,
                 stored.large_file(file.bytes >= u64::from(u32::MAX)),
             )
-            .map_err(zip_error)?;
+            .map_err(archive_error)?;
         let mut remaining = file.bytes;
         let mut hash = Sha256::new();
         while remaining > 0 {
@@ -278,7 +283,7 @@ pub(crate) fn export(
             if read == 0 {
                 return Err(changed());
             }
-            archive.write_all(&buffer[..read]).map_err(zip_error)?;
+            archive.write_all(&buffer[..read]).map_err(write_error)?;
             hash.update(&buffer[..read]);
             remaining -= read as u64;
             copied_bytes += read as u64;
@@ -312,8 +317,10 @@ pub(crate) fn export(
         csv_row(&mut manifest, &record).map_err(zip_error)?;
         writeln!(&mut checksums, "{digest}  {entry_name}").map_err(zip_error)?;
     }
-    archive.start_file(MANIFEST, stored).map_err(zip_error)?;
-    archive.write_all(&manifest).map_err(zip_error)?;
+    archive
+        .start_file(MANIFEST, stored)
+        .map_err(archive_error)?;
+    archive.write_all(&manifest).map_err(write_error)?;
     writeln!(
         &mut checksums,
         "{}  {MANIFEST}",
@@ -323,8 +330,8 @@ pub(crate) fn export(
     if let Some(manifest) = batch_manifest {
         archive
             .start_file(BATCH_MANIFEST, stored)
-            .map_err(zip_error)?;
-        archive.write_all(&manifest).map_err(zip_error)?;
+            .map_err(archive_error)?;
+        archive.write_all(&manifest).map_err(write_error)?;
         writeln!(
             &mut checksums,
             "{}  {BATCH_MANIFEST}",
@@ -332,20 +339,22 @@ pub(crate) fn export(
         )
         .map_err(zip_error)?;
     }
-    archive.start_file(CHECKSUMS, stored).map_err(zip_error)?;
-    archive.write_all(&checksums).map_err(zip_error)?;
+    archive
+        .start_file(CHECKSUMS, stored)
+        .map_err(archive_error)?;
+    archive.write_all(&checksums).map_err(write_error)?;
     archive
         .finish()
-        .map_err(zip_error)?
+        .map_err(archive_error)?
         .sync_all()
-        .map_err(zip_error)?;
-    let bytes = draft.as_file().metadata().map_err(zip_error)?.len();
+        .map_err(write_error)?;
+    let bytes = draft.as_file().metadata().map_err(write_error)?.len();
     if *cancel.borrow() {
         return Err("已取消成品导出。".into());
     }
     draft
         .persist_noclobber(destination)
-        .map_err(|error| zip_error(error.error))?;
+        .map_err(|error| write_error(error.error))?;
     Ok(Receipt {
         name: destination
             .file_name()
@@ -355,6 +364,21 @@ pub(crate) fn export(
         files: total_files,
         bytes,
     })
+}
+
+fn check_destination(storage: Storage, total_bytes: u64) -> Result<(), &'static str> {
+    match storage {
+        // Stored entries also require space for ZIP headers and the generated manifests.
+        Storage::Available { free_bytes, .. } if free_bytes <= total_bytes => {
+            Err("保存位置的空间不足。请更换保存位置，或减少本次打包的文件。")
+        }
+        Storage::Disconnected => Err("目标磁盘未连接。请重新连接，或选择其他保存位置。"),
+        Storage::ReadOnly => Err("目标磁盘是只读的。请选择可写的保存位置。"),
+        Storage::Missing | Storage::NotDirectory | Storage::Inaccessible => {
+            Err("无法访问 ZIP 的保存文件夹。请选择其他保存位置。")
+        }
+        Storage::Available { .. } | Storage::Unknown => Ok(()),
+    }
 }
 
 fn archive_name(folder: &str, original: &str, used: &mut HashSet<String>) -> String {
@@ -383,6 +407,76 @@ fn archive_name(folder: &str, original: &str, used: &mut HashSet<String>) -> Str
     result
 }
 
+fn archive_error(error: ZipError) -> String {
+    match error {
+        ZipError::Io(error) => write_error(error),
+        other => zip_error(other),
+    }
+}
+
+fn write_error(error: io::Error) -> String {
+    use io::ErrorKind;
+    let message = match error.kind() {
+        ErrorKind::StorageFull | ErrorKind::QuotaExceeded => {
+            "写入时保存位置的空间或配额不足。请更换位置后重新保存。"
+        }
+        ErrorKind::ReadOnlyFilesystem | ErrorKind::PermissionDenied => {
+            "无法写入所选文件夹。请选择可写的保存位置。"
+        }
+        ErrorKind::NotFound | ErrorKind::NotADirectory | ErrorKind::NotConnected => {
+            "保存位置已不可用。请重新连接磁盘，或选择其他保存位置。"
+        }
+        ErrorKind::AlreadyExists => "该 ZIP 文件名已被占用。请选择新的文件名。",
+        _ => return zip_error(error),
+    };
+    message.into()
+}
+
 fn zip_error(error: impl std::fmt::Display) -> String {
     format!("无法写入成品 ZIP。{error}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn destination_check_blocks_known_storage_problems_and_allows_unknown_capacity() {
+        let capacity = |free_bytes| Storage::Available {
+            free_bytes,
+            volume: None,
+        };
+        assert!(check_destination(capacity(8191), 8192)
+            .unwrap_err()
+            .contains("空间不足"));
+        assert!(check_destination(capacity(8192), 8192).is_err());
+        assert!(check_destination(capacity(0), 0).is_err());
+        assert!(check_destination(capacity(8193), 8192).is_ok());
+        assert!(check_destination(Storage::Unknown, 8192).is_ok());
+        assert!(check_destination(Storage::Disconnected, 8192)
+            .unwrap_err()
+            .contains("未连接"));
+        assert!(check_destination(Storage::ReadOnly, 8192)
+            .unwrap_err()
+            .contains("只读"));
+        for storage in [
+            Storage::Missing,
+            Storage::NotDirectory,
+            Storage::Inaccessible,
+        ] {
+            assert!(check_destination(storage, 8192)
+                .unwrap_err()
+                .contains("无法访问"));
+        }
+    }
+
+    #[test]
+    fn io_failures_after_preflight_have_actionable_messages() {
+        let error = |kind| ZipError::Io(io::Error::from(kind));
+        assert!(archive_error(error(io::ErrorKind::StorageFull)).contains("空间或配额不足"));
+        assert!(archive_error(error(io::ErrorKind::QuotaExceeded)).contains("空间或配额不足"));
+        assert!(write_error(io::ErrorKind::ReadOnlyFilesystem.into()).contains("可写"));
+        assert!(write_error(io::ErrorKind::NotConnected.into()).contains("重新连接磁盘"));
+        assert!(write_error(io::ErrorKind::AlreadyExists.into()).contains("已被占用"));
+    }
 }
