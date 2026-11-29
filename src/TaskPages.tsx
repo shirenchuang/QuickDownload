@@ -1,15 +1,14 @@
 import { useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 
-const pageSize = 50
-
-export function TaskPages<T>({ tasks, renderTask, empty, label, listClassName = 'task-list', listTag = 'div' }: {
+export function TaskPages<T>({ tasks, renderTask, empty, label, listClassName = 'task-list', listTag = 'div', pageSize = 50 }: {
   tasks: T[]
   renderTask: (task: T) => ReactNode
   empty: ReactNode
   label?: string
   listClassName?: string
   listTag?: 'div' | 'ol'
+  pageSize?: number
 }) {
   const [requested, setPage] = useState(1)
   const list = useRef<HTMLDivElement>(null)

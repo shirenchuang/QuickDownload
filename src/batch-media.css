@@ -89,6 +89,11 @@ dialog.batch-media-dialog[open] { display: flex; flex-direction: column; max-hei
 .batch-transcription-options { margin-top: 10px; }
 .transcription-status { margin-right: 7px; white-space: nowrap; }
 .transcription-jobs { display: grid; gap: 9px; }
+.transcription-job-toolbar { display: flex; flex: none; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 9px; }
+.transcription-job-toolbar .task-search { flex: 1 1 170px; min-width: 0; }
+.transcription-job-toolbar > label:last-child { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+.transcription-job-toolbar select { min-height: 29px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--white); color: var(--ink); }
+.transcription-job-list { display: grid; gap: 9px; }
 .transcription-job { padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere; font-size: 12px; }
 .transcription-job h3 { font-size: 13px; }
 .transcription-job :is(p, details) { margin-block: 6px; }
