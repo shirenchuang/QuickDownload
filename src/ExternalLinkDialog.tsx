@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api, batchLinkLimit, message } from './api'
 import type { ExternalLink, InboxImportReceipt } from './api'
 import { RetryTime, useRetryClock } from './RetryTime'
 import { displaySchedule } from './SchedulePicker'
+import { TaskPages } from './TaskPages'
 import { Icon, Modal } from './ui'
 import './external-inbox.css'
 
@@ -28,6 +29,22 @@ export default function ExternalLinkDialog({ initial, disabled, switchingDraft, 
   const busy = Boolean(working) || switchingDraft
   const [receipt, setReceipt] = useState<InboxImportReceipt>()
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [confirmation, setConfirmation] = useState<{ selected: ExternalLink[]; matching: ExternalLink[] }>()
+  const [wholeResult, setWholeResult] = useState(false)
+  const confirmHeading = useRef<HTMLHeadingElement>(null)
+  const removeButton = useRef<HTMLButtonElement>(null)
+  const dialogStart = useRef<HTMLElement>(null)
+  const returnFocus = useRef(false)
+  useEffect(() => {
+    if (confirmation) confirmHeading.current?.focus()
+    else if (returnFocus.current) {
+      returnFocus.current = false
+      const button = removeButton.current
+      if (button?.disabled) dialogStart.current?.focus()
+      else button?.focus()
+    }
+  }, [confirmation])
   const failedCount = links.filter(link => link.analysisFailed).length
   const matched = filterLinks(links, query, scope)
   const last = lastPage(matched)
@@ -37,6 +54,7 @@ export default function ExternalLinkDialog({ initial, disabled, switchingDraft, 
   const now = useRetryClock(links.map(link => link.retryAt))
   const readyToAnalyze = selected.filter(link => (link.retryAt ?? 0) <= now)
   const waiting = selected.length - readyToAnalyze.length
+  const targets = wholeResult ? confirmation?.matching : confirmation?.selected
 
   function updateLinks(received: ExternalLink[], selectNew = false) {
     const known = new Set(links.map(link => link.id))
@@ -60,6 +78,7 @@ export default function ExternalLinkDialog({ initial, disabled, switchingDraft, 
   async function reload() {
     setWorking('refresh')
     setError('')
+    setNotice('')
     try {
       updateLinks(await api.getExternalLinks(), !links.length)
     } catch (failure) {
@@ -72,6 +91,7 @@ export default function ExternalLinkDialog({ initial, disabled, switchingDraft, 
   async function importFile() {
     setWorking('import')
     setError('')
+    setNotice('')
     setReceipt(undefined)
     try {
       const imported = await api.importExternalLinks()
@@ -86,14 +106,22 @@ export default function ExternalLinkDialog({ initial, disabled, switchingDraft, 
     }
   }
 
+  function cancelRemoval() {
+    returnFocus.current = true
+    setConfirmation(undefined)
+    setError('')
+  }
+
   async function remove() {
-    if (!selected.length) return
+    if (!targets?.length || busy || disabled) return
     setWorking('remove')
     setError('')
-    const ids = new Set(selected.map(link => link.id))
+    const ids = new Set(targets.map(link => link.id))
     try {
       await onRemove([...ids])
       updateLinks(links.filter(link => !ids.has(link.id)))
+      setNotice('所选链接已从收件箱移除。')
+      cancelRemoval()
     } catch (failure) {
       setError(message(failure))
     } finally {
@@ -101,9 +129,36 @@ export default function ExternalLinkDialog({ initial, disabled, switchingDraft, 
     }
   }
 
+  if (confirmation && targets) return <Modal title="链接收件箱" onClose={cancelRemoval} closeDisabled={busy}>
+    <h3 className="external-inbox-confirm-heading" tabIndex={-1} ref={confirmHeading}>确认移除链接</h3>
+    {confirmation.matching.length > visible.length && <fieldset className="external-inbox-remove-scope" disabled={busy}>
+      <legend>移除范围</legend>
+      <label className="checkline"><input type="radio" name="inbox-removal-scope" checked={!wholeResult}
+        onChange={() => { setWholeResult(false); setError('') }} />本页所选 {confirmation.selected.length} 条</label>
+      <label className="checkline"><input type="radio" name="inbox-removal-scope" checked={wholeResult}
+        onChange={() => { setWholeResult(true); setError('') }} />
+        {query.trim() || scope !== 'all' ? '全部匹配' : '整个收件箱'} {confirmation.matching.length} 条（含其他页）
+      </label>
+    </fieldset>}
+    <TaskPages key={String(wholeResult)} tasks={targets} listTag="ol" label="将移除的链接"
+      listClassName="external-inbox-list external-inbox-remove-list" empty={null}
+      renderTask={link => <li key={link.id}>
+        {link.title && <strong dir="auto">{link.title}</strong>}
+        <span dir="ltr" className={link.title ? 'external-inbox-source' : undefined}>{link.url}</span>
+      </li>} />
+    {error && <p className="dialog-error" role="alert">{error}</p>}
+    <div className="dialog-actions">
+      <button type="button" className="secondary-button" disabled={busy} onClick={cancelRemoval}>返回收件箱</button>
+      <button type="button" className="primary-button" disabled={disabled || busy} onClick={() => void remove()}>
+        {working === 'remove' ? '正在移除…' : `移除 ${targets.length} 条链接`}
+      </button>
+    </div>
+  </Modal>
+
   return <Modal title="链接收件箱" onClose={onClose} closeDisabled={busy}>
     <div className="external-inbox-import">
       <button type="button" className="secondary-button" data-autofocus={links.length === 0 || undefined} disabled={busy}
+        ref={element => { if (!links.length) dialogStart.current = element }}
         onClick={() => void importFile()}><Icon name="folder" tiny />{working === 'import' ? '正在导入…' : '导入链接清单'}</button>
       <button type="button" className="secondary-button" disabled={busy}
         onClick={() => void reload()}><Icon name="retry" tiny />{working === 'refresh' ? '正在刷新…' : '刷新'}</button>
@@ -113,11 +168,13 @@ export default function ExternalLinkDialog({ initial, disabled, switchingDraft, 
       <span>新增 {receipt.added} 条{receipt.duplicates > 0 && ` · 重复 ${receipt.duplicates} 条`}
         {receipt.updatedTitles > 0 && ` · 补充 ${receipt.updatedTitles} 个标题`}{receipt.skipped > 0 && ` · 跳过 ${receipt.skipped} 项`}</span>
     </p>}
+    {notice && <p className="detail-text" role="status">{notice}</p>}
     {links.length > 0 && <>
       <p className="detail-text">勾选本页要解析的链接。加入队列后，已处理的链接会从收件箱移除。</p>
       <div className="external-inbox-search">
         <Icon name="search" tiny />
         <input type="search" placeholder="搜索作品标题或链接" aria-label="搜索作品标题或链接" data-autofocus
+          ref={element => { if (links.length) dialogStart.current = element }}
           value={query} disabled={busy} onChange={event => { setQuery(event.target.value); setPage(0) }} />
         {(failedCount > 0 || scope !== 'all') && <label className="external-inbox-scope">链接状态
           <select value={scope} disabled={busy} onChange={event => {
@@ -181,8 +238,13 @@ export default function ExternalLinkDialog({ initial, disabled, switchingDraft, 
     {error && <p className="dialog-error" role="alert">{error}</p>}
     {draftError && <p className="dialog-error" role="alert">{draftError}</p>}
     <div className="dialog-actions external-inbox-actions">
-      <button type="button" className="secondary-button" disabled={busy || selected.length === 0}
-        onClick={() => void remove()}>{working === 'remove' ? '正在移除…' : '移除所选'}</button>
+      <button type="button" className="secondary-button" ref={removeButton} disabled={disabled || busy || selected.length === 0}
+        onClick={() => {
+          setNotice('')
+          setError('')
+          setWholeResult(false)
+          setConfirmation({ selected, matching: matched })
+        }}>移除所选</button>
       <button type="button" className="secondary-button" disabled={busy} onClick={onClose}>关闭</button>
       <button type="button" className="primary-button" disabled={disabled || busy || readyToAnalyze.length === 0}
         onClick={() => onAnalyze(readyToAnalyze)}>
