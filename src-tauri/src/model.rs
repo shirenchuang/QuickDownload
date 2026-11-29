@@ -909,6 +909,8 @@ pub struct Task {
     pub rate_limit_retry_used: bool,
     #[serde(default, skip_deserializing, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) site_limit_retry_available: bool,
+    #[serde(default, skip_deserializing, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) network_retry_available: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) network_retry: Option<crate::network_retry::Retry>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

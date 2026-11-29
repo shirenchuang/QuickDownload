@@ -207,7 +207,6 @@ export type Task = {
   destination: string
   outputPath: string | null
   error: string | null
-  diagnostics?: { retryableNetwork?: NetworkFailureReason }
   progress: number | null
   speed: number | null
   eta: number | null
@@ -219,6 +218,7 @@ export type Task = {
   rateLimitedUntil?: number | null
   rateLimitRetryUsed?: boolean
   siteLimitRetryAvailable?: boolean
+  networkRetryAvailable?: boolean
   waitingForSiteDownloadLimit?: number
   waitingForSiteRecovery?: boolean
   networkRetry?: { attempt: number; at: number; reason: NetworkFailureReason }
@@ -612,7 +612,7 @@ export type Tools = {
 }
 export type TaskAction = 'pause' | 'resume' | 'retry' | 'retry_archived' | 'retry_limited' | 'retry_network_now' | 'retry_site_once' |
   'restart_from_start' | 'remove' | 'finish_recording' | 'prioritize' | 'start_now'
-export type QueueSelectionAction = { kind: 'prioritize' | 'pause' | 'resume' | 'retry' | 'retryNetwork' | 'clearSchedule' } |
+export type QueueSelectionAction = { kind: 'prioritize' | 'pause' | 'resume' | 'retry' | 'retryNetwork' | 'retrySiteOnce' | 'clearSchedule' } |
   { kind: 'schedule'; scheduledAt: number }
 export type QueueSelectionResult = { applied: number; skipped: number }
 export type PendingMovePlan = { destination: string; token: string; rows: {

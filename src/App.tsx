@@ -1046,6 +1046,7 @@ export function App() {
       resume: '已继续',
       retry: '已重新排队',
       retryNetwork: '已重新排队',
+      retrySiteOnce: '已安排限流重试',
       schedule: '已设置开始时间',
       clearSchedule: '已取消定时',
     }[action.kind]
@@ -1584,7 +1585,7 @@ export function App() {
     </div>
     {batchResultsOpen && <Suspense fallback={<p className="sr-only" role="status">正在读取批次结果…</p>}>
       <BatchResults tasks={tasks} batches={snapshot?.downloadBatches} onOpen={openBatchTasks}
-        onOpenTask={openLibraryTask} onRetryNetworkTasks={ids => runQueueSelection(ids, { kind: 'retryNetwork' })}
+        onOpenTask={openLibraryTask} onRetryTasks={runQueueSelection}
         onApplyGuidedRetries={applyGuidedRetries} onClose={() => setBatchResultsOpen(false)} />
     </Suspense>}
     {extractorCatalog && <Suspense fallback={<p className="sr-only" role="status">正在打开网站支持查询…</p>}>
