@@ -8571,6 +8571,22 @@ fn download_selection_matches_preview_and_allows_a_corrected_retry() {
                 },
                 Rejection::SourceMetadata,
             ),
+            (
+                measured.clone(),
+                SelectionRules {
+                    description_excludes: Some("[a&b] '课程' +".into()),
+                    ..Default::default()
+                },
+                Rejection::Content,
+            ),
+            (
+                media.clone(),
+                SelectionRules {
+                    description_contains: Some("完整说明".into()),
+                    ..Default::default()
+                },
+                Rejection::Content,
+            ),
         ];
         let database = directory.path().join("queue.sqlite3");
         let queue = Queue::open(&database, settings.clone(), tools.clone()).unwrap();
@@ -8614,6 +8630,7 @@ fn download_selection_matches_preview_and_allows_a_corrected_retry() {
         assert_eq!(first.status, Status::Filtered);
         let corrected = DownloadOptions {
             selection: SelectionRules {
+                description_excludes: Some("预告".into()),
                 metadata: crate::media_metadata::MediaMetadataRules {
                     min_views: Some(1300),
                     ..Default::default()
@@ -8655,6 +8672,8 @@ fn download_selection_matches_preview_and_allows_a_corrected_retry() {
                 title_contains: Some(" [q&a] '访谈' + ".into()),
                 title_excludes: Some("预告".into()),
                 publisher_contains: Some(r#"a & b "原声""#.into()),
+                description_contains: Some(" [a&b] '课程' + ".into()),
+                description_excludes: Some("预告".into()),
                 live_filter: Some(LiveFilter::OnDemand),
                 filters: vec!["duration = 1".into(), "title ^= 'QuickDownload'".into()],
                 ..Default::default()
