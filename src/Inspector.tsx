@@ -568,7 +568,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
   }
 
   function useQuality(value: number | null, basis?: QualityBasis) {
-    assign('quality', value, { qualityBasis: value === null ? undefined : basis })
+    assign('quality', value, { qualityBasis: value === null ? options.qualityBasis : basis })
     qualityControl.current?.focus()
   }
 

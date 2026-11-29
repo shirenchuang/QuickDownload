@@ -206,7 +206,7 @@ impl IssueKind {
             ),
             Self::VideoQuality => (
                 crate::model::video_picture::QUALITY_CAP_UNAVAILABLE,
-                "选择「调整选项后重试」，提高画质上限或改用最高可用。",
+                "可以核对最高可用画质，或调整选项并提高上限后重试。",
             ),
             Self::Subtitle => (
                 "没有找到所选字幕",
@@ -753,6 +753,7 @@ pub struct DiagnosticReport {
 #[serde(rename_all = "camelCase")]
 enum RetrySuggestion {
     AutomaticFormat,
+    HighestAvailableQuality,
     AudioLanguageFallback,
     VideoCodecFallback,
     VideoPictureFallback,
@@ -765,6 +766,7 @@ enum RetrySuggestion {
 #[serde(rename_all = "camelCase")]
 pub(crate) enum RetryChange {
     AutomaticFormat,
+    RemoveQualityCap,
     AllowAudioFallback,
     AllowCodecFallback,
     AllowPictureFallback,
@@ -781,6 +783,7 @@ impl RetrySuggestion {
     fn for_issue(issue: IssueKind) -> Option<Self> {
         Some(match issue {
             IssueKind::Format => Self::AutomaticFormat,
+            IssueKind::VideoQuality => Self::HighestAvailableQuality,
             IssueKind::AudioLanguage => Self::AudioLanguageFallback,
             IssueKind::VideoCodec => Self::VideoCodecFallback,
             IssueKind::VideoPicture => Self::VideoPictureFallback,
@@ -805,7 +808,13 @@ impl RetrySuggestion {
                 options.hls_sections.clear();
                 changes.push(RetryChange::WholeHls);
             }
-            Self::AutomaticFormat | Self::WholeHls => return None,
+            Self::HighestAvailableQuality
+                if !manual && options.wants_video() && options.quality.is_some() =>
+            {
+                options.quality = None;
+                changes.push(RetryChange::RemoveQualityCap);
+            }
+            Self::AutomaticFormat | Self::HighestAvailableQuality | Self::WholeHls => return None,
             _ if manual => return None,
             _ => {
                 if matches!(
@@ -1101,6 +1110,10 @@ mod tests {
         for (error, suggestion) in [
             ("Requested format is not available", "automaticFormat"),
             (
+                crate::model::video_picture::QUALITY_CAP_UNAVAILABLE,
+                "highestAvailableQuality",
+            ),
+            (
                 crate::model::audio_preference::UNAVAILABLE,
                 "audioLanguageFallback",
             ),
@@ -1127,6 +1140,31 @@ mod tests {
         let report =
             serde_json::to_value(DiagnosticTrace::legacy("HTTP Error 429").report()).unwrap();
         assert!(report.get("suggestion").is_none());
+    }
+
+    #[test]
+    fn quality_retry_removes_only_an_active_automatic_cap() {
+        use crate::model::QualityBasis;
+
+        let trace = DiagnosticTrace::legacy(crate::model::video_picture::QUALITY_CAP_UNAVAILABLE);
+        let mut options = DownloadOptions {
+            quality: Some(1080),
+            quality_basis: QualityBasis::ShortEdge,
+            container: "mkv".into(),
+            include_cover: true,
+            ..DownloadOptions::default()
+        };
+        let edit = trace.retry_edit(&options).unwrap();
+        assert_eq!(edit.changes, [RetryChange::RemoveQualityCap]);
+        options.quality = None;
+        assert_eq!(
+            serde_json::to_value(edit.options).unwrap(),
+            serde_json::to_value(&options).unwrap()
+        );
+        assert!(trace.retry_edit(&options).is_none());
+        options.quality = Some(1080);
+        options.advanced.format_selector = Some("b".into());
+        assert!(trace.retry_edit(&options).is_none());
     }
 
     #[test]

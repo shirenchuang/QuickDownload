@@ -7,6 +7,10 @@ import { Icon, Modal } from './ui'
 import './batch-media.css'
 import './batch-retry.css'
 
+function defaultSelected(changes: GuidedRetryRequest['changes']) {
+  return !changes.includes('wholeHls') && !changes.includes('removeQualityCap')
+}
+
 function SkippedTasks({ tasks, afterApply, open }: { tasks: GuidedRetrySkipped[]; afterApply?: boolean; open?: boolean }) {
   if (!tasks.length) return null
   return <details className="guided-retry-skipped" open={open}>
@@ -26,7 +30,8 @@ export default function BatchRetryDialog({ ids, onApply, onClose }: { ids: strin
   const [error, setError] = useState('')
   const ready = preview?.rows.filter(row => row.kind === 'ready') ?? []
   const skipped = preview?.rows.filter(row => row.kind === 'skipped') ?? []
-  const trackRepairs = ready.filter(row => !row.changes.includes('wholeHls'))
+  const trackRepairs = ready.filter(row => defaultSelected(row.changes))
+  const qualityRepairs = ready.filter(row => row.changes.includes('removeQualityCap'))
   const selected = ready.filter(row => checked.has(row.id))
 
   useEffect(() => {
@@ -34,7 +39,7 @@ export default function BatchRetryDialog({ ids, onApply, onClose }: { ids: strin
     void api.previewGuidedRetries(ids).then(value => {
       if (!current) return
       setPreview(value)
-      setChecked(new Set(value.rows.flatMap(row => row.kind === 'ready' && !row.changes.includes('wholeHls') ? [row.id] : [])))
+      setChecked(new Set(value.rows.flatMap(row => row.kind === 'ready' && defaultSelected(row.changes) ? [row.id] : [])))
     }, failure => { if (current) setError(message(failure)) })
     return () => { current = false }
   }, [ids, revision])
@@ -66,6 +71,8 @@ export default function BatchRetryDialog({ ids, onApply, onClose }: { ids: strin
             <span role="status">已勾选 {selected.length} / {ready.length} 项</span>
             {trackRepairs.length > 0 && <button className="secondary-button" type="button" disabled={applying}
               onClick={() => setChecked(new Set([...checked, ...trackRepairs.map(row => row.id)]))}>全选选轨修复</button>}
+            {qualityRepairs.length > 0 && <button className="secondary-button" type="button" disabled={applying}
+              onClick={() => setChecked(new Set([...checked, ...qualityRepairs.map(row => row.id)]))}>全选画质修复</button>}
             <button className="media-link-button" type="button" disabled={applying || !selected.length}
               onClick={() => setChecked(new Set())}>清空</button>
           </div>

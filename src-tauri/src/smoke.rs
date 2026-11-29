@@ -5455,30 +5455,33 @@ fn named_quality_caps_select_portrait_video_and_merge_its_audio() {
         let tasks = wait_for_finished(&queue).await;
         assert_eq!(tasks[0].status, Status::Done, "{:?}", tasks[0].error);
         assert_eq!(tasks[0].options.quality_basis, QualityBasis::ShortEdge);
-        let (_, output) = crate::output_inventory::playback_selection(&tasks[0])
-            .unwrap()
-            .unwrap();
         let (_, ffprobe) = tools.ffmpeg_tools().unwrap();
-        let measured = Command::new(ffprobe)
-            .args([
-                "-v",
-                "error",
-                "-show_entries",
-                "stream=codec_type,width,height",
-                "-of",
-                "json",
-            ])
-            .arg(output)
-            .output()
-            .unwrap();
-        assert!(measured.status.success());
-        let streams: serde_json::Value = serde_json::from_slice(&measured.stdout).unwrap();
-        assert_eq!(
-            streams["streams"],
-            serde_json::json!([
-                {"codec_type":"video","width":1080,"height":1920}, {"codec_type":"audio"},
-            ])
-        );
+        let assert_output = |task: &Task, width, height| {
+            let (_, output) = crate::output_inventory::playback_selection(task)
+                .unwrap()
+                .unwrap();
+            let measured = Command::new(ffprobe)
+                .args([
+                    "-v",
+                    "error",
+                    "-show_entries",
+                    "stream=codec_type,width,height",
+                    "-of",
+                    "json",
+                ])
+                .arg(output)
+                .output()
+                .unwrap();
+            assert!(measured.status.success());
+            let streams: serde_json::Value = serde_json::from_slice(&measured.stdout).unwrap();
+            assert_eq!(
+                streams["streams"],
+                serde_json::json!([
+                    {"codec_type":"video","width":width,"height":height}, {"codec_type":"audio"},
+                ])
+            );
+        };
+        assert_output(&tasks[0], 1080, 1920);
         assert_eq!(tasks[1].status, Status::Failed);
         assert_eq!(
             tasks[1].error.as_deref(),
@@ -5487,6 +5490,46 @@ fn named_quality_caps_select_portrait_video_and_merge_its_audio() {
             tasks[1].diagnostics
         );
         assert!(tasks[1].output_path.is_none());
+        queue.set_paused(true).unwrap();
+        let failed = &tasks[1];
+        let diagnostics =
+            serde_json::to_value(queue.task_diagnostics(&failed.id).unwrap()).unwrap();
+        assert_eq!(
+            diagnostics["retryEdit"]["changes"],
+            serde_json::json!(["removeQualityCap"])
+        );
+        assert!(diagnostics["retryEdit"]["options"]["quality"].is_null());
+        let preview = serde_json::to_value(
+            queue
+                .preview_guided_retries(vec![failed.id.clone()])
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            preview["rows"][0]["changes"],
+            diagnostics["retryEdit"]["changes"]
+        );
+        let request = |changes: serde_json::Value| {
+            serde_json::from_value(serde_json::json!({"id":failed.id,"changes":changes})).unwrap()
+        };
+        let stale = queue
+            .apply_guided_retries(vec![request(serde_json::json!(["automaticFormat"]))])
+            .unwrap();
+        assert_eq!(serde_json::to_value(stale).unwrap()["applied"], 0);
+        assert_eq!(queue.snapshot().tasks[1].id, failed.id);
+        let applied = queue
+            .apply_guided_retries(vec![request(preview["rows"][0]["changes"].clone())])
+            .unwrap();
+        assert_eq!(serde_json::to_value(applied).unwrap()["applied"], 1);
+        let pending = &queue.snapshot().tasks[1];
+        assert_eq!(pending.status, Status::Waiting);
+        assert_eq!(pending.destination, failed.destination);
+        assert!(pending.options.quality.is_none());
+        assert_eq!(pending.options.quality_basis, QualityBasis::ShortEdge);
+        queue.set_paused(false).unwrap();
+        let retried = wait_for_finished(&queue).await;
+        assert_eq!(retried[1].status, Status::Done, "{:?}", retried[1].error);
+        assert_output(&retried[1], 1620, 2400);
     });
 }
 
