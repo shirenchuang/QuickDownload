@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { api, message, type OutputSourceReview } from './api'
 import { CopyFeedback, useCopyText } from './CopyFeedback'
+import { trackDescription } from './plan-media'
 import { SavedComments } from './SavedComments'
 import { Icon } from './ui'
 
@@ -17,6 +18,7 @@ export function SourceOutputReview({ review, embedded = false }: { review: Outpu
   const citation = [title, ...fields.map(row => row.label + ' ' + row.value)].filter(Boolean).join('\n')
   const description = review.kind === 'source' ? review.description : review.text
   const truncated = review.kind === 'source' ? review.descriptionTruncated : review.truncated
+  const tracks = review.kind === 'source' ? review.selectedTracks?.map(trackDescription) ?? [] : []
 
   return <div className="source-review">
     {citation && <section className="source-credit" aria-label="来源引用">
@@ -37,7 +39,16 @@ export function SourceOutputReview({ review, embedded = false }: { review: Outpu
         <Icon name="clipboard" tiny />{truncated ? '复制简介预览' : '复制简介'}
       </button>
     </section>}
-    {!citation && !description?.trim() && <p className="detail-text">文件中没有可预览的来源资料。</p>}
+    {tracks.length > 0 && <details className="media-detail output-chapters">
+      <summary><span><Icon name="list" tiny />来源记录中的选轨</span><Icon name="chevron" tiny /></summary>
+      <ol className="output-review-tracks saved-source-tracks" aria-label="来源记录中的选轨" role="list">
+        {tracks.map((track, index) => <li key={index}><span>{track}</span></li>)}
+      </ol>
+      <button className="secondary-button" type="button" onClick={() => void copy('选轨记录', tracks.join('\n'))}>
+        <Icon name="clipboard" tiny />复制选轨记录
+      </button>
+    </details>}
+    {!citation && !description?.trim() && !tracks.length && <p className="detail-text">文件中没有可预览的来源资料。</p>}
     <CopyFeedback selection={selection} />
   </div>
 }

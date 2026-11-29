@@ -20,8 +20,8 @@ import { describeFormatSort } from './format-sort'
 import { formatDuration, Icon, Modal, Platform } from './ui'
 import { videoCodecLabels } from './video-codecs'
 import { loudnessLabels, activeAudioLoudness } from './audio-formats'
-import { audioChannelLabel, audioPreferenceLabel, normalizedAudioPreference } from './audio-preference'
-import { fpsLabel, videoPictureLabel } from './video-picture'
+import { audioPreferenceLabel, normalizedAudioPreference } from './audio-preference'
+import { videoPictureLabel } from './video-picture'
 import { storageCoverage, storageGroups, storageLabel, storageNeedsAttention, storageWarning } from './download-storage'
 import { automaticTranscriptionOutputs, transcriptionOutputLanguage, transcriptionOutputLanguages } from './transcription'
 import type { TranscriptionSettingsValue } from './transcription'
@@ -32,7 +32,7 @@ import { TaskOutputs } from './TaskOutputs'
 import { taskDownloadSpec } from './task-download-summary'
 import { indexCompletedDownloads } from './task-origin'
 import type { DownloadEditorContext } from './Inspector'
-import { planFormatCheckLabels, trackDimensions, videoAudioLabels, videoAudioSummary } from './plan-media'
+import { planFormatCheckLabels, trackDescription, videoAudioLabels, videoAudioSummary } from './plan-media'
 import './download-preview.css'
 
 export type EnqueueDraft = { items: MediaItem[]; options: DownloadOptions; preferences: EnqueuePreferences; orderLabel?: string }
@@ -48,13 +48,6 @@ const simulationPageSize = 12
 function missingPlanDetails(row: SimulatedPlanRow) {
   return Boolean(row.warning && !row.filtered && !row.sourceId && !row.files.length && !row.sidecars?.length && !row.formatIds.length)
 }
-
-const planTrackLabel = {
-  video: '视频分轨',
-  audio: '音轨',
-  muxed: '自带声音',
-  unknown: '轨道信息未知',
-} as const
 
 const sidecarLabel = {
   subtitle: '字幕',
@@ -85,11 +78,6 @@ const actionsWithNotice = new Set<PlanReviewRow['action']>([
 
 function normalizeSearch(text: string) {
   return text.normalize('NFKC').toLocaleLowerCase()
-}
-
-function trackDescription(track: NonNullable<SimulatedPlanRow['tracks']>[number]) {
-  return [planTrackLabel[track.kind], trackDimensions(track), track.dynamicRange, fpsLabel(track.fps), track.videoCodec,
-    track.audioCodec, track.audioChannels && audioChannelLabel(track.audioChannels), track.note, track.language, track.id].filter(Boolean).join(' · ')
 }
 
 function sidecarDescription(file: NonNullable<SimulatedPlanRow['sidecars']>[number]) {

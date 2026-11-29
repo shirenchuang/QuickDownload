@@ -1,3 +1,4 @@
+use super::source_tracks::{self, TrackRows};
 use crate::{engine, model::web_url, portable_file};
 use serde::{
     de::{IgnoredAny, MapAccess, Visitor},
@@ -20,12 +21,14 @@ pub(crate) struct SourceInformation {
     url: Option<String>,
     description: Option<String>,
     description_truncated: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    selected_tracks: Vec<engine::SourceTrackDescription>,
 }
 
 struct SourceFields;
 
 impl<'de> Visitor<'de> for SourceFields {
-    type Value = Value;
+    type Value = (Value, Vec<engine::SourceTrackDescription>);
 
     fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("a yt-dlp metadata object")
@@ -33,10 +36,23 @@ impl<'de> Visitor<'de> for SourceFields {
 
     fn visit_map<M: MapAccess<'de>>(self, mut input: M) -> Result<Self::Value, M::Error> {
         let mut fields = Map::new();
+        let mut requested = Vec::new();
+        let mut downloads = Vec::new();
+        let mut catalog = Vec::new();
         while let Some(key) = input.next_key::<String>()? {
             match key.as_str() {
                 "title" | "creator" | "uploader" | "channel" | "upload_date" | "release_date"
                 | "timestamp" | "release_timestamp" | "license" | "webpage_url" | "description" => {
+                    fields.insert(key, input.next_value()?);
+                }
+                "formats" => catalog = input.next_value_seed(TrackRows::catalog())?,
+                "requested_formats" => {
+                    requested = input.next_value_seed(TrackRows::requested(false))?
+                }
+                "requested_downloads" => {
+                    downloads = input.next_value_seed(TrackRows::requested(true))?
+                }
+                field if source_tracks::TRACK_FIELDS.contains(&field) => {
                     fields.insert(key, input.next_value()?);
                 }
                 _ => {
@@ -44,7 +60,9 @@ impl<'de> Visitor<'de> for SourceFields {
                 }
             }
         }
-        Ok(Value::Object(fields))
+        let document = Value::Object(fields);
+        let tracks = source_tracks::resolve(&document, requested, downloads, &catalog);
+        Ok((document, tracks))
     }
 }
 
@@ -94,7 +112,7 @@ pub(super) fn preview_with_limit(path: &Path, max_bytes: u64) -> Result<SourceIn
     if input.into_inner().limit() == 0 {
         portable_file::check_size(max_bytes + 1, "来源资料预览文件", max_bytes)?;
     }
-    let document = document.map_err(|_| "无法读取来源信息。JSON 格式无效。")?;
+    let (document, selected_tracks) = document.map_err(|_| "无法读取来源信息。JSON 格式无效。")?;
     let field = |key: &str| document[key].as_str();
     let label =
         |key: &str, limit: usize| field(key).and_then(|text| engine::format_label(text, limit));
@@ -118,6 +136,7 @@ pub(super) fn preview_with_limit(path: &Path, max_bytes: u64) -> Result<SourceIn
         description: description
             .map(|text| text[..text.floor_char_boundary(DESCRIPTION_BYTES)].into()),
         description_truncated,
+        selected_tracks,
     })
 }
 
@@ -174,6 +193,71 @@ mod tests {
         }
         for page in ["file:///hidden", "https://user:secret@example.test/"] {
             assert!(source_page(page).is_none());
+        }
+    }
+
+    #[test]
+    fn describes_only_recorded_source_tracks_in_their_saved_order() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let video = json!({"format_id": "v", "vcodec": "avc1", "acodec": "none", "width": 640,
+            "height": 360, "url": "https://cdn.example.test/private-stream",
+            "format_note": "https://cdn.example.test/private-stream"});
+        let audio = json!({"format_id": "en-a", "vcodec": "none", "acodec": "aac", "language": "en",
+            "audio_channels": 2, "http_headers": {"Authorization": "never-reveal-this"}});
+        let extra = json!({"format_id": "extra", "width": 1920, "height": 1080});
+        let cases = [
+            (
+                json!({"format_id": "v+en-a", "formats": [extra, audio, video]}),
+                vec![("v", "video"), ("en-a", "audio")],
+            ),
+            (
+                json!({"requested_formats": [audio, video], "formats": null}),
+                vec![("en-a", "audio"), ("v", "video")],
+            ),
+            (
+                json!({"requested_downloads": [{"format_id": "v+en-a", "requested_formats": [video, audio]}]}),
+                vec![("v", "video"), ("en-a", "audio")],
+            ),
+            (
+                json!({"format_id": "v+missing", "formats": [extra, video, audio]}),
+                vec![("v+missing", "unknown")],
+            ),
+            (
+                json!({"format_id": "v+en-a", "formats": [video, video, audio]}),
+                vec![("v+en-a", "unknown")],
+            ),
+            (
+                json!({"format_id": "v+en-a", "formats": [{"format_id": "v+en-a", "vcodec": "avc1", "acodec": "aac"}]}),
+                vec![("v+en-a", "muxed")],
+            ),
+            (
+                json!({"formats": [video, audio], "requested_formats": {"malformed": true}}),
+                vec![],
+            ),
+            (
+                json!({"format_id": "mp4", "formats": {"malformed": true}}),
+                vec![("mp4", "unknown")],
+            ),
+            (json!({"format_id": "https://cdn.example.test/private-stream"}), vec![]),
+        ];
+        for (data, selected) in cases {
+            fs::write(file.path(), data.to_string()).unwrap();
+            let value = serde_json::to_value(preview(file.path()).unwrap()).unwrap();
+            assert!(!value.to_string().contains("private-stream"));
+            assert!(!value.to_string().contains("never-reveal-this"));
+            let rows = value["selectedTracks"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            assert_eq!(rows.len(), selected.len());
+            for (row, (id, kind)) in rows.iter().zip(selected) {
+                assert_eq!(row["id"], id);
+                assert_eq!(row["kind"], kind);
+                if kind == "audio" {
+                    assert_eq!(row["language"], "en");
+                    assert_eq!(row["audioChannels"], 2);
+                }
+            }
         }
     }
 

@@ -355,6 +355,11 @@ export type SimulatedProcessingStep = 'save' | 'stream' | 'mergeTracks' | 'remux
   'proResCheck' | 'keepEditingSource' | 'extractAudio' | 'audioEncode' | 'audioCheck' | 'fastClip' | 'preciseClip' | 'splitChapters' |
   'removeSegments' | 'embedSubtitles' | 'writeMediaInfo' | 'exportPackAudio' | 'normalizeAudio' | 'transcribe' | 'sidecars' | 'unconfirmed'
 export type PlannedVideoAudio = 'source' | 'merge' | 'silent' | 'unknown'
+export type SourceTrackDescription = {
+  id: string; kind: 'video' | 'audio' | 'muxed' | 'unknown'
+  width?: number; height?: number
+  language?: string; note?: string; videoCodec?: string; audioCodec?: string; audioChannels?: number; fps?: number; dynamicRange?: string
+}
 export type SimulatedPlanRow = {
   key: string
   files: { name: string; bytes: number | null; approximate: boolean; processing?: SimulatedProcessingStep[]; videoAudio?: PlannedVideoAudio }[]
@@ -365,11 +370,7 @@ export type SimulatedPlanRow = {
   sourceId: string | null
   formatIds: string[]
   videoAudio?: PlannedVideoAudio[]
-  tracks?: {
-    id: string; kind: 'video' | 'audio' | 'muxed' | 'unknown'
-    width?: number; height?: number
-    language?: string; note?: string; videoCodec?: string; audioCodec?: string; audioChannels?: number; fps?: number; dynamicRange?: string
-  }[]
+  tracks?: SourceTrackDescription[]
   subtitleFormats?: string[]
   processing?: SimulatedProcessingStep[]
   formatCheck?: 'selected' | 'all'
@@ -493,6 +494,7 @@ export type OutputSourceReview = {
   url: string | null
   description: string | null
   descriptionTruncated: boolean
+  selectedTracks?: SourceTrackDescription[]
 } | { kind: 'description'; text: string; truncated: boolean }
 export type OutputReview = { kind: 'media'; duration: number | null; tracks: OutputTrack[]; tags?: MediaTags; chapters?: Chapter[];
   canEditTags?: boolean; embeddedSource?: boolean }

@@ -5464,6 +5464,10 @@ fn reports_real_split_stream_progress_and_merge() {
         assert_eq!(analyzed.items.len(), 2);
         let mut recipe = options(Mode::Video);
         recipe.advanced.format_selector = Some("geometry-portrait+geometry-audio".into());
+        recipe.container = "mkv".into();
+        recipe.advanced.embed_info_json = true;
+        let mut hls = options(Mode::Video);
+        hls.advanced.write_info_json = true;
         let queue = Queue::open(
             &root.path().join("queue.sqlite3"),
             settings.clone(),
@@ -5473,7 +5477,7 @@ fn reports_real_split_stream_progress_and_merge() {
         queue.set_paused(true).unwrap();
         let mut items = analyzed.items.into_iter();
         queue.enqueue(vec![items.next().unwrap()], recipe).unwrap();
-        queue.enqueue(items.collect(), options(Mode::Video)).unwrap();
+        queue.enqueue(items.collect(), hls).unwrap();
         for task in &queue.snapshot().tasks {
             let steps = RefCell::new(Vec::new());
             let (_cancel, cancelled) = watch::channel(false);
@@ -5498,6 +5502,43 @@ fn reports_real_split_stream_progress_and_merge() {
                 .await
                 .unwrap();
             assert!(matches!(output, DownloadOutcome::Published(_)));
+            let directory = crate::engine::staging_dir(task);
+            let json = fs::read_dir(&directory)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .find(|path| {
+                    path.file_name().unwrap().to_string_lossy().ends_with(".info.json")
+                })
+                .unwrap();
+            let saved = serde_json::to_value(
+                crate::output_inventory::source_preview(&json).unwrap(),
+            )
+            .unwrap();
+            let tracks = saved["selectedTracks"].as_array().unwrap();
+            assert_eq!(tracks.len(), 2);
+            assert_eq!(tracks[0]["kind"], "video");
+            assert_eq!(tracks[1]["kind"], "audio");
+            if task.options.advanced.embed_info_json {
+                let path = fs::read_dir(&directory)
+                    .unwrap()
+                    .map(|entry| entry.unwrap().path())
+                    .find(|path| path.extension().is_some_and(|extension| extension == "mkv"))
+                    .unwrap();
+                let (ffmpeg, ffprobe) = tools.ffmpeg_tools().unwrap();
+                let embedded =
+                    crate::history_merge::embedded_source::extract(&path, ffmpeg, ffprobe)
+                        .await
+                        .unwrap();
+                let info =
+                    crate::output_inventory::embedded_source_preview(embedded.path()).unwrap();
+                assert_eq!(
+                    serde_json::to_value(info).unwrap()["selectedTracks"],
+                    saved["selectedTracks"]
+                );
+                assert_eq!(tracks[0]["id"], "geometry-portrait");
+                assert_eq!(tracks[0]["height"], 1920);
+                assert_eq!(tracks[1]["id"], "geometry-audio");
+            }
             assert_eq!(
                 steps.into_inner(),
                 [
