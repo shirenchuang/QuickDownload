@@ -23,6 +23,12 @@ pub(crate) struct DraftSwitch {
     parked: Vec<DraftSummary>,
 }
 
+#[derive(Serialize)]
+pub(crate) struct DraftRemoval {
+    removed: usize,
+    parked: Vec<DraftSummary>,
+}
+
 pub(crate) fn initialize(db: &Connection) -> rusqlite::Result<()> {
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS parked_download_drafts (
@@ -60,6 +66,29 @@ pub(crate) fn parked(db: &Connection) -> rusqlite::Result<Vec<DraftSummary>> {
         })
     })?;
     rows.collect()
+}
+
+pub(crate) fn remove(db: &mut Connection, ids: &[i64]) -> Result<DraftRemoval, String> {
+    if ids.is_empty() || ids.iter().any(|id| *id <= 0) {
+        return Err("请选择要删除的暂存草稿。".into());
+    }
+    let error = |_| "无法删除暂存的下载草稿。".to_owned();
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(error)?;
+    let removed = {
+        let mut delete = tx
+            .prepare_cached("DELETE FROM parked_download_drafts WHERE id = ?1")
+            .map_err(error)?;
+        let mut removed = 0;
+        for id in ids {
+            removed += delete.execute([id]).map_err(error)?;
+        }
+        removed
+    };
+    let parked = parked(&tx).map_err(error)?;
+    tx.commit().map_err(error)?;
+    Ok(DraftRemoval { removed, parked })
 }
 
 pub(crate) fn switch(

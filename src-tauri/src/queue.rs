@@ -682,6 +682,14 @@ impl Queue {
         crate::download_drafts::parked(&state.db).map_err(|_| "无法读取暂存的下载草稿。".into())
     }
 
+    pub(crate) fn remove_parked_download_drafts(
+        &self,
+        ids: &[i64],
+    ) -> Result<crate::download_drafts::DraftRemoval, String> {
+        let mut state = self.state.lock().expect("queue lock");
+        crate::download_drafts::remove(&mut state.db, ids)
+    }
+
     pub(crate) fn switch_download_draft(
         &self,
         target: Option<i64>,
@@ -3854,6 +3862,53 @@ mod tests {
             json!({"bilibili.com": {"mode": "browser", "browser": "chrome"}});
         let reopened = Queue::open(&temp.path().join("queue.sqlite3"), initial, tools).unwrap();
         assert_eq!(to_value(reopened.settings()).unwrap(), expected);
+    }
+
+    #[test]
+    fn removes_only_confirmed_parked_drafts_and_preserves_queue_outputs() {
+        use serde_json::to_value;
+
+        let temp = tempfile::tempdir().unwrap();
+        let database = temp.path().join("queue.sqlite3");
+        let queue = paused_queue(temp.path());
+        let settings = queue.settings();
+        let tools = queue.tools.clone();
+        queue.enqueue(vec![media(1)], options(Mode::Video)).unwrap();
+        let mut snapshot = queue.snapshot();
+        let task = &mut snapshot.tasks[0];
+        let folder = published_dir(task);
+        fs::create_dir_all(&folder).unwrap();
+        let output = folder.join("课程.mp4");
+        fs::write(&output, b"saved media").unwrap();
+        task.status = Status::Done;
+        task.output_path = Some(folder.to_string_lossy().into_owned());
+        task.media_files = vec!["课程.mp4".into()];
+        queue.state.lock().unwrap().commit(snapshot).unwrap();
+
+        let mut ids = Vec::new();
+        for title in ["素材一", "素材二", "素材三"] {
+            let payload = json!({"version": 2, "items": [{"title": title}]}).to_string();
+            let moved = to_value(queue.switch_download_draft(None, Some(&payload)).unwrap()).unwrap();
+            ids.push(moved["parked"][0]["id"].as_i64().unwrap());
+        }
+        let active = r#"{"version":2,"items":[{"title":"当前批次"}]}"#;
+        queue.store_download_draft(Some(active)).unwrap();
+        assert!(queue.remove_parked_download_drafts(&[ids[0], 0]).is_err());
+        assert_eq!(queue.parked_download_drafts().unwrap().len(), 3);
+        let result = queue.remove_parked_download_drafts(&[ids[0], ids[2], ids[2]]).unwrap();
+        let result = to_value(result).unwrap();
+        assert_eq!(result["removed"], 2);
+        assert_eq!(result["parked"][0]["id"], ids[1]);
+        drop(queue);
+
+        let queue = Queue::open(&database, settings, tools).unwrap();
+        assert_eq!(queue.read_download_draft().unwrap().as_deref(), Some(active));
+        assert_eq!(to_value(queue.parked_download_drafts().unwrap()).unwrap(), result["parked"]);
+        let history = queue.snapshot().tasks;
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].status, Status::Done);
+        assert_eq!(crate::output_inventory::playback_file(&history[0]).unwrap(), Some(output.clone()));
+        assert_eq!(fs::read(output).unwrap(), b"saved media");
     }
 
     #[test]

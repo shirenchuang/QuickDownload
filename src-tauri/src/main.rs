@@ -660,6 +660,17 @@ fn list_parked_download_drafts(
 }
 
 #[tauri::command]
+async fn remove_parked_download_drafts(
+    queue: State<'_, Queue>,
+    ids: Vec<i64>,
+) -> Result<download_drafts::DraftRemoval, String> {
+    let queue = queue.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || queue.remove_parked_download_drafts(&ids))
+        .await
+        .map_err(|_| "删除暂存下载草稿时中断。")?
+}
+
+#[tauri::command]
 async fn switch_download_draft(
     queue: State<'_, Queue>,
     target: Option<i64>,
@@ -2094,6 +2105,7 @@ fn main() {
             read_download_draft,
             store_download_draft,
             list_parked_download_drafts,
+            remove_parked_download_drafts,
             switch_download_draft,
             enqueue,
             preview_enqueue,
