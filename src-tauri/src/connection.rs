@@ -404,7 +404,7 @@ pub(crate) fn login_site(value: &str) -> Option<String> {
     .filter(|site| !site.is_empty())
 }
 
-fn canonical_site(site: &str) -> bool {
+pub(crate) fn canonical_site(site: &str) -> bool {
     ["https", "http"]
         .into_iter()
         .any(|scheme| site_for_url(&format!("{scheme}://{site}")).as_deref() == Some(site))
@@ -426,6 +426,14 @@ pub(crate) enum WebsiteSetting {
 }
 
 impl WebsiteSetting {
+    pub(crate) fn recovery_kind(&self) -> crate::diagnostics::WebsiteRecovery {
+        use crate::diagnostics::WebsiteRecovery;
+        match self {
+            Self::Login { .. } => WebsiteRecovery::Login,
+            Self::Network { .. } => WebsiteRecovery::Network,
+        }
+    }
+
     pub(crate) fn apply(self, connection: &mut Connection, site: String) {
         match self {
             Self::Login { value: Some(login) } => {

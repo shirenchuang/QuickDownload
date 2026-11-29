@@ -78,7 +78,8 @@ enum IssueKind {
     Unknown,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) enum WebsiteRecovery {
     Login,
     Network,
@@ -887,6 +888,10 @@ impl RetrySuggestion {
 }
 
 impl DiagnosticTrace {
+    pub(crate) fn website_recovery(&self) -> Option<WebsiteRecovery> {
+        self.issue.kind.website_recovery()
+    }
+
     pub(crate) fn is_http_rate_limit(&self) -> bool {
         self.issue.http_status == Some(429)
     }
@@ -964,7 +969,7 @@ impl DiagnosticTrace {
             .collect();
         let failure = self.failure_summary();
         events.push(format!("应用 · 失败 · {}", failure.reason));
-        let website_recovery = self.issue.kind.website_recovery();
+        let website_recovery = self.website_recovery();
         DiagnosticReport {
             summary: failure.reason,
             recovery: self.recovery(),

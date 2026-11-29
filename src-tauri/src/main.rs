@@ -956,12 +956,27 @@ fn save_settings(queue: State<'_, Queue>, settings: Settings) -> Result<(), Stri
 }
 
 #[tauri::command]
-fn save_website_setting(
+async fn save_website_setting(
     queue: State<'_, Queue>,
     site: String,
     setting: connection::WebsiteSetting,
-) -> Result<(), String> {
-    queue.save_website_setting(&site, setting)
+    retry_task_ids: Option<Vec<String>>,
+) -> Result<queue::SelectionResult, String> {
+    let queue = queue.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        queue.save_website_setting(&site, setting, retry_task_ids.unwrap_or_default())
+    })
+    .await
+    .map_err(|_| "保存网站设置时操作中断")?
+}
+
+#[tauri::command]
+fn website_retry_tasks(
+    queue: State<'_, Queue>,
+    id: String,
+    kind: diagnostics::WebsiteRecovery,
+) -> Vec<queue::WebsiteRetryTask> {
+    queue.website_retry_tasks(&id, kind)
 }
 
 #[derive(serde::Serialize)]
@@ -2305,6 +2320,7 @@ fn main() {
             resume_download_batch,
             save_settings,
             save_website_setting,
+            website_retry_tasks,
             transcription_setup::transcription_setup,
             transcription_setup::apply_transcription_settings,
             transcription_setup::install_transcription_model,

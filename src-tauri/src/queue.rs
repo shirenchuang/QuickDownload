@@ -1,6 +1,6 @@
 use crate::{
     archive::{self, ArchiveInfo, ImportReport},
-    diagnostics::{DiagnosticReport, DiagnosticStage, DiagnosticTrace, TraceBuilder},
+    diagnostics::{DiagnosticReport, DiagnosticStage, DiagnosticTrace, TraceBuilder, WebsiteRecovery},
     engine::{
         probe_http_status, published_dir, safe_component, select_output, staging_dir,
         DownloadOutcome, Tools, Update,
@@ -141,6 +141,12 @@ pub(crate) struct SelectionResult {
     skipped: usize,
 }
 
+#[derive(Serialize)]
+pub(crate) struct WebsiteRetryTask {
+    id: String,
+    title: String,
+}
+
 fn can_pause_running_task(task: &Task) -> bool {
     match task.status {
         Status::Downloading => task.batch_merge.is_some() || task.recording_seconds.is_none(),
@@ -192,6 +198,21 @@ fn requeue_task(task: &mut Task) {
 fn requeue_site_retry(task: &mut Task) {
     requeue_task(task);
     task.rate_limit_retry_used = true;
+}
+
+fn matches_website_recovery(
+    runtime: &Runtime,
+    task: &Task,
+    site: &str,
+    kind: WebsiteRecovery,
+) -> bool {
+    task.status == Status::Failed
+        && task.output_path.is_none()
+        && !task.publish_pending
+        && !runtime.workers.contains_key(&task.id)
+        && !runtime.moving_tasks.contains(&task.id)
+        && site_limits::site_for_task(task).as_deref() == Some(site)
+        && retry_trace(task).website_recovery() == Some(kind)
 }
 
 fn hold_for_destination(runtime: &mut Runtime, task: &mut Task) {
@@ -1210,17 +1231,60 @@ impl Queue {
         &self,
         site: &str,
         setting: crate::connection::WebsiteSetting,
-    ) -> Result<(), String> {
-        let site = crate::connection::login_site(site).ok_or("无法识别此网站的域名。")?;
+        retry_task_ids: Vec<String>,
+    ) -> Result<SelectionResult, String> {
+        let site = if crate::connection::canonical_site(site) {
+            site.to_owned()
+        } else {
+            crate::connection::login_site(site).ok_or("无法识别此网站的域名。")?
+        };
+        let kind = setting.recovery_kind();
+        let selected: HashSet<_> = retry_task_ids.into_iter().collect();
+        let mut applied = 0;
         {
             let mut runtime = self.state.lock().expect("queue lock");
             let mut next = runtime.snapshot.clone();
-            setting.apply(&mut next.settings.connection, site);
+            setting.apply(&mut next.settings.connection, site.clone());
             next.settings.connection.validate()?;
+            if !selected.is_empty() {
+                for task in &mut next.tasks {
+                    if selected.contains(&task.id)
+                        && matches_website_recovery(&runtime, task, &site, kind)
+                        && recovered_output(task).is_none()
+                    {
+                        requeue_task(task);
+                        applied += 1;
+                    }
+                }
+            }
             runtime.commit(next)?;
         }
         self.kick();
-        Ok(())
+        Ok(SelectionResult {
+            applied,
+            skipped: selected.len() - applied,
+        })
+    }
+
+    pub(crate) fn website_retry_tasks(&self, id: &str, kind: WebsiteRecovery) -> Vec<WebsiteRetryTask> {
+        let runtime = self.state.lock().expect("queue lock");
+        let tasks = &runtime.snapshot.tasks;
+        let Some(anchor) = tasks.iter().find(|task| task.id == id) else {
+            return Vec::new();
+        };
+        let Some(site) = site_limits::site_for_task(anchor)
+            .filter(|site| matches_website_recovery(&runtime, anchor, site, kind))
+        else {
+            return Vec::new();
+        };
+        tasks
+            .iter()
+            .filter(|task| task.id != id && matches_website_recovery(&runtime, task, &site, kind))
+            .map(|task| WebsiteRetryTask {
+                id: task.id.clone(),
+                title: task.item.title.clone(),
+            })
+            .collect()
     }
 
     pub(crate) fn set_transcription_settings(
@@ -3897,12 +3961,21 @@ mod tests {
             .save_website_setting(
                 "https://www.youtube.com/watch?v=fixture",
                 deserialize(json!({"kind": "login", "value": {"mode": "anonymous"}})),
+                Vec::new(),
             )
             .unwrap();
         queue
             .save_website_setting(
                 "youtube.com",
                 deserialize(json!({"kind": "network", "value": {"mode": "direct"}})),
+                Vec::new(),
+            )
+            .unwrap();
+        queue
+            .save_website_setting(
+                "example.test:443",
+                deserialize(json!({"kind": "network", "value": {"mode": "direct"}})),
+                Vec::new(),
             )
             .unwrap();
         queue
@@ -3911,12 +3984,14 @@ mod tests {
                 deserialize(
                     json!({"kind": "login", "value": {"mode": "browser", "browser": "chrome"}}),
                 ),
+                Vec::new(),
             )
             .unwrap();
         queue
             .save_website_setting(
                 "youtube.com",
                 deserialize(json!({"kind": "login", "value": null})),
+                Vec::new(),
             )
             .unwrap();
         assert!(queue
@@ -3925,16 +4000,121 @@ mod tests {
                 deserialize(
                     json!({"kind": "network", "value": {"mode": "proxy", "url": "invalid"}})
                 ),
+                Vec::new(),
             )
             .is_err());
         drop(queue);
 
         let mut expected = to_value(&initial).unwrap();
-        expected["connection"]["siteNetworks"] = json!({"youtube.com": {"mode": "direct"}});
+        expected["connection"]["siteNetworks"] =
+            json!({"youtube.com": {"mode": "direct"}, "example.test:443": {"mode": "direct"}});
         expected["connection"]["siteLogins"] =
             json!({"bilibili.com": {"mode": "browser", "browser": "chrome"}});
         let reopened = Queue::open(&temp.path().join("queue.sqlite3"), initial, tools).unwrap();
         assert_eq!(to_value(reopened.settings()).unwrap(), expected);
+    }
+
+    #[test]
+    fn website_recovery_requeues_only_reviewed_failures_that_still_match() {
+        use crate::connection::{SiteLogin, WebsiteSetting};
+
+        let root = tempfile::tempdir().unwrap();
+        let queue = paused_queue(root.path());
+        let initial = queue.settings();
+        let tools = queue.tools.clone();
+        let urls = [
+            "https://www.youtube.com/watch?v=anchor",
+            "https://youtu.be/peer",
+            "https://www.youtube-nocookie.com/embed/changed",
+            "https://youtube.com/watch?v=network",
+            "https://youtube.com/watch?v=limited",
+            "https://youtube.com.example.test/watch?v=foreign",
+            "https://youtube.com/watch?v=saved",
+        ];
+        queue
+            .enqueue(
+                urls.iter()
+                    .enumerate()
+                    .map(|(index, url)| MediaItem {
+                        url: (*url).into(),
+                        ..media(index as u8)
+                    })
+                    .collect(),
+                options(Mode::Video),
+            )
+            .unwrap();
+        let schedule = now_seconds() + 600;
+        let (ids, until, batch, partial) = {
+            let mut runtime = queue.state.lock().unwrap();
+            let mut snapshot = runtime.snapshot.clone();
+            let messages = [
+                "Sign in to confirm your account",
+                "could not copy Chrome cookie database",
+                "Sign in to confirm your account",
+                "ProxyError: connection failed",
+                "HTTP Error 429: Too Many Requests",
+                "Sign in to confirm your account",
+                "Sign in to confirm your account",
+            ];
+            for (task, error) in snapshot.tasks.iter_mut().zip(messages) {
+                task.status = Status::Failed;
+                task.diagnostics = Some(DiagnosticTrace::legacy(error));
+                task.error = Some(error.into());
+            }
+            snapshot.tasks[1].scheduled_at = Some(schedule);
+            snapshot.tasks[6].output_path = Some(root.path().join("finished.mp4").to_string_lossy().into());
+            let batch = snapshot.tasks[1].batch_id.clone();
+            let staging = staging_dir(&snapshot.tasks[1]);
+            fs::create_dir_all(&staging).unwrap();
+            let partial = staging.join("incomplete.mp4.part");
+            fs::write(&partial, b"partial bytes").unwrap();
+            let until = site_limits::record(&mut snapshot.site_limits, "youtube.com", now_seconds());
+            let ids = snapshot.tasks.iter().map(|task| task.id.clone()).collect::<Vec<_>>();
+            runtime.commit(snapshot).unwrap();
+            (ids, until, batch, partial)
+        };
+        let related = queue.website_retry_tasks(&ids[0], WebsiteRecovery::Login);
+        assert_eq!(
+            related.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            [ids[1].as_str(), ids[2].as_str()]
+        );
+        assert!(queue.website_retry_tasks(&ids[0], WebsiteRecovery::Network).is_empty());
+        let invalid = queue.save_website_setting(
+            "youtube.com",
+            WebsiteSetting::Login {
+                value: Some(SiteLogin::File { path: "relative.txt".into() }),
+            },
+            ids.clone(),
+        );
+        assert!(invalid.is_err());
+        assert!(queue.settings().connection.site_logins.is_empty());
+        assert!(queue.snapshot().tasks.iter().all(|task| task.status == Status::Failed));
+        {
+            let mut runtime = queue.state.lock().unwrap();
+            let mut snapshot = runtime.snapshot.clone();
+            snapshot.tasks[2].status = Status::Paused;
+            runtime.commit(snapshot).unwrap();
+        }
+        let result = queue
+            .save_website_setting(
+                "https://youtu.be/anchor",
+                WebsiteSetting::Login { value: Some(SiteLogin::Anonymous) },
+                ids,
+            )
+            .unwrap();
+        assert_eq!((result.applied, result.skipped), (2, 5));
+        drop(queue);
+        let reopened = Queue::open(&root.path().join("queue.sqlite3"), initial, tools).unwrap();
+        let snapshot = reopened.snapshot();
+        assert_eq!(
+            snapshot.tasks.iter().map(|task| task.status).collect::<Vec<_>>(),
+            [Status::Waiting, Status::Waiting, Status::Paused, Status::Failed, Status::Failed, Status::Failed, Status::Failed],
+        );
+        assert_eq!(snapshot.tasks[1].scheduled_at, Some(schedule));
+        assert_eq!(snapshot.tasks[1].batch_id, batch);
+        assert_eq!(site_limits::deadline(&snapshot.site_limits, &snapshot.tasks[0]), Some(until));
+        assert!(matches!(snapshot.settings.connection.site_logins.get("youtube.com"), Some(SiteLogin::Anonymous)));
+        assert_eq!(fs::read(partial).unwrap(), b"partial bytes");
     }
 
     #[test]
