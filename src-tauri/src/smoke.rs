@@ -3607,7 +3607,7 @@ fn transfer_pacing_waits_and_native_http_reextracts_slow_media() {
 #[test]
 #[ignore = "requires yt-dlp, FFmpeg, and a running tests/transfer_fixture.py server"]
 fn transfer_resilience_waits_for_retries_and_blocks_incomplete_hls() {
-    use crate::connection::{Connection, DownloadTransfer, FragmentPolicy, RetryDelay};
+    use crate::connection::{Connection, DownloadTransfer, FragmentPolicy, HlsDownloader, RetryDelay};
 
     tauri::async_runtime::block_on(async {
         let directory = tempfile::tempdir().unwrap();
@@ -3785,9 +3785,55 @@ fn transfer_resilience_waits_for_retries_and_blocks_incomplete_hls() {
         let tasks = reopened.snapshot().tasks;
         let incomplete: Vec<_> = tasks.iter().filter(|task| task.skipped_fragments).collect();
         assert_eq!(incomplete.len(), 1);
-        assert_eq!(incomplete[0].status, Status::Done);
-        assert!(incomplete[0].item.url.contains("hls-skip.m3u8"));
-        assert!(reopened.output_path(&incomplete[0].id).unwrap().is_file());
+        let incomplete = incomplete[0];
+        assert_eq!(incomplete.status, Status::Done);
+        assert!(incomplete.item.url.contains("hls-skip.m3u8"));
+        let original = reopened.output_path(&incomplete.id).unwrap();
+        let bytes = fs::read(&original).unwrap();
+        let keys = &incomplete.item.archive_keys;
+        assert!(
+            !keys.is_empty(),
+            "the original media must be eligible for archive matching"
+        );
+        let prior_entries = reopened.archive_entries().unwrap();
+        assert!(
+            !keys.iter().any(|key| prior_entries.contains(key)),
+            "{prior_entries:?}"
+        );
+
+        let mut repair = incomplete.options.clone();
+        repair.transfer.fragment_policy = Some(FragmentPolicy::Abort);
+        repair.transfer.hls_downloader = Some(HlsDownloader::Native);
+        assert_eq!(
+            reopened
+                .enqueue_items(
+                    vec![incomplete.item.clone()],
+                    repair,
+                    None,
+                    None,
+                    true,
+                    Default::default(),
+                )
+                .unwrap()
+                .added,
+            1
+        );
+        let tasks = wait_for_finished(&reopened).await;
+        let repaired = tasks
+            .iter()
+            .find(|task| {
+                task.id != incomplete.id && task.item.identity() == incomplete.item.identity()
+            })
+            .unwrap();
+        assert_eq!(repaired.status, Status::Done, "{:?}", repaired.error);
+        assert!(!repaired.skipped_fragments);
+        let repaired_path = reopened.output_path(&repaired.id).unwrap();
+        assert!(repaired_path.is_file());
+        assert_ne!(repaired_path, original);
+        assert_eq!(fs::read(original).unwrap(), bytes);
+        let entries = reopened.archive_entries().unwrap();
+        assert!(keys.iter().any(|key| entries.contains(key)), "{entries:?}");
+        assert!(prior_entries.iter().all(|key| entries.contains(key)));
     });
 }
 

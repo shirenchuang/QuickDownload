@@ -280,7 +280,8 @@ class TransferHandler(MediaRequestHandler):
                 with self.lock:
                     counters = self.runs.setdefault(run, {}).setdefault(route, {}).setdefault(index, {})
                     attempt = self.record_attempt(counters)
-                if index == "2" and (route != "hls-resume-fragments" or attempt == 1):
+                missing_attempts = {"hls-skip": 2, "hls-resume-fragments": 1}.get(route)
+                if index == "2" and (missing_attempts is None or attempt <= missing_attempts):
                     self.send_error(404, "Missing fixture fragment")
                     return
         super().do_GET()
