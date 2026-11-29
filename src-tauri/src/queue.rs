@@ -4798,7 +4798,7 @@ mod tests {
             .enqueue(vec![ready, failed, media(3)], options(Mode::Video))
             .unwrap();
         queue.enqueue(vec![media(4)], options(Mode::Video)).unwrap();
-        let (batch, lookup) = {
+        let (batch, lookup, filtered_ids, failed_id) = {
             let mut runtime = queue.state.lock().unwrap();
             let mut next = runtime.snapshot.clone();
             for slot in [0, 3] {
@@ -4814,8 +4814,10 @@ mod tests {
             next.tasks[1].error = Some("原始诊断可能含私密信息".into());
             let batch = next.tasks[0].batch_id.clone().unwrap();
             let ids = vec![next.tasks[0].id.clone(), next.tasks[3].id.clone()];
+            let filtered_ids = vec![next.tasks[2].id.clone(), next.tasks[0].id.clone()];
+            let failed_id = next.tasks[1].id.clone();
             runtime.commit(next).unwrap();
-            (batch, ids)
+            (batch, ids, filtered_ids, failed_id)
         };
         let preview = json!(delivery::preview(&queue, lookup.clone(), Some(&batch)).unwrap());
         assert_eq!(preview["groups"].as_array().unwrap().len(), 1);
@@ -4837,13 +4839,17 @@ mod tests {
         };
         let (_cancel, signal) = watch::channel(false);
         let other = json!(delivery::preview(&queue, lookup, None).unwrap());
+        let full_batch = || delivery::BatchScope {
+            id: &batch,
+            task_ids: None,
+        };
         let mixed = work.path().join("混合.zip");
         assert!(delivery::export(
             &queue,
             selection(&other),
             &mixed,
             false,
-            Some(&batch),
+            Some(full_batch()),
             signal.clone(),
             |_| {}
         )
@@ -4856,7 +4862,7 @@ mod tests {
             selection(&preview),
             &path,
             false,
-            Some(&batch),
+            Some(full_batch()),
             signal.clone(),
             |_| {},
         )
@@ -4877,10 +4883,56 @@ mod tests {
         assert!(!manifest.contains("https://"));
         assert!(!manifest.contains("原始诊断"));
         assert!(!manifest.contains(work.path().to_str().unwrap()));
-        let verified = json!(delivery::verify(&path, signal, |_| {}).unwrap());
+        let verified = json!(delivery::verify(&path, signal.clone(), |_| {}).unwrap());
         assert_eq!(verified["method"], "sha256");
         assert_eq!(verified["files"], 3);
         assert_eq!(verified["issueCount"], 0);
+
+        let filtered_path = work.path().join("筛选成品.zip");
+        delivery::export(
+            &queue,
+            selection(&preview),
+            &filtered_path,
+            false,
+            Some(delivery::BatchScope {
+                id: &batch,
+                task_ids: Some(&filtered_ids),
+            }),
+            signal.clone(),
+            |_| {},
+        )
+        .unwrap();
+        let mut filtered_zip = zip::ZipArchive::new(fs::File::open(&filtered_path).unwrap()).unwrap();
+        assert_eq!(filtered_zip.len(), 4);
+        let mut filtered_manifest = String::new();
+        filtered_zip
+            .by_name("批次清单.csv")
+            .unwrap()
+            .read_to_string(&mut filtered_manifest)
+            .unwrap();
+        assert_eq!(filtered_manifest.lines().count(), 3);
+        assert!(filtered_manifest.contains("\",\"1\",\"第一节\",\"完成\",\"Example Source\",\"1\""));
+        assert!(filtered_manifest
+            .contains("\",\"3\",\"Episode 3\",\"待下载\",\"Example Source\",\"0\""));
+        assert!(!filtered_manifest.contains("待重试"));
+        assert!(!filtered_manifest.contains("Episode 4"));
+        let verified = json!(delivery::verify(&filtered_path, signal.clone(), |_| {}).unwrap());
+        assert_eq!(verified["issueCount"], 0);
+        let mismatched_path = work.path().join("筛选范围外.zip");
+        assert!(delivery::export(
+            &queue,
+            selection(&preview),
+            &mismatched_path,
+            false,
+            Some(delivery::BatchScope {
+                id: &batch,
+                task_ids: Some(&[failed_id]),
+            }),
+            signal,
+            |_| {},
+        )
+        .is_err());
+        assert!(!mismatched_path.exists());
     }
 
     #[test]

@@ -10,9 +10,36 @@ use std::{
     path::Path,
 };
 
+fn scoped_tasks<'a>(
+    snapshot: &'a Snapshot,
+    id: &str,
+    task_ids: Option<&[String]>,
+) -> Result<Vec<(usize, &'a Task)>, String> {
+    let selection = task_ids.map(|ids| ids.iter().map(String::as_str).collect::<HashSet<_>>());
+    let tasks: Vec<_> = snapshot
+        .tasks
+        .iter()
+        .filter(|task| task.batch_id.as_deref() == Some(id))
+        .enumerate()
+        .filter(|(_, task)| {
+            selection
+                .as_ref()
+                .is_none_or(|ids| ids.contains(task.id.as_str()))
+        })
+        .collect();
+    if selection
+        .as_ref()
+        .is_some_and(|ids| ids.len() != tasks.len())
+    {
+        return Err("所选任务已变化，请重新核对批次明细。".into());
+    }
+    Ok(tasks)
+}
+
 pub(crate) fn delivery_manifest(
     snapshot: &Snapshot,
     id: &str,
+    task_ids: Option<&[String]>,
     packed: &HashMap<&str, usize>,
     include_links: bool,
 ) -> Result<Vec<u8>, String> {
@@ -20,14 +47,10 @@ pub(crate) fn delivery_manifest(
         .download_batches
         .get(id)
         .ok_or("此批次已移除，请刷新批次结果。")?;
-    let tasks: Vec<_> = snapshot
-        .tasks
-        .iter()
-        .filter(|task| task.batch_id.as_deref() == Some(id))
-        .collect();
+    let tasks = scoped_tasks(snapshot, id, task_ids)?;
     if tasks
         .iter()
-        .filter(|task| task.status == Status::Done && packed.contains_key(task.id.as_str()))
+        .filter(|(_, task)| task.status == Status::Done && packed.contains_key(task.id.as_str()))
         .count()
         != packed.len()
     {
@@ -41,7 +64,7 @@ pub(crate) fn delivery_manifest(
     let write_error = |error| format!("无法生成批次清单。{error}");
     csv_row(&mut output, &columns).map_err(write_error)?;
     let now = now_seconds();
-    for (index, task) in tasks.into_iter().enumerate() {
+    for (index, task) in tasks {
         let sequence = (index + 1).to_string();
         let count = packed
             .get(task.id.as_str())
@@ -77,23 +100,7 @@ pub(crate) fn export(
         .download_batches
         .get(id)
         .ok_or("此批次已移除，请刷新批次结果。")?;
-    let selection = task_ids.map(|ids| ids.iter().map(String::as_str).collect::<HashSet<_>>());
-    let tasks: Vec<_> = snapshot
-        .tasks
-        .iter()
-        .filter(|task| {
-            task.batch_id.as_deref() == Some(id)
-                && selection
-                    .as_ref()
-                    .is_none_or(|ids| ids.contains(task.id.as_str()))
-        })
-        .collect();
-    if selection
-        .as_ref()
-        .is_some_and(|ids| ids.len() != tasks.len())
-    {
-        return Err("所选任务已变化，请核对批次明细后重新导出。".into());
-    }
+    let tasks = scoped_tasks(snapshot, id, task_ids)?;
     if tasks.is_empty() {
         return Err("此批次没有可导出的任务。".into());
     }
@@ -114,7 +121,7 @@ pub(crate) fn export(
     .map_err(|error| format!("无法生成批次结果。{error}"))?;
     let count = tasks.len();
     let now = now_seconds();
-    for task in tasks {
+    for (_, task) in tasks {
         let link = output_inventory::source_page(&task.item.url).and_then(|(_, link)| link);
         let completed_at = task
             .completed_at
