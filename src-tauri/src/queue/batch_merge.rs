@@ -166,9 +166,10 @@ impl Queue {
         self.progress(&task.id, Update::Processing);
         let queue = self.clone();
         let ids = merge.inputs.clone();
-        let sources = tauri::async_runtime::spawn_blocking(move || source_files(&queue, &ids))
-            .await
-            .map_err(|_| "无法读取合并来源")??;
+        let (sources, skipped_fragments) =
+            tauri::async_runtime::spawn_blocking(move || source_files(&queue, &ids))
+                .await
+                .map_err(|_| "无法读取合并来源")??;
         let staging = staging_dir(task);
         prepare_staging_directory(task, &staging)?;
         let expected = Path::new(&task.destination)
@@ -193,8 +194,14 @@ impl Queue {
         // The merge writer leaves a complete output atomically. Reuse it if the app stopped
         // after merging but before the queue published the task.
         match fs::symlink_metadata(&output) {
-            Ok(info) if info.is_file() && info.len() > 0 => {}
+            Ok(info) if info.is_file() && info.len() > 0 => {
+                self.progress(
+                    &task.id,
+                    Update::SourceFragmentsSkipped(task.skipped_fragments || skipped_fragments),
+                );
+            }
             Err(error) if error.kind() == ErrorKind::NotFound => {
+                self.progress(&task.id, Update::SourceFragmentsSkipped(skipped_fragments));
                 history_merge::merge(&sources, &output, merge.mode, ffmpeg, ffprobe, &mut cancel)
                     .await?;
             }
@@ -232,13 +239,15 @@ fn clear_interrupted_work(staging: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn source_files(queue: &Queue, ids: &[String]) -> Result<Vec<PathBuf>, String> {
+fn source_files(queue: &Queue, ids: &[String]) -> Result<(Vec<PathBuf>, bool), String> {
     let mut sources = Vec::new();
     let mut seen = HashSet::new();
+    let mut skipped_fragments = false;
     for (index, id) in ids.iter().enumerate() {
         let task = queue
             .finished_task(id)
             .map_err(|_| format!("第 {} 项合并来源已移除或尚未完成", index + 1))?;
+        skipped_fragments |= task.skipped_fragments;
         let files = output_inventory::primary_videos(&task)
             .map_err(|_| format!("第 {} 项合并来源缺少视频成品", index + 1))?;
         for file in files {
@@ -252,5 +261,5 @@ fn source_files(queue: &Queue, ids: &[String]) -> Result<Vec<PathBuf>, String> {
     if !(2..=24).contains(&sources.len()) {
         return Err("请调整下载结果，使合并来源共包含 2 至 24 个视频文件".into());
     }
-    Ok(sources)
+    Ok((sources, skipped_fragments))
 }

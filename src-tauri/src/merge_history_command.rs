@@ -242,6 +242,11 @@ pub struct MergeInput {
 pub struct VideoReceipt {
     name: String,
     path: String,
+    #[serde(
+        rename = "skippedFragments",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    skipped_fragments: bool,
 }
 
 impl VideoReceipt {
@@ -253,26 +258,28 @@ impl VideoReceipt {
                 .to_string_lossy()
                 .into_owned(),
             path: path.to_string_lossy().into_owned(),
+            skipped_fragments: false,
         }
     }
 }
 
-fn inputs(queue: &Queue, files: Vec<MergeInput>) -> Result<Vec<PathBuf>, String> {
+fn inputs(queue: &Queue, files: Vec<MergeInput>) -> Result<(Vec<PathBuf>, bool), String> {
+    let mut paths = Vec::with_capacity(files.len());
     let mut resolved = HashSet::new();
-    files
-        .into_iter()
-        .map(|input| {
-            let task = queue.finished_task(&input.task_id)?;
-            let file = output_inventory::video_file(&task, &input.name)?;
-            let path = file
-                .canonicalize()
-                .map_err(|_| "无法读取选中的视频文件。")?;
-            if !resolved.insert(path.clone()) {
-                return Err("请为合并任务选择不同的视频文件。".into());
-            }
-            Ok(path)
-        })
-        .collect()
+    let mut skipped_fragments = false;
+    for input in files {
+        let task = queue.finished_task(&input.task_id)?;
+        let file = output_inventory::video_file(&task, &input.name)?;
+        let path = file
+            .canonicalize()
+            .map_err(|_| "无法读取选中的视频文件。")?;
+        if !resolved.insert(path.clone()) {
+            return Err("请为合并任务选择不同的视频文件。".into());
+        }
+        paths.push(path);
+        skipped_fragments |= task.skipped_fragments;
+    }
+    Ok((paths, skipped_fragments))
 }
 
 fn validate_destination(mut path: PathBuf, extension: &str) -> Result<PathBuf, String> {
@@ -348,9 +355,10 @@ pub async fn merge_history(
     let tools = queue.tools.refreshed();
     let (ffmpeg, ffprobe) = tools.ffmpeg_tools()?;
     let queue = queue.inner().clone();
-    let paths = tauri::async_runtime::spawn_blocking(move || inputs(&queue, files))
-        .await
-        .map_err(|error| format!("无法核对合并来源。{error}"))??;
+    let (paths, skipped_fragments) =
+        tauri::async_runtime::spawn_blocking(move || inputs(&queue, files))
+            .await
+            .map_err(|error| format!("无法核对合并来源。{error}"))??;
     if *cancel.borrow() {
         return Ok(None);
     }
@@ -377,7 +385,10 @@ pub async fn merge_history(
             Err(error)
         };
     }
-    let receipt = VideoReceipt::from_path(&path);
+    let receipt = VideoReceipt {
+        skipped_fragments,
+        ..VideoReceipt::from_path(&path)
+    };
     jobs.complete(job_id, path);
     Ok(Some(receipt))
 }

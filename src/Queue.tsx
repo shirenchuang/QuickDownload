@@ -240,7 +240,9 @@ export function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, o
             {checkedAudio.length === 1 ? '无音轨' : `${silentVideos} 个视频无音轨`}
           </span>}
           {task.status === 'done' && !!task.mediaIssues?.length && <span>有兼容性提示</span>}
-          {task.status === 'done' && task.skippedFragments && <span className="task-media-warning">已跳过缺失分片</span>}
+          {task.status === 'done' && task.skippedFragments && <span className="task-media-warning">
+            {task.batchMerge ? '合并来源有缺段提示' : '已跳过缺失分片'}
+          </span>}
           {subscriptionNames && <span className="task-subscription-name" title={subscriptionNames}>订阅 · {subscriptionNames}</span>}
           {pendingMergeInputs > 0 && (task.status === 'waiting' || task.status === 'paused') &&
             <><span aria-hidden="true">·</span><span>待完成 {pendingMergeInputs} 项输入</span></>}

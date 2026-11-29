@@ -38,6 +38,12 @@ fn batch_merge_reuses_finished_video_and_preserves_order_across_reopen() {
         let red_path = queue.output_path(&red_task.id).unwrap();
         let original = fs::read(&red_path).unwrap();
         queue.set_paused(true).unwrap();
+        {
+            let mut runtime = queue.state.lock().unwrap();
+            let mut next = runtime.snapshot.clone();
+            next.tasks[0].skipped_fragments = true;
+            runtime.commit(next).unwrap();
+        }
 
         let request = || BatchMergeRequest {
             mode: MergeMode::Compatible,
@@ -64,6 +70,8 @@ fn batch_merge_reuses_finished_video_and_preserves_order_across_reopen() {
             [blue.identity(), red.identity()]
         );
         assert!(preview.rows[1].duplicate);
+        assert!(preview.rows[1].existing_task_skipped_fragments);
+        assert!(!preview.rows[0].existing_task_skipped_fragments);
 
         let enqueue = || {
             queue
@@ -112,6 +120,8 @@ fn batch_merge_reuses_finished_video_and_preserves_order_across_reopen() {
             );
         }
         assert_dependencies(task(&tasks, &merge_id), &dependencies);
+        assert!(task(&tasks, &merge_id).skipped_fragments);
+        assert!(!task(&tasks, &blue_id).skipped_fragments);
         assert_eq!(reopened.output_path(&red_task.id).unwrap(), red_path);
         assert!(
             fs::read(red_path).unwrap() == original,
@@ -128,6 +138,13 @@ fn batch_merge_reuses_finished_video_and_preserves_order_across_reopen() {
         assert_media(&fixture, &merged, 320, 180, 3.0);
         assert_color(&fixture, &merged, "0.4", 2);
         assert_color(&fixture, &merged, "2.4", 0);
+        drop(reopened);
+        let reopened = fixture.open();
+        let delivery = crate::history_delivery::preview(&reopened, vec![merge_id], None).unwrap();
+        assert_eq!(
+            serde_json::to_value(delivery).unwrap()["groups"][0]["skippedFragments"],
+            true
+        );
     });
 }
 

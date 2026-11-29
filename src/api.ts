@@ -334,7 +334,7 @@ export type EnqueueResult = { added: number; skipped: SkippedDownload[]; mergeId
 export type DownloadStorage = { kind: 'available'; freeBytes: number; volume?: string } |
   { kind: 'disconnected' | 'missing' | 'notDirectory' | 'readOnly' | 'inaccessible' | 'unknown' }
 export type EnqueuePreview = {
-  rows: { key: string; title: string; source: string; destination: string; folderName?: string; mediaTags?: MediaTags; duplicate: boolean; existingTaskId?: string; archived?: boolean }[]
+  rows: { key: string; title: string; source: string; destination: string; folderName?: string; mediaTags?: MediaTags; duplicate: boolean; existingTaskId?: string; existingTaskSkippedFragments?: boolean; archived?: boolean }[]
   storage: (DownloadStorage & { path: string })[]
   checksArchive: boolean
   batchMerge?: { title: string; destination: string; folderName?: string; mode: HistoryMergeMode; reused: number }
@@ -512,7 +512,7 @@ export type SavedComment = {
 export type SavedCommentPage = { page: number; pageSize: number; total: number; matched: number; rows: SavedComment[] }
 export type HistoryMergeSource = { taskId: string; name: string }
 export type HistoryMergeMode = 'copy' | 'compatible'
-export type HistoryMergeOutput = { name: string; path: string }
+export type HistoryMergeOutput = { name: string; path: string; skippedFragments?: boolean }
 export type PlaylistFile = HistoryMergeSource & { title: string; video: boolean; selectedByDefault: boolean }
 export type HistoryPlaylistPreview = { files: PlaylistFile[]; warnings: string[]; limit: number }
 export type HistoryVideoFormat = 'mp4' | 'prores' | 'mkv'

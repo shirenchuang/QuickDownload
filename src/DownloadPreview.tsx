@@ -330,10 +330,11 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
   const listRows = rows.map((row, index) => {
     const detail = reviewKeys.has(row.key) ? simulatedRows.get(row.key) : undefined
     const notice = actionsWithNotice.has(actionForRow(row, index, detail)) ||
-      Boolean(detail?.warning || detail?.rateLimitedUntil || detail?.videoAudio?.includes('silent'))
+      Boolean(row.existingTaskSkippedFragments || detail?.warning || detail?.rateLimitedUntil || detail?.videoAudio?.includes('silent'))
     return { row, index, detail, notice }
   })
   const noticeCount = listRows.filter(entry => entry.notice).length
+  const reusedWithMissingFragments = rows.filter(row => row.existingTaskSkippedFragments).length
   const visibleRows = listRows.filter(({ row, detail, notice }) => {
     if (onlyNotices && !notice) return false
     if (!terms.length) return true
@@ -513,7 +514,10 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
       tracks, processing: detail?.processing?.map(step => processingLabels[step]),
       sourceBytes: detail?.sourceBytes, approximate: detail?.approximate,
       sourceSizeIncomplete: detail?.sourceSizeIncomplete,
-      rateLimitedUntil: detail?.rateLimitedUntil, warning: detail?.warning,
+      rateLimitedUntil: detail?.rateLimitedUntil,
+      warning: row.existingTaskSkippedFragments
+        ? [detail?.warning, '已有版本曾跳过缺失分片'].filter(Boolean).join(' · ')
+        : detail?.warning,
     }
   }
 
@@ -670,6 +674,9 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
         <p>{mergeModes[merge.mode].label} · {rows.length} 项依序合并</p>
         <p className="download-plan-path" title={merge.destination}>合并成品位置 · {merge.destination}</p>
         {merge.folderName && <p className="download-plan-path" title={merge.folderName}>预计文件夹 · {merge.folderName}</p>}
+        {reusedWithMissingFragments > 0 && <p className="output-notice">
+          {reusedWithMissingFragments} 项复用的来源有缺段提示，合并成品可能缺少部分内容。
+        </p>}
       </section>}
       <div className="download-plan-heading">
         <p className="download-plan-count" role="status">{mergeRequested
@@ -743,6 +750,7 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
             excluded.has(row.key) ? { color: 'neutral', label: '已排除' } :
             row.archived && !duplicateOnly ? { color: 'neutral', label: '归档命中' } :
             detail?.filtered ? { color: 'amber', label: '筛选未通过' } :
+            row.existingTaskSkippedFragments ? { color: 'amber', label: mergeRequested ? '复用 · 有缺段提示' : '已有版本有缺段提示' } :
               row.duplicate ? { color: mergeRequested ? 'green' : 'amber', label: mergeRequested ? '复用' : '重复' } : null
           const item = draft.items[positions.get(row.key) ?? -1]
           const folderName = expectedFolder(row)

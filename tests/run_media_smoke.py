@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 
 from media_fixture import MediaRequestHandler, fragmented_vod_fixture, smoke_media_files
-from transfer_fixture import TransferHandler
+from transfer_fixture import TransferHandler, batch_merge_files
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -33,6 +33,7 @@ SMOKE_TESTS = (
     'transcription::tests::converts_recognized_subtitle_to_webvtt',
     'batch_transcription::tests::bilingual_outputs_keep_original_and_timing',
     'history_merge::tests::file_render_survives_verbose_ffmpeg_diagnostics',
+    'queue::batch_merge_tests::batch_merge_reuses_finished_video_and_preserves_order_across_reopen',
     'queue::tests::translates_existing_webvtt_to_bilingual_and_reuses_that_variant',
     'queue::tests::translates_and_reopens_the_selected_embedded_subtitle_track',
     'queue::pending_move::tests::failed_transfer_resumes_at_the_copied_byte_after_moving',
@@ -98,6 +99,7 @@ def main():
         with ThreadingHTTPServer(address, handler) as server, ThreadingHTTPServer(address, transfer_handler) as transfer:
             smoke_media_files(Path(directory), server.server_port, str(ffmpeg))
             fragmented_vod_fixture(Path(directory), str(ffmpeg))
+            batch_merge_files(Path(directory), transfer.server_port, str(ffmpeg))
             servers = (server, transfer)
             threads = [Thread(target=fixture.serve_forever, daemon=True) for fixture in servers]
             for fixture, thread in zip(servers, threads):
