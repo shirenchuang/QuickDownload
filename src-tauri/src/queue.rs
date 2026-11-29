@@ -1014,13 +1014,42 @@ impl Queue {
         scheduled_at: Option<u64>,
         batch: BatchOptions,
     ) -> Result<EnqueuePreview, String> {
+        self.preview_plan(items, options, destination, scheduled_at, batch, false)
+    }
+
+    pub(crate) fn preview_copies(
+        &self,
+        items: Vec<MediaItem>,
+        options: DownloadOptions,
+        destination: Option<&Path>,
+        scheduled_at: Option<u64>,
+    ) -> Result<EnqueuePreview, String> {
+        self.preview_plan(
+            items,
+            options,
+            destination,
+            scheduled_at,
+            BatchOptions::default(),
+            true,
+        )
+    }
+
+    fn preview_plan(
+        &self,
+        items: Vec<MediaItem>,
+        options: DownloadOptions,
+        destination: Option<&Path>,
+        scheduled_at: Option<u64>,
+        batch: BatchOptions,
+        allow_duplicate: bool,
+    ) -> Result<EnqueuePreview, String> {
         batch.validate(&options)?;
         validate_enqueue(&items, &options, None, scheduled_at)?;
         if destination.is_some_and(|path| !path.is_absolute()) {
             return Err("请选择使用绝对路径的保存文件夹".into());
         }
         let runtime = self.state.lock().expect("queue lock");
-        let plan = plan_items(&runtime.snapshot, items, &options, destination, false)?;
+        let plan = plan_items(&runtime.snapshot, items, &options, destination, allow_duplicate)?;
         let mut batch_merge = batch
             .merge
             .map(|request| {
@@ -1033,7 +1062,7 @@ impl Queue {
                 )
             })
             .transpose()?;
-        let use_archive = batch_merge.is_none()
+        let use_archive = !allow_duplicate && batch_merge.is_none()
             && (batch.stop_on_archive
                 || archive::skipping_enabled(&runtime.db).map_err(archive_db_error)?);
         let checks_archive = use_archive
@@ -4526,6 +4555,70 @@ mod tests {
             .rows
             .iter()
             .all(|row| row.duplicate));
+    }
+
+    #[test]
+    fn preview_and_queue_a_copy_preserve_the_original_task_and_archive() {
+        use crate::advanced::TaskFolderStyle;
+
+        let root = tempfile::tempdir().unwrap();
+        let queue = paused_queue(root.path());
+        let destination = root.path().join("交付素材");
+        fs::create_dir(&destination).unwrap();
+        let mut item = media(1);
+        item.archive_keys = vec!["example media-1".into()];
+        let mut recipe = options(Mode::Video);
+        recipe.advanced.task_folder_style = Some(TaskFolderStyle::Title);
+        queue
+            .enqueue_to(vec![item.clone()], recipe.clone(), &destination, false)
+            .unwrap();
+        let original_path = published_dir(&queue.snapshot().tasks[0]).join("采访.mp4");
+        fs::create_dir_all(original_path.parent().unwrap()).unwrap();
+        fs::write(&original_path, b"original media").unwrap();
+        {
+            let mut runtime = queue.state.lock().unwrap();
+            let mut next = runtime.snapshot.clone();
+            let task = &mut next.tasks[0];
+            task.status = Status::Done;
+            task.output_path = Some(original_path.to_string_lossy().into_owned());
+            task.media_files = vec!["采访.mp4".into()];
+            runtime.commit(next).unwrap();
+        }
+        let archive_file = root.path().join("archive.txt");
+        fs::write(&archive_file, "example media-1\n").unwrap();
+        queue.import_archive(&archive_file).unwrap();
+        queue.set_archive_skipping(true).unwrap();
+        let before = serde_json::to_value(queue.snapshot()).unwrap();
+        let ordinary = queue
+            .preview_enqueue(vec![item.clone()], recipe.clone(), Some(&destination), None)
+            .unwrap();
+        assert!(ordinary.checks_archive);
+        assert!(ordinary.rows[0].archived);
+        let preview = queue
+            .preview_copies(vec![item.clone()], recipe.clone(), Some(&destination), None)
+            .unwrap();
+        assert!(!preview.checks_archive);
+        assert!(!preview.rows[0].archived && !preview.rows[0].duplicate);
+        assert_eq!(before, serde_json::to_value(queue.snapshot()).unwrap());
+        assert_eq!(
+            queue
+                .enqueue_to(vec![item], recipe, &destination, true)
+                .unwrap()
+                .added,
+            1
+        );
+        drop(queue);
+        let queue = paused_queue(root.path());
+        let tasks = queue.snapshot().tasks;
+        assert_eq!(tasks.len(), 2);
+        assert_eq!(before["tasks"][0], serde_json::to_value(&tasks[0]).unwrap());
+        assert_eq!(tasks[1].status, Status::Waiting);
+        assert_ne!(tasks[1].folder_name, tasks[0].folder_name);
+        assert_eq!(tasks[1].folder_name, preview.rows[0].folder_name);
+        assert_eq!(tasks[1].destination, preview.rows[0].destination);
+        assert!(tasks[1].ignore_archive);
+        assert_eq!(queue.archive_entries().unwrap(), vec!["example media-1"]);
+        assert_eq!(fs::read(original_path).unwrap(), b"original media");
     }
 
     #[test]

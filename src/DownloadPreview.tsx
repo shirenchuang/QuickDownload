@@ -140,7 +140,7 @@ function PlannedFiles({ row }: { row: SimulatedPlanRow }) {
   </div>
 }
 
-export default function DownloadPreview({ draft, defaultDestination, onClose, onConfirm, onReorder, onPreferencesChange, onAdjustAudio, onOpenLibraryTask, restored }: {
+export default function DownloadPreview({ draft, defaultDestination, onClose, onConfirm, onReorder, onPreferencesChange, onAdjustAudio, onOpenLibraryTask, restored, saveCopy }: {
   draft: EnqueueDraft
   defaultDestination: string
   onClose: () => void
@@ -149,6 +149,7 @@ export default function DownloadPreview({ draft, defaultDestination, onClose, on
   onPreferencesChange: (preferences: EnqueuePreferences) => void
   onAdjustAudio: (excluded?: ReadonlySet<string>) => void
   onOpenLibraryTask?: (id: string) => void
+  saveCopy?: true
   restored?: {
     filename: string
     transcription?: TranscriptionSettingsValue
@@ -189,7 +190,8 @@ export default function DownloadPreview({ draft, defaultDestination, onClose, on
 
   useEffect(() => {
     let current = true
-    api.previewEnqueue(draft.items, draft.options, draft.preferences).then(result => {
+    const preferences = saveCopy ? { ...draft.preferences, allowDuplicate: saveCopy } : draft.preferences
+    api.previewEnqueue(draft.items, draft.options, preferences).then(result => {
       if (current) setPlan(result)
     }, failure => {
       if (current) {
@@ -198,7 +200,7 @@ export default function DownloadPreview({ draft, defaultDestination, onClose, on
       }
     }).finally(() => { if (current) setLoading(false) })
     return () => { current = false }
-  }, [draft, revision])
+  }, [draft, revision, saveCopy])
 
   const positions = new Map(draft.items.map((item, index) => [mediaIdentity(item), index]))
   const rows = plan?.rows ? (loading ? plan.rows.slice().sort((left, right) =>
@@ -390,7 +392,7 @@ export default function DownloadPreview({ draft, defaultDestination, onClose, on
     if (row.archived && !duplicateOnly) return 'archived'
     if (row.duplicate) return mergeRequested ? 'reuse' : duplicateOnly ? 'saveAgain' : 'duplicate'
     if (firstBoundary >= 0 && index > firstBoundary) return 'afterPause'
-    return detail?.filtered ? 'filtered' : 'queue'
+    return detail?.filtered ? 'filtered' : saveCopy ? 'saveAgain' : 'queue'
   }
 
   function reviewRow(row: EnqueuePreviewRow, index: number): PlanReviewRow {
@@ -445,7 +447,7 @@ export default function DownloadPreview({ draft, defaultDestination, onClose, on
     setCommitting(true)
     setError('')
     try {
-      if (await onConfirm(duplicateOnly ? true : undefined, excluded.size ? excluded : undefined)) onClose()
+      if (await onConfirm(duplicateOnly || saveCopy ? true : undefined, excluded.size ? excluded : undefined)) onClose()
       else setError('入队失败。请重新预览以检查当前保存位置和设置。')
     } catch (failure) {
       setError(message(failure))
@@ -676,7 +678,8 @@ export default function DownloadPreview({ draft, defaultDestination, onClose, on
             </div>}
           </li>
         }} />
-      {duplicateOnly ? <p className="detail-text">另存会为这些重复项创建新文件夹。</p> : plan.checksArchive &&
+      {saveCopy ? <p className="detail-text">本次另存一份，跳过原有下载和归档记录。</p> :
+        duplicateOnly ? <p className="detail-text">另存会为这些重复项创建新文件夹。</p> : plan.checksArchive &&
         <p className="detail-text">开始下载时会继续核对归档中的媒体标识。</p>}
       {selectionRules.length > 0 && <p className="detail-text">每项任务开始时会按来源最新的媒体信息检查筛选条件。</p>}
     </>}
@@ -706,7 +709,7 @@ export default function DownloadPreview({ draft, defaultDestination, onClose, on
         {error && <button className="secondary-button" type="button" disabled={!canReorder} onClick={refresh}>重新预览</button>}
         {rows.length > 0 && <button className="primary-button" type="button"
           disabled={!canReorder || !readyToTranscribe || (Boolean(restored) && expired) || (!mergeRequested && toEnqueue === 0)} onClick={() => void confirm()}>
-          <Icon name="tray" />{committing ? '正在加入…' : mergeRequested ? '创建合并任务' : duplicateOnly ? `另存 ${toEnqueue} 项` : `加入 ${toEnqueue} 项`}
+          <Icon name="tray" />{committing ? '正在加入…' : mergeRequested ? '创建合并任务' : duplicateOnly || saveCopy ? `另存 ${toEnqueue} 项` : `加入 ${toEnqueue} 项`}
         </button>}
       </div>
     </div>

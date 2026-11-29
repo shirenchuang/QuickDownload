@@ -663,6 +663,7 @@ async fn preview_enqueue(
     queue: State<'_, Queue>,
     items: Vec<MediaItem>,
     options: DownloadOptions,
+    allow_duplicate: Option<bool>,
     destination_override: Option<String>,
     scheduled_at: Option<u64>,
     batch_merge: Option<BatchMergeRequest>,
@@ -674,7 +675,9 @@ async fn preview_enqueue(
     let queue = queue.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let destination = destination_override.as_deref().map(Path::new);
-        if batch_failure_limit.is_some()
+        if allow_duplicate == Some(true) && batch_merge.is_none() {
+            queue.preview_copies(items, options, destination, scheduled_at)
+        } else if batch_failure_limit.is_some()
             || batch_success_limit.is_some()
             || batch_stop_on_archive == Some(true)
             || batch_stop_on_filtered == Some(true)
