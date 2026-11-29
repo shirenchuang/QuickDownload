@@ -223,6 +223,7 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
   const duplicates = rows.length - ready
   const duplicateOnly = !mergeRequested && ready === 0 && duplicates > 0
   const scheduledAt = draft.preferences.scheduledAt
+  const liveCheckInterval = draft.options.advanced?.waitForVideo
   const expired = scheduledAt !== undefined && scheduledAt * 1000 <= Date.now()
   const failureLimit = draft.preferences.batchFailureLimit
   const successLimit = draft.preferences.batchSuccessLimit
@@ -576,6 +577,9 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
         })}
       </ul>}
     </div>
+    {liveCheckInterval != null && <p className="field-hint">
+      开播后自动录制，开播检查之间至少间隔 {liveCheckInterval} 秒。
+    </p>}
     {sourceRestore && <section className="download-plan-restored" aria-label="原选轨核对">
       {sourceRestore.tracks?.length ? <>
         <p className="detail-text">已匹配的原选轨{sourceRestore.tracks.every(track => track.kind === 'video') && ' · 仅画面，无声'}</p>

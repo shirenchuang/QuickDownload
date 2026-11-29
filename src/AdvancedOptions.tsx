@@ -261,16 +261,6 @@ export function AdvancedOptionsPanel({ value: input, onChange, target, disabled,
         </details>
       </section>}
 
-      {capabilities.media && !capabilities.clipping && <section className="expert-group" aria-label="直播">
-        <h4>直播</h4>
-        <Toggle checked={active.liveFromStart} onChange={next => set('liveFromStart', next)}>尝试从直播开头录制</Toggle>
-        <Toggle checked={active.waitForVideo !== null} onChange={next => set('waitForVideo', next ? 30 : null)}>等待计划直播开播</Toggle>
-        {active.waitForVideo !== null && <label className="expert-control expert-interval">
-          每隔多少秒检查
-          <input type="number" min={5} max={3600} step={1} value={active.waitForVideo || ''}
-            onChange={event => set('waitForVideo', event.currentTarget.valueAsNumber || 0)} />
-        </label>}
-      </section>}
     </fieldset>
   </details>
 }

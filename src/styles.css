@@ -559,6 +559,12 @@ h1 { font: 730 32px/1.22 var(--title-font); letter-spacing: -.036em; }
 .advanced .schedule-toggle { margin-top: 7px; }
 .advanced .fields input { margin-top: 3px; width: 100%; border: 1px solid var(--line); border-radius: 6px; padding: 5px; font-size: 12px; }
 .live-options .checkline { margin-top: 8px; }
+.live-options[data-primary="true"] { margin: 0; padding: 11px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.live-options[data-primary="true"] summary { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 650; color: var(--ink); }
+.live-options[data-primary="true"] summary svg { color: var(--accent); }
+.live-options[data-primary="true"] summary svg:last-child { margin-inline-start: auto; }
+.live-options[data-primary="true"][open] summary svg:last-child { transform: rotate(180deg); }
+.live-options .live-check-interval { max-width: 210px; }
 .live-duration { min-width: 0; margin: 9px 0 0; padding: 8px 9px 4px; border: 1px solid var(--line); border-radius: 8px; }
 .live-duration legend { padding: 0 4px; font-size: 12px; color: var(--ink); font-weight: 600; }
 .live-duration-choices { display: flex; flex-wrap: wrap; gap: 5px; }
