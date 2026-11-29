@@ -20,7 +20,7 @@ import { Inspector } from './Inspector'
 import { inboxDraftTargets, useDownloadDraft } from './download-draft'
 import type { DownloadDraftEditor, SavedDraft } from './download-draft'
 import { displaySchedule } from './SchedulePicker'
-import { PlaylistPages } from './PlaylistPages'
+import { PlaylistPages, type PlaylistRangeSelection } from './PlaylistPages'
 import { PlaylistCatalog, type PlaylistCatalogSnapshot } from './PlaylistCatalog'
 import { activeSiteLimit, History, LibraryTaskDialog, Queue, TaskCard } from './Queue'
 import type { Filter } from './Queue'
@@ -751,37 +751,92 @@ export function App() {
     if (loaded.length) setPlaylistCatalog({ playlist, items: loaded, checked })
   }
 
-  async function loadPlaylist(playlist: PlaylistPageInfo, start: number, end: number) {
+  function choosePlaylistRange(playlist: PlaylistPageInfo, start: number, end: number, available: MediaItem[]) {
+    const pending = available.filter(item => !submittedItems.current.has(mediaIdentity(item)))
+      .sort((left, right) => (left.sourceIndex ?? 0) - (right.sourceIndex ?? 0))
+    const chosen = new Set(pending.map(mediaIdentity))
+    if (!chosen.size) {
+      notify('本段没有可选作品，原有勾选已保留。', true)
+      return
+    }
+    appendPlaylistItems(pending, playlist.sourceUrl, true)
+    setSelectionRequest(chosen)
+    setOptionsCollapsed(false)
+    const range = start === end ? `第 ${start} 项` : `第 ${start} 至 ${end} 项`
+    notify(chosen.size === end - start + 1 ? `已勾选${range}，共 ${chosen.size} 项` : `${range}中已勾选 ${chosen.size} 个作品`)
+  }
+
+  async function loadPlaylist(playlist: PlaylistPageInfo, start: number, end: number, selection?: PlaylistRangeSelection) {
     const revision = analysisRevision.current
     if (loadingPlaylist !== null || activePlaylistLoad.current?.revision === revision) return
     const url = playlist.sourceUrl
+    const chooseOnly = selection === 'replace'
+    if (chooseOnly && (playlist.members?.length ?? 0) >= end - start + 1) {
+      const byIndex = new Map(playlist.members)
+      const byIdentity = new Map(items.map(item => [mediaIdentity(item), item]))
+      const loaded: MediaItem[] = []
+      for (let position = start; position <= end; position++) {
+        const item = byIdentity.get(byIndex.get(position) ?? '')
+        if (!item) break
+        loaded.push({ ...item, sourceIndex: position, playlistTitle: playlist.title })
+      }
+      if (loaded.length === end - start + 1) {
+        choosePlaylistRange(playlist, start, end, loaded)
+        return
+      }
+    }
     const stop = new AbortController()
     activePlaylistLoad.current = { revision, stop }
-    const continuous = end - start >= playlistPageSize
+    const showProgress = chooseOnly || end - start >= playlistPageSize
     const range = { start, end, checked: start - 1 }
+    const staged: MediaItem[] | undefined = chooseOnly ? [] : undefined
+    const alreadyLoaded = selection === 'keep' ? new Set(items.map(mediaIdentity)) : undefined
+    const loadedUnchecked = new Set<string>()
+    let updated = playlist
     let checked = range.checked
     let next = start
     let interrupted = false
-    setLoadingPlaylist({ url, range: continuous ? range : undefined })
+    setLoadingPlaylist({ url, range: showProgress ? range : undefined })
     try {
       while (next <= end && !stop.signal.aborted) {
         const requestedEnd = Math.min(next + playlistPageSize - 1, end)
         const result = await api.analyzePlaylistPage(url, next, requestedEnd)
         if (analysisRevision.current !== revision) return
         const page = result.playlist
-        appendPlaylistItems(result.items, url)
-        setPlaylists(previous => previous.map(row =>
-          row.sourceUrl === url ? mergePlaylistMembers(mergePlaylistPage(row, page, requestedEnd), result.items) : row))
+        const mergePage = (row: PlaylistPageInfo) => mergePlaylistMembers(mergePlaylistPage(row, page, requestedEnd), result.items)
+        if (staged) {
+          // Keep the current selection usable if a later page fails or the user stops.
+          updated = mergePage(updated)
+          staged.push(...result.items.filter(item => item.sourceIndex != null && item.sourceIndex >= next && item.sourceIndex <= requestedEnd))
+          if (page.rateLimitedUntil) setPlaylists(previous => previous.map(row =>
+            row.sourceUrl === url ? { ...row, rateLimitedUntil: page.rateLimitedUntil } : row))
+        } else {
+          appendPlaylistItems(result.items, url)
+          setPlaylists(previous => previous.map(row => row.sourceUrl === url ? mergePage(row) : row))
+          if (alreadyLoaded) {
+            for (const item of result.items) {
+              const identity = mediaIdentity(item)
+              if (!alreadyLoaded.has(identity)) loadedUnchecked.add(identity)
+            }
+          }
+        }
         appendPlaylistWarnings(page.title || playlist.title, result.warnings)
         checked = Math.max(checked, page.end)
-        if (continuous && !stop.signal.aborted) {
+        if (showProgress && !stop.signal.aborted) {
           setLoadingPlaylist({ url, range: { ...range, checked } })
         }
         interrupted = result.interrupted
         if (interrupted || page.nextStart === null || page.nextStart <= next) break
         next = page.nextStart
       }
-      if (interrupted) notify(checked >= start ? `加载中断，已保留第 ${start} 至 ${checked} 项的结果。` : '加载中断，请查看解析提示。', true)
+      if (staged) {
+        if (stop.signal.aborted || interrupted) {
+          notify(stop.signal.aborted ? '已停止加载，原有勾选已保留。' : '加载中断，原有勾选已保留。', interrupted)
+          return
+        }
+        setPlaylists(previous => previous.map(row => row.sourceUrl === url ? updated : row))
+        choosePlaylistRange(playlist, start, end, staged)
+      } else if (interrupted) notify(checked >= start ? `加载中断，已保留第 ${start} 至 ${checked} 项的结果。` : '加载中断，请查看解析提示。', true)
       else if (stop.signal.aborted) notify(checked >= start ? `已停止加载并保留第 ${start} 至 ${checked} 项的结果。` : '已停止加载。')
       else if (checked >= start) notify(`已检查第 ${start} 至 ${checked} 项`)
     } catch (failure) {
@@ -790,12 +845,16 @@ export function App() {
         const until = rateLimitedUntil(failure)
         if (until) setPlaylists(previous => previous.map(row =>
           row.sourceUrl === url ? { ...row, rateLimitedUntil: until } : row))
-        if (checked >= start || until) appendPlaylistWarnings(playlist.title, [detail])
-        notify(checked >= start ? `加载中断，已保留第 ${start} 至 ${checked} 项的结果。` : detail, true)
+        if (chooseOnly || checked >= start || until) appendPlaylistWarnings(playlist.title, [detail])
+        notify(chooseOnly ? '加载中断，原有勾选已保留。' :
+          checked >= start ? `加载中断，已保留第 ${start} 至 ${checked} 项的结果。` : detail, true)
       }
     } finally {
       if (activePlaylistLoad.current?.stop === stop) activePlaylistLoad.current = null
-      if (analysisRevision.current === revision) setLoadingPlaylist(null)
+      if (analysisRevision.current === revision) {
+        if (loadedUnchecked.size) setRecoveredUnchecked(loadedUnchecked)
+        setLoadingPlaylist(null)
+      }
     }
   }
 
@@ -1628,7 +1687,7 @@ export function App() {
             </section>}
             {draftError && <p className="dialog-error" role="status">{draftError}</p>}
             <PlaylistPages playlists={playlists} loading={loadingPlaylist} disabled={analyzing || enqueueing}
-              onLoad={(playlist, start, end) => void loadPlaylist(playlist, start, end)} onStop={stopPlaylistLoad}
+              onLoad={(playlist, start, end, selection) => void loadPlaylist(playlist, start, end, selection)} onStop={stopPlaylistLoad}
               onSubscribe={playlist => { setSubscriptionSource(playlist); setView('subscriptions') }}
               onExport={openPlaylistCatalog}
               onLoadSelection={loadPlaylistSelection} />
