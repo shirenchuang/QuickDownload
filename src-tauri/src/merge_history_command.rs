@@ -1019,7 +1019,7 @@ pub struct SavedSubtitleVideoRequest {
     id: String,
     original: String,
     subtitle: String,
-    container: subtitle_attach::Container,
+    video: batch_transcription::VideoMode,
     job_id: Uuid,
 }
 
@@ -1027,25 +1027,27 @@ pub struct SavedSubtitleVideoRequest {
 pub async fn save_transcription_subtitle_video(
     queue: State<'_, Queue>,
     jobs: State<'_, HistoryJobs>,
+    key_store: State<'_, crate::subtitle_translation::KeyStore>,
     request: SavedSubtitleVideoRequest,
-) -> Result<Option<VideoReceipt>, String> {
-    let (_reservation, mut cancel) = jobs.begin(request.job_id)?;
-    let tools = queue.tools.refreshed();
-    let result = batch_transcription::video_from_saved_subtitle(
-        &queue,
-        &request.id,
-        &request.original,
-        &request.subtitle,
-        request.container,
-        tools.ffmpeg_tools()?,
-        &mut cancel,
-    )
-    .await;
-    match result {
-        Ok(path) => Ok(Some(VideoReceipt::from_path(&path))),
-        Err(_) if *cancel.borrow() => Ok(None),
-        Err(error) => Err(error),
-    }
+    on_progress: Channel<batch_transcription::Progress>,
+) -> Result<batch_transcription::Receipt, String> {
+    let (_reservation, cancel) = jobs.reserve(request.job_id, true)?;
+    let source = batch_media::Source::History {
+        task_id: request.id,
+        name: request.original,
+    };
+    let job = ManualTranscriptionJob::new(
+        request.job_id,
+        ManualTranscriptionWork::SavedSubtitleVideo {
+            subtitle: request.subtitle,
+            video: request.video,
+        },
+        vec![source],
+        &HashMap::new(),
+        None,
+    )?;
+    queue.save_manual_transcription_job(&job)?;
+    run_manual_transcription(&queue, &jobs, key_store.inner(), &job, cancel, on_progress).await
 }
 
 #[derive(Deserialize)]
@@ -2007,7 +2009,10 @@ async fn run_manual_transcription(
         failures,
     )?;
     let work = match job.work {
-        ManualTranscriptionWork::Transcription { .. } => task_notifications::Work::Transcription,
+        ManualTranscriptionWork::Transcription { .. }
+        | ManualTranscriptionWork::SavedSubtitleVideo { .. } => {
+            task_notifications::Work::Transcription
+        }
         ManualTranscriptionWork::Translation { .. } => task_notifications::Work::Translation,
     };
     match &result {
@@ -2044,8 +2049,55 @@ async fn process_manual_transcription(
             })?;
         Translator::new(key)
     };
-    match job.work {
-        ManualTranscriptionWork::Translation { skip_existing, bilingual, embedded_track } => {
+    match job.work.clone() {
+        ManualTranscriptionWork::SavedSubtitleVideo { subtitle, video } => {
+            let [source] = sources.as_slice() else {
+                return Err("请选择一个原视频。".into());
+            };
+            let tools = queue.tools.refreshed();
+            let mut cancel = cancel;
+            let result = batch_transcription::video_from_saved_subtitle(
+                queue,
+                source,
+                &subtitle,
+                video,
+                tools.ffmpeg_tools()?,
+                &mut cancel,
+                Some(job.id),
+                progress,
+            )
+            .await;
+            let output = match result {
+                Ok(output) => output,
+                Err(_) if *cancel.borrow() => {
+                    return Ok(batch_transcription::Receipt {
+                        directory: None,
+                        results: Vec::new(),
+                        files: Vec::new(),
+                        cancelled: true,
+                    })
+                }
+                Err(error) => return Err(error),
+            };
+            Ok(batch_transcription::Receipt {
+                directory: None,
+                results: vec![batch_transcription::Outcome {
+                    source: source.clone(),
+                    output: Some(transcription::output_name(&output)),
+                    transcript: None,
+                    output_index: Some(0),
+                    transcript_index: None,
+                    error: None,
+                }],
+                files: vec![output],
+                cancelled: false,
+            })
+        }
+        ManualTranscriptionWork::Translation {
+            skip_existing,
+            bilingual,
+            embedded_track,
+        } => {
             let translator = translator(false).await?.with_bilingual(bilingual);
             Ok(history::export(
                 queue,

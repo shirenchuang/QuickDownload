@@ -6139,36 +6139,42 @@ fn soft_subtitle_mp4_and_legacy_copy_keep_captions_and_originals() {
                 .unwrap();
             let did_not_overwrite = source.with_file_name("课程片段 - 转写 - 软字幕.mp4");
             fs::write(&did_not_overwrite, b"reserved").unwrap();
+            let saved_source = crate::batch_media::Source::History {
+                task_id: task.id.clone(),
+                name: name.clone(),
+            };
             let (_stopped, mut cancelled) = tokio::sync::watch::channel(true);
             assert!(batch_transcription::video_from_saved_subtitle(
                 &queue,
-                &task.id,
-                &name,
+                &saved_source,
                 "课程片段 - 转写.srt",
-                subtitle_attach::Container::Mkv,
+                batch_transcription::VideoMode::Soft,
                 (ffmpeg, ffprobe),
                 &mut cancelled,
+                None,
+                |_| {},
             )
             .await
             .is_err());
             assert!(!did_not_overwrite.with_extension("mkv").is_file());
-            for container in [
-                subtitle_attach::Container::Mp4,
-                subtitle_attach::Container::Mkv,
+            for (mode, extension) in [
+                (batch_transcription::VideoMode::SoftMp4, "mp4"),
+                (batch_transcription::VideoMode::Soft, "mkv"),
             ] {
                 let version = batch_transcription::video_from_saved_subtitle(
                     &queue,
-                    &task.id,
-                    &name,
+                    &saved_source,
                     "课程片段 - 转写.srt",
-                    container,
+                    mode,
                     (ffmpeg, ffprobe),
                     &mut cancel,
+                    None,
+                    |_| {},
                 )
                 .await
                 .unwrap();
                 assert_eq!(version.parent(), source.parent());
-                assert_eq!(version.extension().unwrap(), container.extension());
+                assert_eq!(version.extension().unwrap(), extension);
                 assert_eq!(captions_in(&version).trim(), caption.trim());
                 for stream in ["0:v:0", "0:a:0"] {
                     assert_eq!(packet_hash(&version, stream), packet_hash(&source, stream));
@@ -6179,27 +6185,109 @@ fn soft_subtitle_mp4_and_legacy_copy_keep_captions_and_originals() {
                 let version_name = version.file_name().and_then(|value| value.to_str());
                 assert!(inventory["files"].as_array().unwrap().iter().any(|file| {
                     file["name"].as_str() == version_name
-                        && file["transcriptionOrigin"] == serde_json::json!({
-                            "name": name, "verified": true, "video": true
-                        })
+                        && file["transcriptionOrigin"]
+                            == serde_json::json!({
+                                "name": name, "verified": true, "video": true
+                            })
                 }));
             }
-            assert!(source.with_file_name("课程片段 - 转写 - 软字幕 (2).mp4").is_file());
+            assert!(source
+                .with_file_name("课程片段 - 转写 - 软字幕 (2).mp4")
+                .is_file());
             assert_eq!(fs::read(&did_not_overwrite).unwrap(), b"reserved");
             assert_eq!(fs::read(&source).unwrap(), source_bytes);
             assert_eq!(fs::read_to_string(&saved_caption).unwrap(), caption);
             assert_ne!(name, old_name.as_str());
             assert!(batch_transcription::video_from_saved_subtitle(
                 &queue,
-                &task.id,
-                old_name,
+                &crate::batch_media::Source::History {
+                    task_id: task.id.clone(),
+                    name: old_name.clone()
+                },
                 "课程片段 - 转写.srt",
-                subtitle_attach::Container::Mkv,
+                batch_transcription::VideoMode::Soft,
                 (ffmpeg, ffprobe),
                 &mut cancel,
+                None,
+                |_| {},
             )
             .await
             .is_err());
+
+            use crate::queue::manual_transcription::{Job, Work};
+            let job_id = Uuid::new_v4();
+            let job = Job::new(
+                job_id,
+                Work::SavedSubtitleVideo {
+                    subtitle: "课程片段 - 转写.srt".into(),
+                    video: batch_transcription::VideoMode::Hard,
+                },
+                vec![saved_source.clone()],
+                &Default::default(),
+                None,
+            )
+            .unwrap();
+            queue.save_manual_transcription_job(&job).unwrap();
+            let (stop, mut stopped) = tokio::sync::watch::channel(false);
+            let hard_output = source.with_file_name("课程片段 - 转写 - 硬字幕.mp4");
+            assert!(batch_transcription::video_from_saved_subtitle(
+                &queue,
+                &saved_source,
+                "课程片段 - 转写.srt",
+                batch_transcription::VideoMode::Hard,
+                (ffmpeg, ffprobe),
+                &mut stopped,
+                Some(job_id),
+                |progress| {
+                    if progress.stage == batch_transcription::Stage::RenderCaptions {
+                        stop.send_replace(true);
+                    }
+                },
+            )
+            .await
+            .is_err());
+            assert!(!hard_output.exists());
+            queue
+                .finish_manual_transcription_job(job_id, true, false, None, std::iter::empty())
+                .unwrap();
+            let resumed = queue.resume_manual_transcription_job(job_id).unwrap();
+            assert_eq!(resumed.pending_sources(), vec![saved_source.clone()]);
+            let Work::SavedSubtitleVideo { subtitle, video } = resumed.work else {
+                panic!("caption render settings must survive stopping the job");
+            };
+            let stages = std::sync::Mutex::new(Vec::new());
+            let rendered = batch_transcription::video_from_saved_subtitle(
+                &queue,
+                &saved_source,
+                &subtitle,
+                video,
+                (ffmpeg, ffprobe),
+                &mut cancel,
+                Some(job_id),
+                |progress| {
+                    stages
+                        .lock()
+                        .unwrap()
+                        .push((progress.stage, progress.percent))
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(rendered, hard_output);
+            assert!(stages
+                .into_inner()
+                .unwrap()
+                .contains(&(batch_transcription::Stage::RenderCaptions, Some(0))));
+            let media = crate::history_merge::inspect_output(&rendered, ffprobe)
+                .await
+                .unwrap();
+            assert!(media.tracks.iter().any(|track| track.kind == "audio"));
+            assert!(media.tracks.iter().all(|track| track.kind != "subtitle"));
+            assert_eq!(fs::read(&source).unwrap(), source_bytes);
+            assert_eq!(fs::read_to_string(&saved_caption).unwrap(), caption);
+            queue
+                .finish_manual_transcription_job(job_id, false, false, None, std::iter::empty())
+                .unwrap();
             let reopened = Queue::open(
                 &root.path().join("queue.sqlite3"),
                 queue.snapshot().settings,
@@ -6207,7 +6295,16 @@ fn soft_subtitle_mp4_and_legacy_copy_keep_captions_and_originals() {
             )
             .unwrap();
             let restored = reopened.finished_task(&task.id).unwrap();
-            assert_eq!(restored.transcription_files.len(), 5);
+            assert_eq!(restored.transcription_files.len(), 6);
+            assert_eq!(
+                reopened.manual_transcription_file(job_id, 0, 0).unwrap(),
+                hard_output
+            );
+            let records =
+                serde_json::to_value(reopened.list_manual_transcription_jobs().unwrap()).unwrap();
+            assert_eq!(records[0]["phase"], "finished");
+            assert_eq!(records[0]["kind"], "savedSubtitleVideo");
+            assert_eq!(records[0]["versionsInHistory"], true);
         }
     });
 }

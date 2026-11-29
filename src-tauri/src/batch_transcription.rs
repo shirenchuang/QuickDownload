@@ -295,10 +295,8 @@ async fn export_one(
         )
         .await;
     }
-    if matches!(video_mode, Some(VideoMode::Hard))
-        && video.is_some_and(|track| matches!(track.dynamic_range, Some("HDR · PQ" | "HDR · HLG")))
-    {
-        return Err("这段 HDR 视频请选软字幕视频，以保留原始画面。".into());
+    if matches!(video_mode, Some(VideoMode::Hard)) {
+        check_hard_subtitle_picture(&media)?;
     }
     let scratch = tempfile::Builder::new()
         .prefix(".quickdownload-caption-")
@@ -393,54 +391,14 @@ async fn export_one(
         }
         Some(VideoMode::Hard) => {
             let output = scratch.path().join("video.mp4");
-            let filter = if let Some(font) = queue.tools.bundled_caption_font() {
-                let fonts = scratch.path().join("fonts");
-                tokio::fs::create_dir(&fonts)
-                    .await
-                    .map_err(|_| "无法创建字幕字体暂存目录。")?;
-                tokio::fs::copy(font, fonts.join("caption.otf"))
-                    .await
-                    .map_err(|_| "无法载入硬字幕字体。")?;
-                "pad=ceil(iw/2)*2:ceil(ih/2)*2,subtitles=caption.srt:fontsdir=fonts:force_style=FontName=Noto Sans CJK SC"
-            } else {
-                "pad=ceil(iw/2)*2:ceil(ih/2)*2,subtitles=caption.srt"
-            };
-            let mut command = history_merge::ffmpeg_render_command(options.ffmpeg);
-            command.current_dir(scratch.path());
-            history_merge::local_input(&mut command, &path);
-            command
-                .args([
-                    "-map",
-                    "0:V:0",
-                    "-map",
-                    "0:a?",
-                    "-map_chapters",
-                    "0",
-                    "-vf",
-                    filter,
-                    "-c:v",
-                    "libx264",
-                    "-preset",
-                    "fast",
-                    "-crf",
-                    "18",
-                    "-pix_fmt",
-                    "yuv420p",
-                    "-c:a",
-                    "aac",
-                    "-b:a",
-                    "192k",
-                    "-movflags",
-                    "+faststart",
-                    "-f",
-                    "mp4",
-                ])
-                .arg(&output);
-            history_merge::run_render(
-                command,
-                cancel,
-                "无法生成硬字幕视频。可以试试软字幕视频。",
+            render_hard_subtitles(
+                &path,
+                &output,
+                "caption.srt",
                 media.duration,
+                queue.tools.bundled_caption_font(),
+                options.ffmpeg,
+                cancel,
                 &|percent| report(Stage::RenderCaptions, percent),
             )
             .await?;
@@ -542,6 +500,84 @@ fn publish(draft: PathBuf, desired: &Path) -> Result<PathBuf, String> {
     Err("同名转写版本过多，无法保存成品。".into())
 }
 
+fn check_hard_subtitle_picture(media: &history_merge::OutputMedia) -> Result<(), String> {
+    let video = media
+        .tracks
+        .iter()
+        .find(|track| track.kind == "video")
+        .ok_or("成品没有可用的视频轨道。")?;
+    if matches!(video.dynamic_range, Some("HDR · PQ" | "HDR · HLG")) {
+        return Err("这段 HDR 视频请选软字幕视频，以保留原始画面。".into());
+    }
+    Ok(())
+}
+
+async fn render_hard_subtitles(
+    source: &Path,
+    output: &Path,
+    caption: &str,
+    duration: Option<f64>,
+    font: Option<&Path>,
+    ffmpeg: &Path,
+    cancel: &mut watch::Receiver<bool>,
+    progress: &(dyn Fn(Option<u8>) + Sync),
+) -> Result<(), String> {
+    let directory = output.parent().ok_or("无法定位硬字幕暂存目录。")?;
+    let mut filter = format!("pad=ceil(iw/2)*2:ceil(ih/2)*2,subtitles={caption}");
+    if let Some(font) = font {
+        let fonts = directory.join("fonts");
+        tokio::fs::create_dir(&fonts)
+            .await
+            .map_err(|_| "无法创建字幕字体暂存目录。")?;
+        tokio::fs::copy(font, fonts.join("caption.otf"))
+            .await
+            .map_err(|_| "无法载入硬字幕字体。")?;
+        filter.push_str(":fontsdir=fonts");
+        if caption != "caption.ass" {
+            filter.push_str(":force_style=FontName=Noto Sans CJK SC");
+        }
+    }
+    let mut command = history_merge::ffmpeg_render_command(ffmpeg);
+    command.current_dir(directory);
+    history_merge::local_input(&mut command, source);
+    command
+        .args([
+            "-map",
+            "0:V:0",
+            "-map",
+            "0:a?",
+            "-map_chapters",
+            "0",
+            "-vf",
+            &filter,
+            "-c:v",
+            "libx264",
+            "-preset",
+            "fast",
+            "-crf",
+            "18",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-movflags",
+            "+faststart",
+            "-f",
+            "mp4",
+        ])
+        .arg(output);
+    history_merge::run_render(
+        command,
+        cancel,
+        "无法生成硬字幕视频。可以试试软字幕视频。",
+        duration,
+        progress,
+    )
+    .await
+}
+
 pub(crate) async fn attach_soft_subtitles(
     source: &Path,
     output: &Path,
@@ -627,14 +663,32 @@ pub(crate) async fn compatible_playback_copy(
 
 pub(crate) async fn video_from_saved_subtitle(
     queue: &Queue,
-    id: &str,
-    original: &str,
+    source: &Source,
     subtitle: &str,
-    container: subtitle_attach::Container,
+    mode: VideoMode,
     tools: (&Path, &Path),
     cancel: &mut watch::Receiver<bool>,
+    manual_job: Option<Uuid>,
+    progress: impl Fn(Progress) + Sync,
 ) -> Result<PathBuf, String> {
     use crate::automatic_transcription::SourceStamp;
+    let Source::History {
+        task_id,
+        name: original,
+    } = source
+    else {
+        return Err("请选择与转写字幕关联的原视频。".into());
+    };
+    let report = |stage, percent| {
+        progress(Progress {
+            finished: 0,
+            total: 1,
+            current: original.clone(),
+            source: source.clone(),
+            stage,
+            percent,
+        })
+    };
     const CHANGED: &str = "原视频或字幕已变更。请刷新转写版本。";
     let stamp = |path: &Path| {
         std::fs::symlink_metadata(path)
@@ -644,7 +698,7 @@ pub(crate) async fn video_from_saved_subtitle(
             .ok_or(CHANGED)
     };
     let verify = || {
-        let task = queue.finished_task(id)?;
+        let task = queue.finished_task(task_id)?;
         let source = output_inventory::transcription_clip_source(&task, subtitle, original)?;
         if output_inventory::video_file(&task, original)? != source {
             return Err(CHANGED.into());
@@ -658,6 +712,7 @@ pub(crate) async fn video_from_saved_subtitle(
         Ok::<_, String>((source, caption, stamps))
     };
     history_merge::check_cancel(cancel)?;
+    report(Stage::Inspect, None);
     let input = verify()?;
     let (source, caption, (source_stamp, _)) = &input;
     let parent = source.parent().ok_or("无法定位原视频文件夹。")?;
@@ -666,42 +721,65 @@ pub(crate) async fn video_from_saved_subtitle(
         .and_then(|part| part.to_str())
         .ok_or("转写字幕文件名无效。")?;
     let name = crate::engine::safe_component_limited(name, 180);
-    let extension = container.extension();
+    let (extension, label) = match mode {
+        VideoMode::Soft => ("mkv", "软字幕"),
+        VideoMode::SoftMp4 => ("mp4", "软字幕"),
+        VideoMode::Hard => ("mp4", "硬字幕"),
+    };
     let scratch = tempfile::Builder::new()
         .prefix(".quickdownload-caption-")
         .tempdir_in(parent)
-        .map_err(|_| "无法在原文件夹准备软字幕视频。")?;
+        .map_err(|_| "无法在原文件夹准备字幕视频。")?;
     let draft = scratch.path().join(format!("video.{extension}"));
-    let recode = matches!(container, subtitle_attach::Container::Mp4)
-        && editing_video::caption_mp4_needs_conversion(source, tools.1, cancel).await?;
-    attach_soft_subtitles(
-        source,
-        &draft,
-        subtitle_attach::Track {
-            path: caption.clone(),
-            language: "und".into(),
-            title: "转写字幕".into(),
-            offset_millis: 0,
-        },
-        container,
-        recode,
-        tools,
-        cancel,
-    )
-    .await?;
+    let track = subtitle_attach::Track {
+        path: caption.clone(),
+        language: "und".into(),
+        title: "转写字幕".into(),
+        offset_millis: 0,
+    };
+    if matches!(mode, VideoMode::Hard) {
+        let media = history_merge::inspect_output_cancellable(source, tools.1, cancel).await?;
+        check_hard_subtitle_picture(&media)?;
+        let caption =
+            subtitle_attach::prepare_for_render(track, scratch.path(), tools.1, cancel).await?;
+        render_hard_subtitles(
+            source,
+            &draft,
+            caption,
+            media.duration,
+            queue.tools.bundled_caption_font(),
+            tools.0,
+            cancel,
+            &|percent| report(Stage::RenderCaptions, percent),
+        )
+        .await?;
+    } else {
+        report(Stage::Save, None);
+        let container = if matches!(mode, VideoMode::Soft) {
+            subtitle_attach::Container::Mkv
+        } else {
+            subtitle_attach::Container::Mp4
+        };
+        let recode = container == subtitle_attach::Container::Mp4
+            && editing_video::caption_mp4_needs_conversion(source, tools.1, cancel).await?;
+        attach_soft_subtitles(source, &draft, track, container, recode, tools, cancel).await?;
+    }
     if input != verify()? {
         return Err(CHANGED.into());
     }
     history_merge::check_cancel(cancel)?;
-    let output = publish(draft, &parent.join(format!("{name} - 软字幕.{extension}")))?;
+    if matches!(mode, VideoMode::Hard) {
+        report(Stage::Save, None);
+    }
+    let output = publish(draft, &parent.join(format!("{name} - {label}.{extension}")))?;
     if let Err(error) = queue.record_transcription_files(
-        id,
+        task_id,
         original,
         source,
         &[&output],
         Some(*source_stamp),
         false,
-        None,
+        manual_job,
     ) {
         let _ = tokio::fs::remove_file(&output).await;
         return Err(error);

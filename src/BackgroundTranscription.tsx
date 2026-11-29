@@ -10,6 +10,7 @@ import './batch-media.css'
 type Work =
   | { kind: 'transcription'; output: BatchTranscriptionOutput }
   | { kind: 'translation'; skipExisting: boolean; bilingual: boolean; embeddedTrack?: number }
+  | { kind: 'savedSubtitleVideo'; source: HistorySubtitle; subtitle: string; video: NonNullable<BatchTranscriptionOutput['video']> }
 
 type Job = {
   id: string
@@ -29,6 +30,7 @@ type Background = {
   active: boolean
   start: (sources: BatchMediaSource[], output: BatchTranscriptionOutput) => void
   translate: (sources: HistorySubtitle[], skipExisting: boolean, bilingual: boolean, embeddedTrack?: number) => void
+  saveSubtitleVideo: (source: HistorySubtitle, subtitle: string, video: NonNullable<BatchTranscriptionOutput['video']>) => string
   show: () => void
   showAutomatic: (id: string) => void
   showManual: (id: string) => void
@@ -123,13 +125,23 @@ export function BackgroundTranscriptionProvider({ children, tasks, onOpenOutput 
     launch(sources, { kind: 'translation', skipExisting, bilingual, embeddedTrack })
   }
 
+  function saveSubtitleVideo(source: HistorySubtitle, subtitle: string, video: NonNullable<BatchTranscriptionOutput['video']>) {
+    return launch([source], { kind: 'savedSubtitleVideo', source, subtitle, video })
+  }
+
   function launch(sources: BatchMediaSource[], work: Work) {
     const id = historyJobId()
     const job: Job = { id, sources: sources.map(source => ({ ...source, files: [], error: null })), kind: work.kind,
-      state: 'starting', versionsInHistory: work.kind === 'transcription', error: null }
-    track(job, update => work.kind === 'transcription' ? api.transcribeHistoryBatch(sources, work.output, id, update) :
-      api.translateHistorySubtitles(sources.filter((source): source is HistorySubtitle => 'taskId' in source),
-        work.skipExisting, work.bilingual, work.embeddedTrack, id, update))
+      state: 'starting', versionsInHistory: work.kind !== 'translation', error: null }
+    track(job, update => {
+      switch (work.kind) {
+        case 'transcription': return api.transcribeHistoryBatch(sources, work.output, id, update)
+        case 'translation': return api.translateHistorySubtitles(sources.filter((source): source is HistorySubtitle => 'taskId' in source),
+          work.skipExisting, work.bilingual, work.embeddedTrack, id, update)
+        case 'savedSubtitleVideo': return api.saveTranscriptionSubtitleVideo(work.source, work.subtitle, work.video, id, update)
+      }
+    })
+    return id
   }
 
   function track(job: Job, run: (update: (progress: BatchTranscriptionProgress) => void) => Promise<unknown>) {
@@ -248,7 +260,7 @@ export function BackgroundTranscriptionProvider({ children, tasks, onOpenOutput 
     setOpen(true)
     void refresh()
   }
-  return <BackgroundContext.Provider value={{ active, start, translate, show, showAutomatic, showManual, jobs, automatic, hasError: !!jobError }}>
+  return <BackgroundContext.Provider value={{ active, start, translate, saveSubtitleVideo, show, showAutomatic, showManual, jobs, automatic, hasError: !!jobError }}>
     {children}
     {open && <Modal title="转写与翻译任务" className="batch-media-dialog" onClose={() => setOpen(false)} closeDisabled={Boolean(choosingLocal)}>
       <div className="batch-media-body transcription-jobs">
@@ -285,7 +297,7 @@ export function BackgroundTranscriptionProvider({ children, tasks, onOpenOutput 
             onClick={() => openOutput(jobError.historyId!, false)}>查看原成品</button>}
         </div>}
         {manualList.map(job => {
-          const translating = job.kind === 'translation'
+          const subtitleVideo = job.kind === 'savedSubtitleVideo'
           const outputs = job.sources.flatMap((source, sourceIndex) => {
             const taskId = job.versionsInHistory && 'taskId' in source && historyIds?.has(source.taskId) ? source.taskId : undefined
             return source.files.map((name, fileIndex) => ({ name, sourceIndex, fileIndex, taskId }))
@@ -295,7 +307,7 @@ export function BackgroundTranscriptionProvider({ children, tasks, onOpenOutput 
           const completed = job.sources.filter(source => source.files.length).length
           const remaining = job.sources.length - completed
           const progress = job.progress
-          const verb = translating ? '翻译' : '转写'
+          const verb = subtitleVideo ? '生成字幕视频' : job.kind === 'translation' ? '翻译' : '转写'
           const working = isActiveTranscriptionJob(job)
           const result = job.state === 'finished' ? '已完成' : job.state === 'stopped' ? '已停止' :
             job.state === 'interrupted' ? '应用关闭前已中断' : '有文件待处理'
@@ -338,7 +350,7 @@ export function BackgroundTranscriptionProvider({ children, tasks, onOpenOutput 
             {job.error && !working && <p className="dialog-error" role="alert">{job.error}</p>}
             {!working && <div className="transcription-job-result">
               {remaining > 0 && <button type="button" className="secondary-button" disabled={active || Boolean(choosingLocal)}
-                onClick={() => retry(job)}>继续{translating ? '翻译' : '转写'}剩余文件</button>}
+                onClick={() => retry(job)}>{subtitleVideo ? '继续生成字幕视频' : `继续${verb}剩余文件`}</button>}
               <button type="button" className="media-link-button" title="移除任务记录，保留已生成的文件" disabled={Boolean(choosingLocal)}
                 onClick={() => void remove(job.id)}>移除记录</button>
             </div>}
@@ -356,12 +368,13 @@ export function TranscriptionStatus() {
   const latest = jobs.find(isActiveTranscriptionJob) ?? jobs[0]
   const progress = running?.automaticTranscriptionProgress ?? latest?.progress
   const verb = !running && latest?.kind === 'translation' ? '翻译' : '转写'
+  const subtitleVideo = !running && latest?.kind === 'savedSubtitleVideo'
   const label = active ? (progress && (running || latest?.state === 'running') ?
-    `${progress.stage === 'renderCaptions' ? '硬字幕' : verb} · ${progress.finished}/${progress.total}${progress.percent == null ? '' : ` · ${progress.percent}%`}` :
-    latest?.state === 'stopping' ? '正在停止' + verb : '正在准备' + verb) :
+    `${progress.stage === 'renderCaptions' ? '硬字幕' : subtitleVideo ? '字幕视频' : verb} · ${progress.finished}/${progress.total}${progress.percent == null ? '' : ` · ${progress.percent}%`}` :
+    (latest?.state === 'stopping' ? '正在停止' : '正在准备') + (subtitleVideo ? '字幕视频' : verb)) :
     pending ? `等待转写 · ${pending} 项` :
     hasError || jobs.some(job => job.state === 'failed' || job.state === 'interrupted') ? '转写或翻译待处理' :
-      latest?.state === 'finished' ? verb + '已完成' : '转写与翻译任务'
+      latest?.state === 'finished' ? (subtitleVideo ? '字幕视频' : verb) + '已完成' : '转写与翻译任务'
   return <button className="media-link-button transcription-status" type="button" aria-haspopup="dialog" onClick={show}>
     <Icon name="subs" tiny />{label}
   </button>
