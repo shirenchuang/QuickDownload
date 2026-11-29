@@ -2621,7 +2621,13 @@ fn batch_details_preserve_source_positions_and_keep_results_after_individual_fai
         let mut missing = flat.clone();
         missing.url = format!("{base}/unavailable-for-detail-test.mp4");
         missing.title = "Missing fixture".into();
+        let mut invalid_link = flat.clone();
+        invalid_link.url = "file:///invalid-detail.mp4".into();
+        invalid_link.title = "Invalid source link".into();
         let full = analysis.items[1].clone();
+        let mut invalid_number = full.clone();
+        invalid_number.playlist_index = Some(0);
+        invalid_number.title = "Invalid playlist number".into();
         let mut with_views = analysis.items[2].clone();
         assert_eq!(with_views.view_count, Some(1200));
         with_views.is_flat = true;
@@ -2631,9 +2637,11 @@ fn batch_details_preserve_source_positions_and_keep_results_after_individual_fai
             .batch_media_details(
                 vec![
                     flat.clone(),
+                    invalid_link,
                     missing,
                     full.clone(),
                     flat.clone(),
+                    invalid_number,
                     with_views.clone(),
                 ],
                 &connection,
@@ -2652,9 +2660,17 @@ fn batch_details_preserve_source_positions_and_keep_results_after_individual_fai
         assert_eq!(report.items[2].identity(), with_views.identity());
         assert_eq!(report.items[2].source_index, Some(8));
         assert_eq!(report.items[2].view_count, Some(1200));
-        assert_eq!(report.warnings.len(), 1);
-        assert!(report.warnings[0].starts_with("Missing fixture"));
-        assert!(!report.warnings[0].contains(&base));
+        assert_eq!(report.warnings.len(), 3);
+        assert_eq!(
+            report.warnings[0],
+            "Invalid source link · 条目包含无效链接或播放列表编号"
+        );
+        assert!(report.warnings[1].starts_with("Missing fixture"));
+        assert!(!report.warnings[1].contains(&base));
+        assert_eq!(
+            report.warnings[2],
+            "Invalid playlist number · 条目包含无效链接或播放列表编号"
+        );
         assert!(tools
             .batch_media_details(vec![flat; 21], &connection, None)
             .await

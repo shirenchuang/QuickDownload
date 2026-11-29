@@ -111,6 +111,24 @@ def smoke_media_files(root: Path, port: int, ffmpeg_program="ffmpeg") -> None:
         '<track kind="subtitles" label="French" src="/fixture-fr.vtt" srclang="fr"></video>',
         encoding="utf-8",
     )
+    selection_title = "QuickDownload selection fixture [Q&A] '访谈' + 正片"
+    selection_metadata = {
+        "@context": "https://schema.org",
+        "@type": "VideoObject",
+        "name": selection_title,
+        "author": {"@type": "Organization", "name": 'Studio A & B "原声"'},
+        "contentUrl": f"http://127.0.0.1:{port}/fixture.mp4?selection=1",
+        "duration": "PT12S",
+        "interactionStatistic": [
+            {"@type": "InteractionCounter", "interactionType": f"https://schema.org/{action}", "userInteractionCount": count}
+            for action, count in [("WatchAction", 1200), ("LikeAction", 25), ("CommentAction", 7)]
+        ],
+    }
+    (root / "page-selection.html").write_text(
+        f'<!doctype html><title>{selection_title}</title>'
+        f'<script type="application/ld+json">{json.dumps(selection_metadata)}</script>',
+        encoding="utf-8",
+    )
     (root / "caption-preview.html").write_text(
         '<!doctype html><title>Preview captions without media</title>'
         '<video><source src="/caption-preview-media.mp4" type="video/mp4">'
@@ -268,24 +286,6 @@ def media_files(root: Path, port: int) -> None:
         '<track kind="subtitles" label="English" src="/fixture.vtt" srclang="en">'
         '<track kind="subtitles" label="French" src="/fixture-fr.vtt" srclang="fr">'
         '<track kind="subtitles" label="German" src="/fixture-de.srt" srclang="de"></video>',
-        encoding="utf-8",
-    )
-    selection_title = "QuickDownload selection fixture [Q&A] '访谈' + 正片"
-    selection_metadata = {
-        "@context": "https://schema.org",
-        "@type": "VideoObject",
-        "name": selection_title,
-        "author": {"@type": "Organization", "name": 'Studio A & B "原声"'},
-        "contentUrl": f"http://127.0.0.1:{port}/fixture.mp4?selection=1",
-        "duration": "PT12S",
-        "interactionStatistic": [
-            {"@type": "InteractionCounter", "interactionType": f"https://schema.org/{action}", "userInteractionCount": count}
-            for action, count in [("WatchAction", 1200), ("LikeAction", 25), ("CommentAction", 7)]
-        ],
-    }
-    (root / "page-selection.html").write_text(
-        f'<!doctype html><title>{selection_title}</title>'
-        f'<script type="application/ld+json">{json.dumps(selection_metadata)}</script>',
         encoding="utf-8",
     )
     (root / "playlist-125.vtt").write_text(
