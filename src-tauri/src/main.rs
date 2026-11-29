@@ -450,10 +450,22 @@ async fn export_download_presets(
 #[tauri::command]
 async fn analyze_links(
     queue: State<'_, Queue>,
+    inbox: State<'_, external_links::Inbox>,
     urls: Vec<String>,
     positions: Option<Vec<usize>>,
+    inbox_ids: Option<Vec<Option<i64>>>,
 ) -> Result<LinkAnalysis, String> {
-    queue
+    if inbox_ids.as_ref().is_some_and(|ids| {
+        ids.len() != urls.len() || ids.iter().flatten().any(|id| *id <= 0)
+    }) {
+        return Err("收件箱链接编号无效。".into());
+    }
+    let inbox_sources = inbox_ids.map(|ids| urls.iter().cloned().zip(ids).collect::<Vec<_>>());
+    let retry_positions = inbox_sources
+        .as_ref()
+        .and(positions.as_deref())
+        .map(<[_]>::to_vec);
+    let mut analysis = queue
         .tools
         .refreshed()
         .analyze_links(
@@ -462,7 +474,16 @@ async fn analyze_links(
             &queue.settings().connection,
             Some(queue.inner()),
         )
-        .await
+        .await?;
+    if let Some(sources) = inbox_sources {
+        if inbox
+            .record_analysis(&sources, retry_positions.as_deref(), &analysis.failures)
+            .is_err()
+        {
+            analysis.result.warnings.push("无法更新收件箱的解析状态。".into());
+        }
+    }
+    Ok(analysis)
 }
 
 #[tauri::command]

@@ -250,7 +250,7 @@ export type Settings = {
   transcription?: TranscriptionSettingsValue
   folderBy?: FolderBy
 }
-export type ExternalLink = { id: number; url: string; receivedAt: number; title?: string }
+export type ExternalLink = { id: number; url: string; receivedAt: number; title?: string; analysisFailed?: boolean; retryAt?: number }
 export type InboxImportReceipt = { fileName: string; added: number; duplicates: number; updatedTitles: number; skipped: number }
 export type WeChatServiceStatus = 'ready' | 'notReady' | 'unreported'
 export type WeChatShareTest = { title: string; author: string | null; formatCount: number }
@@ -777,7 +777,8 @@ export const api = {
   importDownloadPresets: () => invoke<PresetImport | null>('import_download_presets'),
   exportDownloadPresets: (presets: PortablePreset[]) =>
     invoke<number | null>('export_download_presets', { presets }),
-  analyze: (urls: string[], positions?: number[]) => invoke<LinkAnalysis>('analyze_links', { urls, positions }),
+  analyze: (urls: string[], positions?: number[], inboxIds?: (number | null)[]) =>
+    invoke<LinkAnalysis>('analyze_links', { urls, positions, inboxIds }),
   resolveLoginSite: (url: string) => invoke<string>('resolve_login_site', { url }),
   saveWebsiteSetting: (site: string, setting: WebsiteSetting) => invoke<void>('save_website_setting', { site, setting }),
   openSourcePage: (url: string, browser?: ExtensionBrowser) => invoke<void>('open_source_page', { url, browser }),
