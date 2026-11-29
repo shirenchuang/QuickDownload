@@ -50,6 +50,19 @@ export function isAutomaticTranscriptionResumable(task: Task) {
     (state === 'failed' || state === 'interrupted' || state === 'cancelled')
 }
 
+export const captionVersionTitles = {
+  transcription: '转写版本',
+  translation: '字幕译文',
+  combined: '字幕与转写版本',
+} as const
+export type CaptionVersionsView = keyof typeof captionVersionTitles
+
+export function taskCaptionView(task: Task): CaptionVersionsView | undefined {
+  const hasTranslation = Object.keys(task.subtitleTranslations ?? {}).length > 0
+  if (task.transcriptionFiles?.length) return hasTranslation ? 'combined' : 'transcription'
+  if (hasTranslation) return 'translation'
+}
+
 export type TranscriptionLanguage = 'auto' | 'zh' | 'en'
 export type TranscriptionQuality = 'fast' | 'balanced' | 'accurate'
 

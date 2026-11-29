@@ -4,7 +4,8 @@ import type { ReactNode } from 'react'
 import { api, message } from './api'
 import type { BatchMediaSource, BatchTranscriptionOutput, BatchTranscriptionProgress, HistorySubtitle, ManualTranscriptionJob, Task } from './api'
 import { historyJobId } from './history-operation'
-import { isAutomaticTranscriptionResumable } from './transcription'
+import { captionVersionTitles, isAutomaticTranscriptionResumable } from './transcription'
+import type { CaptionVersionsView } from './transcription'
 import { Icon, Modal } from './ui'
 import './batch-media.css'
 
@@ -75,7 +76,7 @@ function CurrentProgress({ progress, stopping = false }: { progress: BatchTransc
 }
 
 export function BackgroundTranscriptionProvider({ children, tasks, onOpenOutput }: {
-  children: ReactNode; tasks: Task[]; onOpenOutput: (view: { id: string; versionsOnly: boolean }) => void
+  children: ReactNode; tasks: Task[]; onOpenOutput: (view: { id: string; captionView?: CaptionVersionsView }) => void
 }) {
   const [saved, setSaved] = useState<ManualTranscriptionJob[]>([])
   const [attempt, setAttempt] = useState<Job>()
@@ -147,7 +148,7 @@ export function BackgroundTranscriptionProvider({ children, tasks, onOpenOutput 
   function launch(sources: BatchMediaSource[], work: Work) {
     const id = historyJobId()
     const job: Job = { id, sources: sources.map(source => ({ ...source, files: [], error: null })), kind: work.kind,
-      state: 'starting', versionsInHistory: work.kind !== 'translation', error: null }
+      state: 'starting', versionsInHistory: true, error: null }
     track(job, update => {
       switch (work.kind) {
         case 'transcription': return api.transcribeHistoryBatch(sources, work.output, id, update)
@@ -252,10 +253,10 @@ export function BackgroundTranscriptionProvider({ children, tasks, onOpenOutput 
 
   const active = Boolean(runningAutomatic) || jobs.some(isActiveTranscriptionJob)
   const historyIds = open ? new Set(tasks.filter(task => task.status === 'done').map(task => task.id)) : undefined
-  function openOutput(id: string, versionsOnly: boolean) {
+  function openOutput(id: string, captionView?: CaptionVersionsView) {
     setOpen(false)
     setJobError(undefined)
-    onOpenOutput({ id, versionsOnly })
+    onOpenOutput({ id, captionView })
   }
   function showAutomatic(id: string) {
     setFocus({ kind: 'automatic', id })
@@ -294,7 +295,7 @@ export function BackgroundTranscriptionProvider({ children, tasks, onOpenOutput 
             {state?.kind === 'finished' && <div className="transcription-job-result">
               <p role="status">转写完成</p>
               {!!task.transcriptionFiles?.length && <button type="button" className="secondary-button"
-                aria-label={'查看转写版本 ' + task.item.title} onClick={() => openOutput(task.id, true)}>查看转写版本</button>}
+                aria-label={'查看转写版本 ' + task.item.title} onClick={() => openOutput(task.id, 'transcription')}>查看转写版本</button>}
             </div>}
             {state?.kind === 'cancelled' && <p role="status">已停止自动转写</p>}
             {state?.kind === 'interrupted' && <p role="status">转写已中断</p>}
@@ -310,10 +311,12 @@ export function BackgroundTranscriptionProvider({ children, tasks, onOpenOutput 
         {focus?.kind !== 'automatic' && jobError && <div className="transcription-job-result">
           <p className="dialog-error" role="alert">{jobError.text}</p>
           {jobError.historyId && historyIds?.has(jobError.historyId) && <button type="button" className="secondary-button"
-            onClick={() => openOutput(jobError.historyId!, false)}>查看原成品</button>}
+            onClick={() => openOutput(jobError.historyId!)}>查看原成品</button>}
         </div>}
         {manualList.map(job => {
           const subtitleVideo = job.kind === 'savedSubtitleVideo'
+          const captionView = job.kind === 'translation' ? 'translation' : 'transcription'
+          const viewVersions = '查看' + captionVersionTitles[captionView]
           const outputs = job.sources.flatMap((source, sourceIndex) => {
             const taskId = job.versionsInHistory && 'taskId' in source && historyIds?.has(source.taskId) ? source.taskId : undefined
             return source.files.map((name, fileIndex) => ({ name, sourceIndex, fileIndex, taskId }))
@@ -337,7 +340,7 @@ export function BackgroundTranscriptionProvider({ children, tasks, onOpenOutput 
             {!working && <div className="transcription-job-result">
               <p role="status">{result} · 已保存 {completed} / {job.sources.length} 个文件{remaining > 0 && ` · 剩余 ${remaining} 个`}</p>
               {versionTasks.length === 1 && <button type="button" className="secondary-button"
-                onClick={() => openOutput(versionTasks[0], true)}>查看转写版本</button>}
+                onClick={() => openOutput(versionTasks[0], captionView)}>{viewVersions}</button>}
             </div>}
             {outputs.length > 0 && <details>
               <summary>查看生成的文件</summary>
@@ -346,7 +349,7 @@ export function BackgroundTranscriptionProvider({ children, tasks, onOpenOutput 
                 <button type="button" className="media-link-button" aria-label={'定位 ' + file.name}
                   onClick={() => void reveal(job, file.sourceIndex, file.fileIndex)}>定位</button>
                 {versionTasks.length > 1 && file.taskId && <button type="button" className="media-link-button"
-                  aria-label={'查看转写版本 ' + file.name} onClick={() => openOutput(file.taskId!, true)}>查看转写版本</button>}
+                  aria-label={viewVersions + ' ' + file.name} onClick={() => openOutput(file.taskId!, captionView)}>{viewVersions}</button>}
               </li>)}</ul>
             </details>}
             {!working && remaining > 0 && <details open={focus?.kind === 'manual' || undefined}>
@@ -360,7 +363,7 @@ export function BackgroundTranscriptionProvider({ children, tasks, onOpenOutput 
                   </button>}
                   {'taskId' in source && source.error && historyIds?.has(source.taskId) &&
                     <button type="button" className="media-link-button" aria-label={'查看原成品 ' + source.name}
-                      onClick={() => openOutput(source.taskId, false)}>查看原成品</button>}
+                      onClick={() => openOutput(source.taskId)}>查看原成品</button>}
                 </li>)}</ul>
             </details>}
             {job.error && !working && <p className="dialog-error" role="alert">{job.error}</p>}
