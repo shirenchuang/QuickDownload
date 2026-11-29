@@ -12,7 +12,7 @@ import { EmbeddedSubtitlePreview } from './EmbeddedSubtitlePreview'
 import { AddSubtitles } from './AddSubtitles'
 import { SavedSubtitleVideo } from './SavedSubtitleVideo'
 import { ChapterExport } from './ChapterExport'
-import { SourceOutputReview } from './SourceOutputReview'
+import { EmbeddedSourceOutputReview, SourceOutputReview } from './SourceOutputReview'
 import { SubtitleOutputReview } from './SubtitleOutputReview'
 import { SubtitleTranslation } from './SubtitleTranslation'
 import { SavedComments } from './SavedComments'
@@ -265,6 +265,8 @@ function ReviewContents({ taskId, item, file, onBack, locked, transcription, onT
       <ul className="output-review-tracks" aria-label="成品轨道">
         {result.tracks.map(track => <TrackRow key={track.index} track={track} />)}
       </ul>
+      {result.embeddedSource && <EmbeddedSourceOutputReview taskId={taskId} name={file.name}
+        locked={locked} onBusyChange={onExporting} />}
       {result.canEditTags ? <HistoryTagEditor taskId={taskId} name={file.name} original={result.tags}
         locked={locked} onBusyChange={onExporting} /> : result.tags && <details className="output-review-tags">
         <summary>文件内的媒体标签</summary>

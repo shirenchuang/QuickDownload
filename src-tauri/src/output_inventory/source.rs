@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 use std::{fmt, fs, io::Read, path::Path};
 
 pub(super) const DESCRIPTION_BYTES: usize = 256 * 1024;
-const SOURCE_BYTES: usize = 16 * 1024 * 1024;
+pub(super) const SOURCE_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -81,13 +81,17 @@ pub(super) fn preview(path: &Path) -> Result<SourceInformation, String> {
     fs::File::open(path)
         .and_then(|file| file.take((SOURCE_BYTES + 1) as u64).read_to_end(&mut bytes))
         .map_err(|_| "无法读取来源信息，请刷新成品清单。")?;
+    preview_bytes(&bytes)
+}
+
+pub(super) fn preview_bytes(bytes: &[u8]) -> Result<SourceInformation, String> {
     if bytes.len() > SOURCE_BYTES {
         return Err(
             "来源资料预览超过 16 MiB。可以查看已保存评论，或从成品清单定位完整文件。".into(),
         );
     }
     let mut parser = serde_json::Deserializer::from_slice(
-        bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes),
+        bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes),
     );
     let document = parser
         .deserialize_map(SourceFields)

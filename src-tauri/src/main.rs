@@ -1086,6 +1086,69 @@ async fn review_task_output(
     }
 }
 
+async fn read_embedded_source(queue: &Queue, id: &str, name: String) -> Result<Vec<u8>, String> {
+    let task = queue.finished_task(id)?;
+    let (path, kind) =
+        tauri::async_runtime::spawn_blocking(move || output_inventory::review_file(&task, &name))
+            .await
+            .map_err(|_| "无法读取成品，请刷新清单")??;
+    if kind != output_inventory::ReviewKind::Media {
+        return Err("请选择含有内嵌来源资料的音视频成品。".into());
+    }
+    let tools = queue.tools.refreshed();
+    let (ffmpeg, ffprobe) = tools.ffmpeg_tools()?;
+    history_merge::embedded_source::read(&path, ffmpeg, ffprobe).await
+}
+
+#[tauri::command]
+async fn preview_embedded_source(
+    queue: State<'_, Queue>,
+    id: String,
+    name: String,
+) -> Result<output_inventory::Review, String> {
+    let bytes = read_embedded_source(queue.inner(), &id, name).await?;
+    tauri::async_runtime::spawn_blocking(move || output_inventory::embedded_source_preview(&bytes))
+        .await
+        .map_err(|_| "读取内嵌来源资料中断。")?
+}
+
+#[tauri::command]
+async fn export_embedded_source(
+    app: AppHandle,
+    window: WebviewWindow,
+    queue: State<'_, Queue>,
+    id: String,
+    name: String,
+) -> Result<bool, String> {
+    let task = queue.finished_task(&id)?;
+    let title = engine::safe_component(&task.item.title);
+    let (send, receive) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .set_parent(&window)
+        .set_title("另存内嵌来源信息")
+        .set_file_name(format!("{title}.info.json"))
+        .add_filter("来源信息 JSON", &["json"])
+        .save_file(move |path| {
+            let _ = send.send(path);
+        });
+    let Some(path) = receive.await.map_err(|_| "无法打开来源信息保存框。")? else {
+        return Ok(false);
+    };
+    let mut path = path.into_path().map_err(|_| "请选择本机目录保存来源信息。")?;
+    if path.extension().is_none() {
+        path.set_extension("json");
+    }
+    let bytes = read_embedded_source(queue.inner(), &id, name).await?;
+    tauri::async_runtime::spawn_blocking(move || {
+        output_inventory::embedded_source_preview(&bytes)?;
+        portable_file::write_json(&path, &bytes, "来源信息 JSON")
+    })
+    .await
+    .map_err(|_| "另存内嵌来源资料中断。")??;
+    Ok(true)
+}
+
 #[tauri::command]
 async fn preview_embedded_subtitle(
     queue: State<'_, Queue>,
@@ -2202,6 +2265,8 @@ fn main() {
             reveal_task_file,
             open_task_cover,
             review_task_output,
+            preview_embedded_source,
+            export_embedded_source,
             preview_embedded_subtitle,
             read_saved_comments,
             export_saved_comments,

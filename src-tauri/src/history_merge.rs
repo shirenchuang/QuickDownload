@@ -1,4 +1,5 @@
 use crate::media_tags::MediaTags;
+pub(crate) mod embedded_source;
 pub(crate) mod tag_copy;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -900,6 +901,8 @@ pub(crate) struct OutputMedia {
     tags: MediaTags,
     #[serde(rename = "canEditTags", skip_serializing_if = "std::ops::Not::not")]
     can_edit_tags: bool,
+    #[serde(rename = "embeddedSource", skip_serializing_if = "std::ops::Not::not")]
+    embedded_source: bool,
 }
 
 #[derive(Serialize)]
@@ -966,6 +969,7 @@ async fn inspect_output_fields(
 ) -> Result<OutputMedia, String> {
     let media = probe_output(path, ffprobe, cancel, include_chapters).await?;
     let tags = media.file_tags();
+    let embedded_source = embedded_source::attachment(&media).is_some();
     let can_edit_tags =
         tag_copy::Container::for_path(path).is_some_and(|container| container.accepts(&media));
     let tracks = media
@@ -1059,6 +1063,7 @@ async fn inspect_output_fields(
         chapters,
         tags,
         can_edit_tags,
+        embedded_source,
     })
 }
 
@@ -1069,8 +1074,8 @@ async fn probe_output(
     include_chapters: bool,
 ) -> Result<Media, String> {
     const FIELDS: &str = concat!(
-        "stream=index,codec_type,codec_name,codec_tag_string,width,height,channels,avg_frame_rate,color_transfer:",
-        "stream_tags=language,title,handler_name,artist,album,album_artist,albumartist,genre,date,year,track,tracknumber:",
+        "stream=index,codec_type,codec_name,codec_tag_string,width,height,channels,avg_frame_rate,color_transfer,extradata_size:",
+        "stream_tags=language,title,handler_name,artist,album,album_artist,albumartist,genre,date,year,track,tracknumber,filename,mimetype:",
         "stream_disposition:format=format_name,duration:",
         "format_tags=title,artist,album,album_artist,albumartist,genre,date,year,track,tracknumber",
     );
