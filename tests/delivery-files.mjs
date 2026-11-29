@@ -49,3 +49,22 @@ test('search handles titles, full-width input and identical filenames in differe
   assert.deepEqual(findDeliveryGroups(groups, '不存在'), [])
   assert.equal(groups[0].files.length, 7)
 })
+
+test('recovered files follow the original group and remain individually selectable', () => {
+  const related = [{
+    taskId: 'lesson',
+    title: '课程',
+    files: [
+      { name: '课程.mp4', kind: 'video', primary: true },
+      { name: '课程.fr.srt', kind: 'subtitle' },
+      { name: '课程.fr.srt', kind: 'subtitle', recoveryTaskId: 'recovery' },
+      { name: '课程.description', kind: 'details', recoveryTaskId: 'recovery', primary: true },
+    ],
+  }]
+  assert.equal(deliveryFileKeys(related, 'common').size, 4)
+  assert.deepEqual([...deliveryFileKeys(related, 'primary')], [deliveryFileKey('lesson', '课程.mp4')])
+  assert.deepEqual([...deliveryFileKeys(findDeliveryGroups(related, 'fr'), 'subtitle')], [
+    deliveryFileKey('lesson', '课程.fr.srt'),
+    deliveryFileKey('lesson', '课程.fr.srt', 'recovery'),
+  ])
+})

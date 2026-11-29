@@ -67,7 +67,7 @@ pub(crate) enum ReviewKind {
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct OutputFile {
-    name: String,
+    pub(crate) name: String,
     bytes: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     modified_at: Option<i64>,

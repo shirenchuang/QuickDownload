@@ -447,11 +447,12 @@ export type PlaybackCompatibility = {
   recommendation: 'saveCopy' | 'saveSubtitleCopy' | 'useCompatiblePlayer' | 'preserveSubtitleTracks'
 }
 export type TaskPlayback = { kind: 'opened' } | { kind: 'chooseFile' } | PlaybackCompatibility
+export type DeliveryFile = OutputFile & { recoveryTaskId?: string }
 export type DeliveryPreview = {
-  groups: { taskId: string; title: string; skippedFragments?: boolean; missingAttachments?: MissingAttachment[]; missingSubtitleTracks?: MissingSubtitleTrack[]; files: OutputFile[] }[]
+  groups: { taskId: string; title: string; skippedFragments?: boolean; missingAttachments?: MissingAttachment[]; missingSubtitleTracks?: MissingSubtitleTrack[]; files: DeliveryFile[] }[]
   warnings: { message: string; relink?: { id: string; title: string } }[]
 }
-export type DeliverySelection = Pick<OutputFile, 'name' | 'bytes' | 'modifiedAt'> & { taskId: string }
+export type DeliverySelection = Pick<DeliveryFile, 'name' | 'bytes' | 'modifiedAt' | 'recoveryTaskId'> & { taskId: string }
 export type DeliveryProgress = { current: string; completedFiles: number; totalFiles: number; copiedBytes: number; totalBytes: number }
 export type DeliveryReceipt = { name: string; files: number; bytes: number }
 export type DeliveryVerification = { name: string; method: 'sha256' | 'crc32'; files: number; issueCount: number;

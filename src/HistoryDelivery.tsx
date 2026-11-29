@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { api, message } from './api'
-import type { DeliveryPreview, DeliveryProgress, DeliveryReceipt, DeliveryVerification, OutputFile, Task } from './api'
+import type { DeliveryFile, DeliveryPreview, DeliveryProgress, DeliveryReceipt, DeliveryVerification, Task } from './api'
 import { BatchMediaSelection } from './BatchMediaSelection'
 import { deliveryFileChoices, deliveryFileKey, deliveryFileKeys, findDeliveryGroups } from './delivery-files'
 import type { DeliveryFileChoice } from './delivery-files'
@@ -13,14 +13,16 @@ import { Icon, Modal } from './ui'
 import './batch-media.css'
 import './history-delivery.css'
 
-const kinds: Record<OutputFile['kind'], string> = {
+const kinds: Record<DeliveryFile['kind'], string> = {
   video: '视频', audio: '音频', subtitle: '字幕', cover: '封面', details: '来源资料', replayChat: '回放聊天',
   sourceFragments: '原始分片 ZIP', other: '其他文件',
 }
-function fileLabel(file: OutputFile) {
+function fileLabel(file: DeliveryFile) {
   if (file.editingSource) return '转换前媒体'
   if (file.sourceTrack) return file.kind === 'audio' ? '原始音轨' : '原始视频轨'
-  const kind = file.kind === 'subtitle' && file.name.toLowerCase().endsWith('.txt') ? '文字稿' : kinds[file.kind]
+  const kind = file.kind === 'subtitle' && file.name.toLowerCase().endsWith('.txt') ? '文字稿' :
+    file.review === 'description' ? '简介' : kinds[file.kind]
+  if (file.recoveryTaskId) return '补下载 · ' + kind
   if (file.transcription) return '转写 · ' + kind
   return file.primary ? '主成品 · ' + kind : kind
 }
@@ -56,15 +58,18 @@ export default function HistoryDelivery({ tasks, batch, onClose }: {
   const busy = loading || job !== undefined
   const selectedIds = tasks.filter(task => tasksChecked.has(task.id)).map(task => task.id)
   const selectedFiles = preview?.groups.flatMap(group => group.files
-    .filter(file => filesChecked.has(deliveryFileKey(group.taskId, file.name)))
-    .map(({ name, bytes, modifiedAt }) => ({ taskId: group.taskId, name, bytes, modifiedAt }))) ?? []
+    .filter(file => filesChecked.has(deliveryFileKey(group.taskId, file.name, file.recoveryTaskId)))
+    .map(({ name, bytes, modifiedAt, recoveryTaskId }) => ({
+      taskId: group.taskId, name, bytes, modifiedAt, ...(recoveryTaskId && { recoveryTaskId }),
+    }))) ?? []
   const selectedTaskIds = new Set(selectedFiles.map(file => file.taskId))
   const selectedWithWarnings = preview?.groups.filter(group => group.skippedFragments && selectedTaskIds.has(group.taskId)) ?? []
   const size = selectedFiles.reduce((total, file) => total + file.bytes, 0)
   const search = fileQuery.trim()
   const visibleGroups = useMemo(() => findDeliveryGroups(preview?.groups ?? [], search), [preview, search])
   const visibleKeys = useMemo(() => deliveryFileKeys(visibleGroups, 'all'), [visibleGroups])
-  const outsideSearch = search ? selectedFiles.filter(file => !visibleKeys.has(deliveryFileKey(file.taskId, file.name))).length : 0
+  const outsideSearch = search ? selectedFiles.filter(file =>
+    !visibleKeys.has(deliveryFileKey(file.taskId, file.name, file.recoveryTaskId))).length : 0
   const relinkIds = preview?.warnings.flatMap(warning => warning.relink ? [warning.relink.id] : []) ?? []
 
   function chooseFiles(choice: DeliveryFileChoice) {
@@ -279,7 +284,7 @@ export default function HistoryDelivery({ tasks, batch, onClose }: {
         </div>}
         <TaskPages key={search} tasks={visibleGroups} label="按任务查看成品" listClassName="delivery-groups"
           empty={search ? '没有找到匹配的文件。' : '当前没有可打包的成品。'} renderTask={group => {
-            const keys = group.files.map(file => deliveryFileKey(group.taskId, file.name))
+            const keys = group.files.map(file => deliveryFileKey(group.taskId, file.name, file.recoveryTaskId))
             const checkedCount = keys.filter(key => filesChecked.has(key)).length
             const allChecked = keys.length === checkedCount
             const groupAction = (allChecked ? '取消勾选' : '勾选') + `这组的 ${keys.length} 个文件`

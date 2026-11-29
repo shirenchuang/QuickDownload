@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "QuickDownload",
-  "version": "0.192.117",
+  "version": "0.192.118",
   "identifier": "com.quickdownload.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
