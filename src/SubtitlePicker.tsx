@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import type { DownloadOptions, MediaItem, Subtitle, SubtitleChoice } from './api'
 import { SubtitlePreferencePicker } from './LanguagePreferencePicker'
 import { normalizedSubtitlePreference, preferredSubtitles, subtitleLanguageCode } from './subtitle-preference'
@@ -6,6 +6,8 @@ import { Icon } from './ui'
 import './subtitle-picker.css'
 
 export type SubtitleOptions = Pick<DownloadOptions, 'subtitleLanguage' | 'subtitleTracks' | 'subtitlePreference'>
+const SourceSubtitlePreview = lazy(() => import('./SourceSubtitlePreview'))
+const previewFormats = new Set(['vtt', 'srt', 'ass', 'ssa', 'lrc'])
 
 function trackKey(track: SubtitleChoice) {
   return JSON.stringify([track.id, track.automatic])
@@ -32,6 +34,8 @@ export function SubtitlePicker({ items, options, onChange, disabled }: {
   disabled?: boolean
 }) {
   const [query, setQuery] = useState('')
+  const [preview, setPreview] = useState<{ item: MediaItem; track: Subtitle }>()
+  const previewItem = items.length === 1 ? items[0] : undefined
   const tracks = new Map<string, { track: Subtitle; count: number; formats: Set<string> }>()
   const unknown = items.filter(item => item.isFlat && !item.subtitles.length).length
   const known = items.length - unknown
@@ -75,7 +79,7 @@ export function SubtitlePicker({ items, options, onChange, disabled }: {
     onChange({ subtitleLanguage: null, subtitleTracks: next.map(({ id, automatic }) => ({ id, automatic })), subtitlePreference: undefined })
   }
 
-  return <details className="subtitle-picker">
+  return <><details className="subtitle-picker">
     <summary>
       <span>字幕语言</span>
       <span className="subtitle-picker-value"><span className="subtitle-picker-label" title={label}>{label}</span><Icon name="chevron" tiny /></span>
@@ -95,22 +99,32 @@ export function SubtitlePicker({ items, options, onChange, disabled }: {
       {tracks.size > 8 && <input type="search" aria-label="搜索字幕语言" placeholder="搜索语言或代码"
         value={query} onChange={event => setQuery(event.target.value)} />}
       {visible.length > 0 && <div className="subtitle-picker-tracks" role="group" aria-label="选择要下载的字幕轨，可多选">
-        {visible.map(({ track, count, formats }) => <label className="subtitle-picker-track" key={trackKey(track)}>
-          <input type="checkbox" checked={chosenKeys.has(trackKey(track))} disabled={disabled} onChange={() => toggle(track)} />
-          <span className="subtitle-picker-name">{track.label || track.id}
-            {track.label && track.label !== track.id && <small>{track.id}</small>}
-            {formats.size > 0 && <small className="subtitle-track-formats"
-              title={[...formats].map(format => format.toUpperCase()).join(' · ')}>
-              {[...formats].slice(0, 5).map(format => format.toUpperCase()).join(' · ')}{formats.size > 5 ? ` +${formats.size - 5}` : ''}
-            </small>}
-          </span>
-          <small>{track.automatic ? '自动' : '人工'}</small>
-          {items.length > 1 && known > 0 &&
-            <small aria-label={`已解析的 ${known} 项中有 ${count} 项可用`}>{count}/{known}</small>}
-        </label>)}
+        {visible.map(({ track, count, formats }) => <div className="subtitle-picker-row" key={trackKey(track)}>
+          <label className="subtitle-picker-track">
+            <input type="checkbox" checked={chosenKeys.has(trackKey(track))} disabled={disabled} onChange={() => toggle(track)} />
+            <span className="subtitle-picker-name">{track.label || track.id}
+              {track.label && track.label !== track.id && <small>{track.id}</small>}
+              {formats.size > 0 && <small className="subtitle-track-formats"
+                title={[...formats].map(format => format.toUpperCase()).join(' · ')}>
+                {[...formats].slice(0, 5).map(format => format.toUpperCase()).join(' · ')}{formats.size > 5 ? ` +${formats.size - 5}` : ''}
+              </small>}
+            </span>
+            <small>{track.automatic ? '自动' : '人工'}</small>
+            {items.length > 1 && known > 0 &&
+              <small aria-label={`已解析的 ${known} 项中有 ${count} 项可用`}>{count}/{known}</small>}
+          </label>
+          {previewItem && count > 0 && (!formats.size || [...formats].some(format => previewFormats.has(format))) &&
+            <button type="button" className="media-link-button" aria-haspopup="dialog"
+              aria-label={`预览 ${track.label || track.id}（${track.automatic ? '自动' : '人工'}）字幕`}
+              disabled={disabled} onClick={() => setPreview({ item: previewItem, track })}>预览</button>}
+        </div>)}
       </div>}
       {!visible.length && (filter || tracks.size > 0) && <p>没有匹配的字幕语言。</p>}
       {unknown > 0 && <p>{unknown} 项会在下载前检查字幕语言。</p>}
     </div>
   </details>
+  {preview && <Suspense fallback={<p className="sr-only" role="status">正在打开字幕预览…</p>}>
+    <SourceSubtitlePreview {...preview} onClose={() => setPreview(undefined)} />
+  </Suspense>}
+  </>
 }

@@ -8,8 +8,9 @@ use crate::{
     model::{
         audio_preference::{Fallback as AudioFallback, UNAVAILABLE as AUDIO_LANGUAGE_UNAVAILABLE},
         iso_date_from_timestamp, valid_iso_date, video_picture, web_url, Analysis, DownloadOptions,
-        DownloadStep, Format, MediaItem, Mode, QualityBasis, Settings, Subtitle, SubtitleSelection,
-        Task, MAX_SAFE_JSON_INTEGER, VIDEO_AND_AUDIO_UNAVAILABLE, VIDEO_CODEC_UNAVAILABLE,
+        DownloadStep, Format, MediaItem, Mode, QualityBasis, Settings, Subtitle, SubtitleChoice,
+        SubtitleSelection, Task, MAX_SAFE_JSON_INTEGER, VIDEO_AND_AUDIO_UNAVAILABLE,
+        VIDEO_CODEC_UNAVAILABLE,
     },
     original_media::{self, VIDEO_CONTAINER},
     playlist::{
@@ -619,6 +620,85 @@ impl Tools {
             return Err(throttled_probe_hint(url.as_str()).into());
         }
         Ok(crate::source_cover::list(&result.document))
+    }
+
+    pub(crate) async fn source_subtitle_preview(
+        &self,
+        item: &MediaItem,
+        choice: &SubtitleChoice,
+        connection: &Connection,
+    ) -> Result<crate::output_inventory::Review, String> {
+        const PREVIEW_FORMATS: &[&str] = &["vtt", "srt", "ass", "ssa", "lrc"];
+        let url = web_url(&item.url).ok_or("媒体链接无效。")?;
+        let track = item
+            .subtitles
+            .iter()
+            .find(|track| {
+                track.id == choice.id && track.automatic == choice.automatic && track.id != "live_chat"
+            })
+            .ok_or("这条字幕已不可选，请重新解析作品。")?;
+        if !track.formats.is_empty()
+            && !track
+                .formats
+                .iter()
+                .any(|format| PREVIEW_FORMATS.contains(&format.as_str()))
+        {
+            return Err("来源目前未提供可预览的文字字幕格式。".into());
+        }
+        let directory = tempfile::tempdir().map_err(|_| "无法创建字幕预览的临时目录。")?;
+        let site = site_limits::site_for_url(url.as_str());
+        let mut connection = connection.prepare(site.as_deref())?;
+        self.apply_video_password(url.as_str(), &mut connection).await?;
+        let (mut command, _cache) = self.command(&connection).await?;
+        let formats: Vec<_> = PREVIEW_FORMATS.iter().map(|format| (*format).into()).collect();
+        command
+            .args([
+                "--skip-download",
+                "--ignore-no-formats-error",
+                "--no-progress",
+                "--paths",
+            ])
+            .arg(directory.path())
+            .args(["--output", "caption.%(ext)s"])
+            .args(subtitle_arguments(
+                &[track],
+                false,
+                crate::subtitle_formats::ORIGINAL,
+                &formats,
+                false,
+                false,
+                true,
+            )?);
+        set_media_target(&mut command, item.playlist_index);
+        let output = tokio::time::timeout(PROBE_TIMEOUT, command.args(["--", url.as_str()]).output())
+            .await
+            .map_err(|_| "读取字幕超时，请检查网络后重试。")?
+            .map_err(|_| "无法启动字幕读取，请检查下载组件。")?;
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if component_messages(&stderr).any(|message| probe_http_status(message) == Some(429)) {
+            return Err(throttled_probe_hint(url.as_str()).into());
+        }
+        if !output.status.success() {
+            let hint = component_messages(&stderr)
+                .find_map(|message| connection.netrc_parse_hint(message))
+                .or_else(|| probe_site_hint(url.as_str(), &stderr, None));
+            return Err(hint.unwrap_or("无法读取这条来源字幕，请在网站上确认字幕可用。").into());
+        }
+        let mut captions = fs::read_dir(directory.path())
+            .map_err(|_| "无法读取临时字幕。")?
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.extension()
+                    .and_then(|extension| extension.to_str())
+                    .is_some_and(|extension| PREVIEW_FORMATS.contains(&extension))
+            });
+        let path = captions
+            .next()
+            .filter(|_| captions.next().is_none())
+            .ok_or("来源没有返回这条可预览的字幕，请重新解析后再试。")?;
+        crate::output_inventory::subtitle_preview(&path)
     }
 
     #[cfg(test)]

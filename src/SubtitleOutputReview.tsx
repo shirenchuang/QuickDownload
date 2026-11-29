@@ -7,9 +7,10 @@ import { Icon } from './ui'
 const pageSize = 30
 const normalize = (text: string) => text.normalize('NFKC').toLocaleLowerCase()
 
-export function SubtitleOutputReview({ review, transcript, onClip }: {
+export function SubtitleOutputReview({ review, transcript, source, onClip }: {
   review: OutputSubtitleReview
   transcript: boolean
+  source?: boolean
   onClip?: (range: ClipRange) => void
 }) {
   const { selection, copy, clear } = useCopyText()
@@ -39,7 +40,7 @@ export function SubtitleOutputReview({ review, transcript, onClip }: {
   }
 
   return <section className="subtitle-review" aria-label={transcript ? '文字稿预览' : '字幕内容'}>
-    {review.truncated && <p className="field-hint">当前预览文件开头 256 KiB。可定位文件查看完整内容。</p>}
+    {review.truncated && <p className="field-hint">当前预览字幕开头 256 KiB。{source ? '可下载字幕查看完整内容。' : '可定位文件查看完整内容。'}</p>}
     {cues?.length ? <>
       <div className="subtitle-review-search">
         <label className="task-search"><Icon name="search" tiny />
