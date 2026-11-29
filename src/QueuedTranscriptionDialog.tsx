@@ -5,7 +5,7 @@ import { DownloadTranscriptionOptions } from './DownloadTranscriptionOptions'
 import { automaticTranscriptionOutputs } from './transcription'
 import type { TranscriptionSettingsValue } from './transcription'
 import { TranscriptionSettings } from './TranscriptionSettings'
-import { useTranscriptionReadiness } from './useTranscriptionReadiness'
+import { automaticTranscriptionReady, useDeepSeekReadiness, useTranscriptionReadiness } from './useTranscriptionReadiness'
 import { Icon, Modal } from './ui'
 import './batch-media.css'
 import './pending-move.css'
@@ -27,13 +27,14 @@ export default function QueuedTranscriptionDialog({ tasks, transcription, onConf
   const [options, setOptions] = useState<AutomaticTranscriptionOptions | undefined>(shared)
   const [defaultEnabled, setDefaultEnabled] = useState(!shared)
   const [settings, setSettings] = useState(transcription)
-  const [readyToSave, setReadyToSave] = useState(false)
   const [setupOpen, setSetupOpen] = useState(false)
   const [setupBusy, setSetupBusy] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [receipt, setReceipt] = useState<QueuedTranscriptionResult>()
   const { state, recheck } = useTranscriptionReadiness(settings, true)
+  const { configured: keyReady, markConfigured: markKeyReady } = useDeepSeekReadiness(true)
+  const readyToSave = !defaultEnabled && automaticTranscriptionReady(options, state, keyReady)
   const busy = saving || setupBusy
   const canVideo = tasks.some(hasVideo)
 
@@ -91,13 +92,10 @@ export default function QueuedTranscriptionDialog({ tasks, transcription, onConf
           })}
         </ul>
         <DownloadTranscriptionOptions value={options} defaultEnabled={defaultEnabled} canVideo={canVideo}
-          ready={state === 'ready'} disabled={busy} onChange={value => {
+          model={state} keyReady={keyReady} onKeySaved={markKeyReady} disabled={busy} onChange={value => {
             setDefaultEnabled(false)
             setOptions(value)
-          }} onReadyChange={setReadyToSave} onSetup={() => {
-            setReadyToSave(false)
-            setSetupOpen(true)
-          }} />
+          }} onSetup={() => setSetupOpen(true)} />
         {options && (options.output === 'soft' || options.output === 'softMp4' || options.output === 'hard') && tasks.some(task => !hasVideo(task)) &&
           <p className="field-hint">本次选中的音频会生成独立 SRT 字幕。</p>}
       </>}

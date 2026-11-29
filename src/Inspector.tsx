@@ -48,6 +48,7 @@ import { mediaCountLabels } from './MediaMetadataFields'
 import { TranscriptionSettings } from './TranscriptionSettings'
 import { transcriptionConfigured } from './transcription'
 import type { TranscriptionSettingsValue } from './transcription'
+import { automaticTranscriptionReady, useDeepSeekReadiness, useTranscriptionReadiness } from './useTranscriptionReadiness'
 import { mediaTagsError } from './media-tags'
 import { isVideoCodec, normalizedVideoCodecPreference, videoCodecLabels } from './video-codecs'
 import { dynamicRangeLabels, frameRateDraft, isDynamicRange, normalizedVideoPicturePreference, parseFrameRateDraft, videoPictureLabel } from './video-picture'
@@ -157,7 +158,7 @@ export type DownloadEditorContext = Pick<Props, 'defaultDestination' | 'folderBy
 type PlanEdit = {
   draft: EnqueueDraft
   unchecked?: ReadonlySet<string>
-  focusAudio?: boolean
+  focus?: 'audio' | 'transcription'
   onApply: (draft: EnqueueDraft) => void
   onClose: () => void
   onBusyChange: (busy: boolean) => void
@@ -189,15 +190,15 @@ export function Inspector(props: Props & { onCollapse?: () => void }) {
   )
 }
 
-export function DownloadPlanEditor({ context, draft, unchecked, focusAudio, onApply, onClose }: DownloadPlanEditorProps) {
+export function DownloadPlanEditor({ context, draft, unchecked, focus, onApply, onClose }: DownloadPlanEditorProps) {
   const [busy, setBusy] = useState(false)
   return <Modal title="编辑下载计划" className="download-plan-editor" onClose={onClose} closeDisabled={busy}>
     <PreparedOptions {...context} items={draft.items} analyzing={false} enqueueing={false}
-      planEdit={{ draft, unchecked, focusAudio, onApply, onClose, onBusyChange: setBusy }} />
+      planEdit={{ draft, unchecked, focus, onApply, onClose, onBusyChange: setBusy }} />
   </Modal>
 }
 
-type DownloadPlanEditorProps = Pick<PlanEdit, 'draft' | 'unchecked' | 'focusAudio' | 'onApply' | 'onClose'> & { context: DownloadEditorContext }
+type DownloadPlanEditorProps = Pick<PlanEdit, 'draft' | 'unchecked' | 'focus' | 'onApply' | 'onClose'> & { context: DownloadEditorContext }
 
 function removalFields(options?: DownloadOptions): ClipDraft[] {
   return options?.removeRanges?.length ? options.removeRanges.map((range, id) => ({
@@ -371,7 +372,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
   const automaticTrackControl = useRef<HTMLButtonElement>(null)
   const mergeAudioControl = useRef<HTMLInputElement>(null)
   const queryTracksControl = useRef<HTMLButtonElement>(null)
-  const [focusAudio, setFocusAudio] = useState(planEdit?.focusAudio ?? false)
+  const [focusAudio, setFocusAudio] = useState(planEdit?.focus === 'audio')
   useEffect(() => {
     if (!focusAudio) return
     const merge = mergeAudioControl.current
@@ -388,6 +389,16 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
     })
     return () => cancelAnimationFrame(frame)
   }, [focusAudio])
+  const automaticSettings = useRef<HTMLElement>(null)
+  const [focusTranscription, setFocusTranscription] = useState(planEdit?.focus === 'transcription')
+  useEffect(() => {
+    if (!focusTranscription) return
+    const frame = requestAnimationFrame(() => {
+      automaticSettings.current?.focus()
+      setFocusTranscription(false)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [focusTranscription])
   const exceedsHeightCap = choosingVideo && !shortEdge && !options.advanced?.formatSelector?.trim() && cap !== null && knownHeights.length > 0 &&
     knownHeights.every(height => height > cap)
   const validTransfer = isValidDownloadTransfer(options.transfer)
@@ -444,6 +455,10 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
   } : {
     kind: 'sidecars', coverOnly,
   }, [choosingVideo, options.container, options.subtitleFormat, options.mode, options.audioFormat, hasClip, coverOnly])
+  const automatic = target.kind === 'sidecars' ? undefined : options.afterDownloadTranscription
+  const { state: automaticModel, recheck: recheckAutomaticModel } = useTranscriptionReadiness(transcription, Boolean(automatic))
+  const { configured: keyReady, markConfigured: markKeyReady } = useDeepSeekReadiness(target.kind !== 'sidecars')
+  const canRunAutomatic = automaticTranscriptionReady(automatic, automaticModel, keyReady)
   const coverTarget = selected.length === 1 ? mediaIdentity(selected[0]) : undefined
   const advanced = useMemo(() => {
     if (!options.advanced) return undefined
@@ -482,7 +497,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
   const mediaAudioPreference = target.kind === 'sidecars' ? undefined : audioPreference
   const mediaVideoPreference = choosingVideo ? videoCodecPreference : undefined
   const manualVideo = Boolean(advanced?.formatSelector?.trim())
-  const querySavedTracks = planEdit?.focusAudio && single && manualVideo && !items[0].formats?.length
+  const querySavedTracks = planEdit?.focus === 'audio' && single && manualVideo && !items[0].formats?.length
   const minimumSourceResolution = Number(batchMediaFilters.quality)
   const batchQualityCapped = !single && selected.length > 0 && choosingVideo && !manualVideo &&
     cap !== null && cap < minimumSourceResolution
@@ -550,7 +565,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
     (!/^[0-9]+$/.test(batchSuccessText) || batchSuccessLimit < 1 || batchSuccessLimit > 0xffffffff)
   const orderLabel = batchOrder === 'listed' ? mediaSorts.find(([key]) => key === mediaSort)?.[1] : batchOrderLabels[batchOrder]
   const canEnqueue = candidates.length > 0 && !enqueueing && !choosingDestination && !refreshingDetails &&
-    (target.kind === 'sidecars' || !options.afterDownloadTranscription || transcriptionReady) &&
+    canRunAutomatic &&
     (!choosingVideo || (!videoSummary.audioOnly && (!needsSilentFallback || allowSilentVideo))) &&
     !packIsEmpty && !exceedsQualityCap && validTransfer && validFilename && validSizeLimits && validSelection && validMediaTags && !subtitleClipError && !removalError && !pictureError &&
     !selectedHlsInBatch && !hlsUnavailable && hlsConflicts.length === 0 && (!batchMerge || !batchMergeUnavailable) && !invalidBatchSuccess && !liveLimitError &&
@@ -1193,13 +1208,15 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
               <p className="field-hint">开启字幕导出可保存当前格式的独立文件。</p>}
 
             {options.mode !== 'subs' && transcriptionPrompt}
-            {target.kind !== 'sidecars' && <DownloadTranscriptionOptions value={options.afterDownloadTranscription}
-              canVideo={target.kind === 'video'} ready={transcriptionReady} disabled={enqueueing}
+            {target.kind !== 'sidecars' && <DownloadTranscriptionOptions value={automatic}
+              canVideo={target.kind === 'video'} model={automaticModel} keyReady={keyReady} onKeySaved={markKeyReady}
+              disabled={enqueueing} sectionRef={automaticSettings}
               onSetup={() => setTranscriptionOpen('automatic')} onChange={value => assign('afterDownloadTranscription', value)} />}
             {transcriptionOpen && <Modal title={transcriptionReady ? '转写设置' : '启用语音转写'}
               onClose={() => setTranscriptionOpen(undefined)} closeDisabled={transcriptionBusy}>
               <TranscriptionSettings value={transcription} onBusyChange={setTranscriptionBusy} inline onChange={value => {
                 onTranscriptionInstalled(value)
+                recheckAutomaticModel()
                 if (!transcriptionReady && transcriptionOpen === 'fallback') changeTranscriptionFallback(true)
                 setTranscriptionBusy(false)
                 setTranscriptionOpen(undefined)
@@ -1362,6 +1379,10 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
         {hlsConflicts.length > 0 && <p className="dialog-error" role="status">使用 HLS 分段前，请调整{hlsConflicts.join('、')}，或恢复整条下载。</p>}
         {batchMerge && batchMergeUnavailable && <p className="dialog-error" role="status">{batchMergeUnavailable}</p>}
         {invalidBatchSuccess && <p className="dialog-error" role="alert">请填写有效的正整数。留空表示不限。</p>}
+        {automatic && !canRunAutomatic && <button className="media-link-button" type="button" onClick={() => {
+          setMoreSettingsOpen(true)
+          setFocusTranscription(true)
+        }}>查看转写设置</button>}
         {planEdit ? <div className="inspector-download-actions">
           <button className="secondary-button" type="button" disabled={planEditBusy} onClick={planEdit.onClose}>取消编辑</button>
           <button className="primary-button" type="button" disabled={!canEnqueue || planEditBusy} onClick={() => {
