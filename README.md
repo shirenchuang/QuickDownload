@@ -6,7 +6,7 @@
 
 在预览版的「下载试用」中选择 Apple Silicon Mac、Intel Mac 或 Windows x64。登录 GitHub 下载 ZIP，解压后打开 DMG 或 EXE 安装包。Release 页也提供文件校验清单及源码提交。 [GitHub Releases](https://github.com/shirenchuang/QuickDownload/releases)
 
-在客户端「设置」顶部可查看当前应用版本。「检查应用更新」会在 GitHub 查找已发布的新版本，并提供发布页入口。
+在客户端「设置」顶部可查看当前应用版本。「检查应用更新」会查找已发布的新版本。有匹配的安装包时，可直接在浏览器打开。预览包需要登录 GitHub，下载 ZIP 后解压安装。发布页始终可以打开。
 
 ## 使用方式
 

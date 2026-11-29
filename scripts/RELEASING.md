@@ -10,6 +10,8 @@ macOS 的 aria2c 从锁定的官方源码构建。安装包随附源码、许可
 
 试用构建发布前会检查 macOS 镜像和 Windows NSIS 的内容。Windows 还会安装该次生成的安装包，用客户端下载本机测试视频，再重开核对历史。三平台通过后，`QuickDownload-preview-checksums` 提供 `SHA256SUMS.txt` 和 `SOURCE-COMMIT.txt`。将三个安装包分别解压到同一目录，核对清单内的文件名和 SHA-256，并确认提交与预览标签一致。把校验清单和提交文件附到预览 Release，再在正文给出三个平台各自的 Artifact 入口。通过 GitHub 下载试用包需要登录，且 Artifact 有保留期限。 [GitHub Actions 下载说明](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)
 
+预览 Release 的目标使用完整源码提交，并将正文中的「三平台验证记录」链接指向对应的 **Desktop installers** 运行。应用内的更新检查根据这条链接和提交核对各平台的预览包。
+
 ## 公开版本的签名安装包
 
 在 GitHub Actions 从 `main` 手动运行 **Signed desktop installers**，填写已有 Release 的标签，例如 `v0.191.0`。工作流先核对该标签在主分支中的提交，以及前端、Rust 和 Tauri 的版本号。选中 `verify_only` 可单独核对源码，例如在配置签名前验证现有标签。
