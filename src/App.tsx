@@ -1584,7 +1584,7 @@ export function App() {
     {batchResultsOpen && <Suspense fallback={<p className="sr-only" role="status">正在读取批次结果…</p>}>
       <BatchResults tasks={tasks} batches={snapshot?.downloadBatches} onOpen={openBatchTasks}
         onOpenTask={openLibraryTask} onRetryNetworkTasks={ids => runQueueSelection(ids, { kind: 'retryNetwork' })}
-        onClose={() => setBatchResultsOpen(false)} />
+        onApplyGuidedRetries={applyGuidedRetries} onClose={() => setBatchResultsOpen(false)} />
     </Suspense>}
     {extractorCatalog && <Suspense fallback={<p className="sr-only" role="status">正在打开网站支持查询…</p>}>
       <ExtractorCatalogDialog initialUrl={extractorCatalog.url} onClose={() => setExtractorCatalog(undefined)}
