@@ -57,6 +57,7 @@ import { formatSortPresets } from './format-sort'
 import { isLiveCandidate, isValidLiveLimit } from './live-recording'
 import { SourceCoverPicker } from './SourceCoverPicker'
 import { SourceDetailsCheck } from './SourceDetailsCheck'
+import type { LabeledQualityChoice } from './SourceDetailsCheck'
 import { videoAudioSummary } from './plan-media'
 import { storageLabel, storageNeedsAttention } from './download-storage'
 import { DownloadTranscriptionOptions } from './DownloadTranscriptionOptions'
@@ -332,6 +333,17 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
   const sourceHeights = new Set(knownHeights)
   const namedQualities = new Set(knownHeights.length ? [] : [2160, 1440, 1080, 720, 480, 360])
   if (options.quality !== null) (shortEdge ? namedQualities : sourceHeights).add(options.quality)
+  const qualityChoices: LabeledQualityChoice[] = [
+    { value: '', quality: null, label: qualityLabel(null) },
+    ...[...namedQualities].sort((a, b) => b - a).map(quality => ({
+      value: `short:${quality}`, quality, qualityBasis: 'shortEdge' as const, label: '最高 ' + qualityLabel(quality),
+    })),
+    ...[...sourceHeights].sort((a, b) => b - a).map(quality => {
+      const label = qualityLabel(quality, single ? items[0] : undefined)
+      return { value: String(quality), quality,
+        label: '最高 ' + (namedQualities.has(quality) && label === qualityLabel(quality) ? `${quality} 像素高` : label) }
+    }),
+  ]
   const choosingVideo = options.mode === 'video' || (options.mode === 'pack' && options.packVideo)
   const packAudio = includesPackAudio(options)
   const audioLoudness = activeAudioLoudness(options)
@@ -1051,15 +1063,10 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
               <dd>{videoSummary.resolution ?? '按指定格式'}</dd>
             </dl> : <SelectField label="画质" value={cap === null ? '' : shortEdge ? `short:${cap}` : cap} selectRef={qualityControl}
               disabled={enqueueing} onChange={value => {
-                const named = value.startsWith('short:')
-                useQuality(value ? Number(named ? value.slice(6) : value) : null, named ? 'shortEdge' : undefined)
+                const choice = qualityChoices.find(choice => choice.value === value)
+                if (choice) useQuality(choice.quality, choice.qualityBasis)
               }}>
-              <option value="">最高可用</option>
-              {[...namedQualities].sort((a, b) => b - a).map(pixels => <option key={`short:${pixels}`} value={`short:${pixels}`}>最高 {qualityLabel(pixels)}</option>)}
-              {[...sourceHeights].sort((a, b) => b - a).map(height => {
-                const label = qualityLabel(height, single ? items[0] : undefined)
-                return <option key={height} value={height}>最高 {namedQualities.has(height) && label === qualityLabel(height) ? `${height} 像素高` : label}</option>
-              })}
+              {qualityChoices.map(choice => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
             </SelectField>}
             <SelectField label="文件格式" value={options.container} onChange={value => assign('container', value as DownloadOptions['container'])}>
               <option value="mp4">MP4</option><option value="mkv">MKV</option><option value="webm">WebM</option>
@@ -1093,7 +1100,8 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
           </>}
           {sizeOptions ? <SourceDetailsCheck key={JSON.stringify([mediaIdentity(selected[0]), sizeScope])}
             item={selected[0]} options={sizeOptions} disabled={enqueueing || refreshingDetails}
-            soundNote={choosingVideo ? videoSoundNote : undefined} onQuality={compareQuality ? useQuality : undefined} />
+            soundNote={choosingVideo ? videoSoundNote : undefined} onQuality={compareQuality ? useQuality : undefined}
+            qualityChoices={compareQuality ? qualityChoices : undefined} />
             : choosingVideo && videoSoundNote()}
           {needsSilentFallback && silentFallbackToggle}
           {needsSilentFallback && !canAllowSilent && <p className="field-hint">当前下载设置需要音频。</p>}

@@ -481,6 +481,9 @@ h1 { font: 730 32px/1.22 var(--title-font); letter-spacing: -.036em; }
 .output-note.batch-quality-note { margin: 0 0 8px; }
 .source-quality-comparison { margin-top: 5px; color: var(--muted); font-size: 12px; }
 .source-quality-comparison > summary { cursor: pointer; }
+.fields.source-quality-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px 8px; margin: 8px 0; }
+.source-quality-form label { flex: 1 1 135px; }
+.source-quality-form .secondary-button { flex: none; }
 .source-quality-comparison ul { list-style: none; padding: 0; margin: 5px 0 0; }
 .source-quality-comparison li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 4px 0; }
 .source-quality-comparison li + li { border-top: 1px solid var(--line); }
