@@ -767,6 +767,7 @@ export const api = {
     invoke<InboxImportReceipt>('store_external_link_batch', { links }),
   dismissExternalLinks: (ids: number[], clearRejected = false) => invoke<void>('dismiss_external_links', { ids, clearRejected }),
   importExternalLinks: () => invoke<InboxImportReceipt | null>('import_external_links'),
+  exportExternalLinks: (ids: number[]) => invoke<number | null>('export_external_links', { ids }),
   checkWeChatService: (port: number) => invoke<WeChatServiceStatus>('check_wechat_channels_service', { port }),
   testWeChatShare: (url: string, connection: Connection) => invoke<WeChatShareTest>('test_wechat_channels_share', { url, connection }),
   importBatchLinks: () => invoke<BatchImport | WorkbookPreview | null>('import_batch_links'),

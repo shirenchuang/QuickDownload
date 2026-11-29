@@ -18,13 +18,14 @@ pub(crate) mod source_info;
 
 const MAX_BYTES: u64 = 1024 * 1024;
 const MAX_TOTAL_BYTES: u64 = 4 * MAX_BYTES;
+pub(crate) const MAX_INBOX_CSV_BYTES: u64 = 20 * MAX_BYTES;
 pub const EXTENSIONS: &[&str] = &[
     "txt", "csv", "m3u", "m3u8", "url", "webloc", "desktop", "xlsx",
 ];
 pub const LINK_EXTENSIONS: &[&str] = &["txt", "csv", "m3u", "m3u8", "url", "webloc", "desktop"];
 const UNRECOGNIZED_FILE: &str =
     "请选择链接清单或来源快捷方式（TXT、CSV、M3U、M3U8、URL、WEBLOC、DESKTOP）。";
-const TEXT_TITLE_HEADING: &str = "作品标题（文本）";
+pub(crate) const TEXT_TITLE_HEADING: &str = "作品标题（文本）";
 static SHARED_URL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?i)https?://[^\s<>"'，。！？；、）】》]+"#).expect("share link pattern")
 });
@@ -289,11 +290,11 @@ fn file_name(path: &Path) -> String {
         .into_owned()
 }
 
-fn read_link_bytes(path: &Path, extension: &str) -> Result<Vec<u8>, String> {
+fn read_link_bytes(path: &Path, extension: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
     if !LINK_EXTENSIONS.contains(&extension) {
         return Err(UNRECOGNIZED_FILE.into());
     }
-    read_file_bytes(path, MAX_BYTES, "链接文件")
+    read_file_bytes(path, max_bytes, "链接文件")
 }
 
 fn parse_link_bytes(path: &Path, extension: &str, bytes: &[u8]) -> Result<Links, String> {
@@ -316,6 +317,22 @@ fn parse_link_bytes(path: &Path, extension: &str, bytes: &[u8]) -> Result<Links,
 }
 
 pub(crate) fn read_imports(paths: &[PathBuf]) -> Result<BatchImport, String> {
+    read_imports_with_limits(paths, MAX_BYTES, MAX_TOTAL_BYTES)
+}
+
+pub(crate) fn read_inbox_imports(paths: &[PathBuf]) -> Result<BatchImport, String> {
+    if matches!(paths, [path] if extension(path) == "csv") {
+        read_imports_with_limits(paths, MAX_INBOX_CSV_BYTES, MAX_INBOX_CSV_BYTES)
+    } else {
+        read_imports(paths)
+    }
+}
+
+fn read_imports_with_limits(
+    paths: &[PathBuf],
+    max_file_bytes: u64,
+    max_total_bytes: u64,
+) -> Result<BatchImport, String> {
     let count = paths.len();
     if count == 0 || count > INPUT_LIMIT {
         return Err(format!("一次可导入 1 到 {INPUT_LIMIT} 个链接文件。"));
@@ -325,13 +342,13 @@ pub(crate) fn read_imports(paths: &[PathBuf]) -> Result<BatchImport, String> {
     let mut first_error = None;
     for path in paths {
         let extension = extension(path);
-        let result = match read_link_bytes(path, &extension) {
+        let result = match read_link_bytes(path, &extension, max_file_bytes) {
             Ok(bytes) => {
                 used_bytes += bytes.len() as u64;
                 crate::portable_file::check_size(
                     used_bytes,
                     "选中的链接文件合计",
-                    MAX_TOTAL_BYTES,
+                    max_total_bytes,
                 )?;
                 parse_link_bytes(path, &extension, &bytes)
             }

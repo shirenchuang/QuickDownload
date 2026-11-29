@@ -25,7 +25,7 @@ export default function ExternalLinkDialog({ initial, disabled, switchingDraft, 
   const [scope, setScope] = useState<InboxScope>(() =>
     initial.some(link => link.analysisFailed) && initial.some(link => !link.analysisFailed) ? 'pending' : 'all')
   const [checked, setChecked] = useState(() => new Set(initial.map(link => link.id)))
-  const [working, setWorking] = useState<'refresh' | 'remove' | 'import'>()
+  const [working, setWorking] = useState<'refresh' | 'remove' | 'import' | 'export'>()
   const busy = Boolean(working) || switchingDraft
   const [receipt, setReceipt] = useState<InboxImportReceipt>()
   const [error, setError] = useState('')
@@ -106,6 +106,21 @@ export default function ExternalLinkDialog({ initial, disabled, switchingDraft, 
     }
   }
 
+  async function exportList() {
+    if (busy || !matched.length) return
+    setWorking('export')
+    setError('')
+    setNotice('')
+    try {
+      const count = await api.exportExternalLinks(matched.map(link => link.id))
+      if (count !== null) setNotice(`已导出 ${count} 条链接，可从「导入链接清单」重新打开。`)
+    } catch (failure) {
+      setError(message(failure))
+    } finally {
+      setWorking(undefined)
+    }
+  }
+
   function cancelRemoval() {
     returnFocus.current = true
     setConfirmation(undefined)
@@ -160,6 +175,11 @@ export default function ExternalLinkDialog({ initial, disabled, switchingDraft, 
       <button type="button" className="secondary-button" data-autofocus={links.length === 0 || undefined} disabled={busy}
         ref={element => { if (!links.length) dialogStart.current = element }}
         onClick={() => void importFile()}><Icon name="folder" tiny />{working === 'import' ? '正在导入…' : '导入链接清单'}</button>
+      {links.length > 0 && <button type="button" className="secondary-button" disabled={busy || !matched.length}
+        onClick={() => void exportList()}>
+        {working === 'export' ? '正在导出…' : query.trim() || scope !== 'all' ?
+          `导出 ${matched.length} 条匹配链接` : `导出 ${matched.length} 条链接`}
+      </button>}
       <button type="button" className="secondary-button" disabled={busy}
         onClick={() => void reload()}><Icon name="retry" tiny />{working === 'refresh' ? '正在刷新…' : '刷新'}</button>
     </div>

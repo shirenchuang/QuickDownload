@@ -1,8 +1,11 @@
-use crate::{batch_import, engine::INPUT_LIMIT, model::web_url, playlist::LinkFailure};
+use crate::{
+    batch_import, engine::INPUT_LIMIT, history_export::csv_row, model::web_url,
+    playlist::LinkFailure, portable_file::check_size,
+};
 use rusqlite::{Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::Mutex,
 };
@@ -200,11 +203,48 @@ impl Inbox {
     }
 
     pub(crate) fn import(&self, paths: &[PathBuf]) -> Result<ImportReceipt, String> {
-        let mut file = batch_import::read_imports(paths)?;
+        let mut file = batch_import::read_inbox_imports(paths)?;
         let found = file.links.urls.len();
         file.links.urls.retain(|url| url.len() <= MAX_URL_BYTES);
         file.links.ignored += found - file.links.urls.len();
         self.save_import(file.file_name, file.links)
+    }
+
+    pub(crate) fn export_csv(&self, ids: Vec<i64>) -> Result<(usize, Vec<u8>), String> {
+        if ids.is_empty() || ids.len() > CAPACITY {
+            return Err(format!("一次可导出 1 到 {CAPACITY} 条链接。"));
+        }
+        let ids: HashSet<_> = ids.into_iter().collect();
+        let mut links = self.links()?;
+        links.retain(|link| ids.contains(&link.id));
+        if links.len() != ids.len() {
+            return Err("收件箱内容已变化。请刷新后再导出。".into());
+        }
+
+        let mut content = b"\xef\xbb\xbf".to_vec();
+        let csv_error = |_| "无法生成链接清单";
+        csv_row(
+            &mut content,
+            &[batch_import::TEXT_TITLE_HEADING, "来源链接"],
+        )
+        .map_err(csv_error)?;
+        for link in &links {
+            let title = link.title.as_deref().unwrap_or_default();
+            let escaped;
+            let title = if title.starts_with('\'') {
+                escaped = format!("'{title}");
+                &escaped
+            } else {
+                title
+            };
+            csv_row(&mut content, &[title, &link.url]).map_err(csv_error)?;
+        }
+        check_size(
+            content.len() as u64,
+            "链接清单",
+            batch_import::MAX_INBOX_CSV_BYTES,
+        )?;
+        Ok((links.len(), content))
     }
 
     pub(crate) fn store_batch(&self, incoming: Vec<IncomingLink>) -> Result<ImportReceipt, String> {
@@ -698,6 +738,95 @@ mod tests {
             inbox.links().unwrap()[3].title.as_deref(),
             Some("'第三方表格")
         );
+    }
+
+    #[test]
+    fn inbox_csv_preserves_the_filtered_order_and_titles_across_import() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("收件箱.csv");
+        let inbox = Inbox::from_db(Connection::open_in_memory().unwrap()).unwrap();
+        inbox
+            .store_batch(
+                [
+                    Some("=课程, \"上集\""),
+                    Some("无需导出"),
+                    Some("'原名"),
+                    None,
+                ]
+                .into_iter()
+                .enumerate()
+                .map(|(index, title)| IncomingLink {
+                    url: format!("https://example.test/{index}?a=b%2Bc&keep=x+y"),
+                    title: title.map(str::to_owned),
+                })
+                .collect(),
+            )
+            .unwrap();
+        let original = inbox.links().unwrap();
+        let ids = [original[3].id, original[0].id, original[2].id];
+        let (count, csv) = inbox.export_csv(ids.to_vec()).unwrap();
+        assert_eq!(count, 3);
+        assert!(csv.starts_with(b"\xef\xbb\xbf"));
+        let raw_csv = std::str::from_utf8(&csv).unwrap();
+        assert!(raw_csv.contains("\"'=课程, \"\"上集\"\"\""));
+        assert!(raw_csv.contains("\"''原名\""));
+        assert!(!raw_csv.contains("无需导出"));
+        crate::portable_file::write_csv(&path, &csv, "链接清单").unwrap();
+
+        let destination = Inbox::from_db(Connection::open_in_memory().unwrap()).unwrap();
+        assert_eq!(destination.import(&[path]).unwrap().added, 3);
+        let restored = destination.links().unwrap();
+        for (actual, expected) in restored
+            .iter()
+            .zip([&original[0], &original[2], &original[3]])
+        {
+            assert_eq!(
+                (&actual.url, &actual.title),
+                (&expected.url, &expected.title)
+            );
+        }
+        assert_eq!(inbox.links().unwrap().len(), 4);
+        inbox.dismiss(&[ids[0]], false).unwrap();
+        assert!(inbox.export_csv(ids.to_vec()).unwrap_err().contains("刷新"));
+        assert!(inbox.export_csv(Vec::new()).is_err());
+    }
+
+    #[test]
+    fn inbox_csv_round_trips_the_full_inbox_with_long_links() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("大清单.CSV");
+        let inbox = Inbox::from_db(Connection::open_in_memory().unwrap()).unwrap();
+        let title = "𠮷".repeat(240);
+        inbox
+            .store_batch(
+                (0..CAPACITY)
+                    .map(|index| {
+                        let mut url = format!("https://example.test/{index}?signature=");
+                        url.push_str(&"a".repeat(MAX_URL_BYTES - url.len()));
+                        IncomingLink {
+                            url,
+                            title: Some(title.clone()),
+                        }
+                    })
+                    .collect(),
+            )
+            .unwrap();
+        let original = inbox.links().unwrap();
+        let (count, csv) = inbox
+            .export_csv(original.iter().map(|link| link.id).collect())
+            .unwrap();
+        assert_eq!(count, CAPACITY);
+        assert!(csv.len() > 16 * 1024 * 1024);
+        crate::portable_file::write_csv(&path, &csv, "链接清单").unwrap();
+        let destination = Inbox::from_db(Connection::open_in_memory().unwrap()).unwrap();
+        assert_eq!(destination.import(&[path]).unwrap().added, CAPACITY);
+        let restored = destination.links().unwrap();
+        for (actual, expected) in restored.iter().zip(&original) {
+            assert_eq!(
+                (&actual.url, &actual.title),
+                (&expected.url, &expected.title)
+            );
+        }
     }
 
     #[test]
