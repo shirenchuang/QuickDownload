@@ -6,7 +6,7 @@ import { DeepSeekConnectionCheck } from './DeepSeekConnectionCheck'
 import { softMp4Hint, transcriptionTranslationOptions, type TranscriptionLanguage, type TranscriptionOutputLanguage, type TranscriptionSettingsValue } from './transcription'
 import { TranscriptionSettings } from './TranscriptionSettings'
 import { TranscriptionOutputOptions } from './TranscriptionOutputOptions'
-import { useTranscriptionReadiness } from './useTranscriptionReadiness'
+import { useDeepSeekReadiness, useTranscriptionReadiness } from './useTranscriptionReadiness'
 import { Icon, Modal } from './ui'
 import './batch-media.css'
 
@@ -57,7 +57,6 @@ export default function BatchTranscriptionDialog({ tasks, settings, onConfigured
   const [softContainer, setSoftContainer] = useState<'softMp4' | 'soft'>('softMp4')
   const [audioStream, setAudioStream] = useState<number>()
   const [includeTranscript, setIncludeTranscript] = useState(false)
-  const [deepSeekReady, setDeepSeekReady] = useState<boolean>()
   const [outputLanguage, setOutputLanguage] = useState<TranscriptionOutputLanguage>()
   const [editingKey, setEditingKey] = useState(false)
   const [savingKey, setSavingKey] = useState(false)
@@ -72,6 +71,7 @@ export default function BatchTranscriptionDialog({ tasks, settings, onConfigured
   const hasFiles = Boolean(plan?.files.length)
   const { state: setupState, recheck } = useTranscriptionReadiness(settings, hasFiles)
   const canTranscribe = setupState === 'ready'
+  const { configured: deepSeekReady, error: keyReadError } = useDeepSeekReadiness(canTranscribe)
   const selectedOutputLanguage = outputLanguage ?? (deepSeekReady ? 'zh' : 'original')
   const needsKey = selectedOutputLanguage !== 'original' && !deepSeekReady
   const outputFormat = outputKind === 'text' ? 'txt' : outputKind === 'subtitles' ? format : 'srt'
@@ -80,20 +80,6 @@ export default function BatchTranscriptionDialog({ tasks, settings, onConfigured
   const selectedTasks = tasks.filter(task => tasksChecked.has(task.id))
   const selectedFiles = plan?.files.filter(file => filesChecked.has(fileKey(file))) ?? []
   const historyTaskId = historyTask?.id
-
-  useEffect(() => {
-    if (!canTranscribe) return
-    let current = true
-    void api.deepSeekTranslationStatus().then(ready => {
-      if (current) setDeepSeekReady(ready)
-    }, failure => {
-      if (current) {
-        setDeepSeekReady(false)
-        setKeyError(message(failure))
-      }
-    })
-    return () => { current = false }
-  }, [canTranscribe])
 
   useEffect(() => {
     onBusyChange?.(busy)
@@ -166,7 +152,6 @@ export default function BatchTranscriptionDialog({ tasks, settings, onConfigured
     setKeyError('')
     try {
       const ready = await api.saveDeepSeekTranslationKey(nextKey)
-      setDeepSeekReady(ready)
       setOutputLanguage(!ready ? 'original' : selectedOutputLanguage === 'bilingual' ? 'bilingual' : 'zh')
       setKeyInput('')
       setEditingKey(false)
@@ -286,7 +271,7 @@ export default function BatchTranscriptionDialog({ tasks, settings, onConfigured
             </div>
             {deepSeekReady && <DeepSeekConnectionCheck disabled={busy} />}
           </form>}
-          {keyError && <p className="field-hint" role="alert">{keyError}</p>}
+          {(keyError || keyReadError) && <p className="field-hint" role="alert">{keyError || keyReadError}</p>}
           <details className="batch-transcription-options">
             <summary>更多转写选项{outputKind === 'subtitles' && format !== 'srt' && ` · ${format.toUpperCase()}`}</summary>
             <div className="batch-media-options">

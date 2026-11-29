@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api } from './api'
+import { api, message } from './api'
 import type { AutomaticTranscriptionOptions } from './api'
 import type { TranscriptionSettingsValue } from './transcription'
 
@@ -36,20 +36,27 @@ export function useTranscriptionReadiness(settings: TranscriptionSettingsValue |
 }
 
 export function useDeepSeekReadiness(enabled: boolean) {
-  const [configured, setConfigured] = useState<boolean>()
+  const [readiness, setReadiness] = useState<{ configured?: boolean; error?: string }>({})
   useEffect(() => {
     if (!enabled) {
-      setConfigured(undefined)
+      setReadiness({})
       return
     }
     let current = true
+    const unsubscribe = api.onDeepSeekKeyChange(configured => {
+      current = false
+      setReadiness({ configured })
+    })
     void api.deepSeekTranslationStatus().then(
-      ready => { if (current) setConfigured(ready) },
-      () => { if (current) setConfigured(false) },
+      configured => { if (current) setReadiness({ configured }) },
+      failure => { if (current) setReadiness({ configured: false, error: message(failure) }) },
     )
-    return () => { current = false }
+    return () => {
+      current = false
+      unsubscribe()
+    }
   }, [enabled])
-  return { configured, markConfigured: () => setConfigured(true) }
+  return readiness
 }
 
 export function automaticTranscriptionReady(options: AutomaticTranscriptionOptions | undefined,

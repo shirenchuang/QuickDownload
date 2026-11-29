@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { api, message } from './api'
 import type { BatchMediaSource, OutputTrack } from './api'
 import { useBackgroundTranscription } from './BackgroundTranscription'
 import { DeepSeekConnectionCheck } from './DeepSeekConnectionCheck'
+import { useDeepSeekReadiness } from './useTranscriptionReadiness'
 import { Icon } from './ui'
 
 export function SubtitleTranslationLanguage({ bilingual, onChange }: { bilingual: boolean; onChange: (bilingual: boolean) => void }) {
@@ -16,29 +17,17 @@ export function SubtitleTranslationLanguage({ bilingual, onChange }: { bilingual
 
 export function SubtitleTranslationSetup({ locked, embedded, onStart }: { locked: boolean; embedded?: boolean; onStart: () => void }) {
   const background = useBackgroundTranscription()
-  const [ready, setReady] = useState<boolean>()
+  const { configured: ready, error: keyReadError } = useDeepSeekReadiness(true)
   const [key, setKey] = useState('')
   const [editingKey, setEditingKey] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
-  useEffect(() => {
-    let active = true
-    void api.deepSeekTranslationStatus().then(ready => {
-      if (active) setReady(ready)
-    }, failure => {
-      if (!active) return
-      setReady(false)
-      setError(message(failure))
-    })
-    return () => { active = false }
-  }, [])
-
   async function save() {
     setSaving(true)
     setError('')
     try {
-      setReady(await api.saveDeepSeekTranslationKey(key.trim()))
+      await api.saveDeepSeekTranslationKey(key)
       setKey('')
       setEditingKey(false)
     } catch (failure) {
@@ -77,7 +66,7 @@ export function SubtitleTranslationSetup({ locked, embedded, onStart }: { locked
         <button type="button" className="primary-button" disabled={background.active || locked} onClick={start}>开始后台翻译</button>
       </div>
     </>}
-    {error && <p className="dialog-error" role="alert">{error}</p>}
+    {(error || keyReadError) && <p className="dialog-error" role="alert">{error || keyReadError}</p>}
   </>
 }
 

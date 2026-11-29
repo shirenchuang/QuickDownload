@@ -7,7 +7,7 @@ import { automaticTranscriptionOutputs, softMp4Hint, transcriptionOutputLanguage
 import type { TranscriptionOutputLanguage } from './transcription'
 import type { TranscriptionReadiness } from './useTranscriptionReadiness'
 
-export function DownloadTranscriptionOptions({ value, canVideo, model, keyReady, disabled, onChange, onSetup, onKeySaved, defaultEnabled, sectionRef }: {
+export function DownloadTranscriptionOptions({ value, canVideo, model, keyReady, disabled, onChange, onSetup, defaultEnabled, sectionRef }: {
   value?: AutomaticTranscriptionOptions
   canVideo: boolean
   model: TranscriptionReadiness
@@ -15,7 +15,6 @@ export function DownloadTranscriptionOptions({ value, canVideo, model, keyReady,
   disabled: boolean
   onChange: (value?: AutomaticTranscriptionOptions) => void
   onSetup: () => void
-  onKeySaved: () => void
   defaultEnabled?: boolean
   sectionRef?: Ref<HTMLElement>
 }) {
@@ -37,7 +36,6 @@ export function DownloadTranscriptionOptions({ value, canVideo, model, keyReady,
     setError('')
     try {
       if (await api.saveDeepSeekTranslationKey(key)) {
-        onKeySaved()
         setKey('')
         setEditingKey(false)
       }

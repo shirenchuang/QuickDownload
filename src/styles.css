@@ -787,6 +787,11 @@ h3 { margin: 0; }
 .tool-heading { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
 .tool-heading-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 .tool-heading h2 { font-size: 14px; }
+.deepseek-settings, .deepseek-key-form { display: grid; gap: 8px; }
+.deepseek-settings > p, .deepseek-key-form > p { margin: 0; }
+.deepseek-key-form { max-width: 480px; }
+.deepseek-key-form label { color: var(--muted); font-size: 13px; font-weight: 600; }
+.deepseek-key-form input { min-width: 0; min-height: 39px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
 .app-update-download { display: grid; gap: 6px; }
 .app-update-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .app-update-changes { color: var(--muted); font-size: 12px; line-height: 1.55; }
