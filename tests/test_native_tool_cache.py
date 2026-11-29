@@ -1,13 +1,15 @@
-"""Check the native tool cache recovery paths without downloading build tools."""
+"""Check native tool caching and installation without downloading build tools."""
 
 import os
 import runpy
+import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -67,6 +69,85 @@ class NativeToolCacheTests(unittest.TestCase):
             self.assertNotEqual(first, filename(root, 'macos-arm64', asset))
         with patch.dict(os.environ, {'ImageVersion': ''}):
             self.assertIsNone(filename(root, 'macos-arm64', asset))
+
+
+class StagedToolTests(unittest.TestCase):
+    def setUp(self):
+        workspace = tempfile.TemporaryDirectory()
+        self.addCleanup(workspace.cleanup)
+        self.root = Path(workspace.name)
+        self.output = self.root / 'bundled'
+        self.staged = self.root / 'work' / 'staged'
+        for contents, label in ((self.output, 'old'), (self.staged, 'new')):
+            runtime = contents / 'yt-dlp-runtime'
+            runtime.mkdir(parents=True)
+            (runtime / 'yt-dlp.exe').write_text(label, encoding='ascii')
+            (contents / 'tool-versions.json').write_text(label, encoding='ascii')
+        self.install = STAGER['install_staged']
+        self.replace = Path.replace
+
+    @staticmethod
+    def windows_error(code):
+        error = PermissionError('file is unavailable')
+        error.winerror = code
+        return error
+
+    def backups(self):
+        return list(self.root.glob('.quickdownload-tools-backup-*'))
+
+    def test_retries_access_sharing_and_lock_errors(self):
+        errors = iter((5, 32, 33))
+
+        def replace(source, destination):
+            if source == self.staged / 'yt-dlp-runtime':
+                code = next(errors, None)
+                if code is not None:
+                    raise self.windows_error(code)
+            return self.replace(source, destination)
+
+        with patch.object(Path, 'replace', replace), patch.object(time, 'sleep') as sleep:
+            self.install(self.staged, self.output, set())
+        self.assertEqual(sleep.call_args_list, [call(0.25), call(0.5), call(1)])
+        self.assertEqual((self.output / 'yt-dlp-runtime' / 'yt-dlp.exe').read_text(), 'new')
+        self.assertEqual((self.output / 'tool-versions.json').read_text(), 'new')
+        self.assertEqual(self.backups(), [])
+
+    def test_exhausted_retries_restore_original_runtime_and_manifest(self):
+        legacy = self.output / 'yt-dlp.exe'
+        legacy.write_text('old single file', encoding='ascii')
+
+        def replace(source, destination):
+            if source == self.staged / 'yt-dlp-runtime':
+                raise self.windows_error(5)
+            return self.replace(source, destination)
+
+        with patch.object(Path, 'replace', replace), patch.object(time, 'sleep') as sleep:
+            with self.assertRaises(PermissionError):
+                self.install(self.staged, self.output, {legacy.name})
+        self.assertEqual(sleep.call_args_list, [call(0.25), call(0.5), call(1), call(2), call(4)])
+        self.assertEqual((self.output / 'yt-dlp-runtime' / 'yt-dlp.exe').read_text(), 'old')
+        self.assertEqual((self.output / 'tool-versions.json').read_text(), 'old')
+        self.assertEqual(legacy.read_text(), 'old single file')
+        self.assertEqual(self.backups(), [])
+
+    def test_incomplete_rollback_preserves_unrestored_originals_after_cleanup(self):
+        def replace(source, destination):
+            if source == self.staged / 'yt-dlp-runtime':
+                raise FileNotFoundError('staged runtime is unavailable')
+            if destination == self.output / 'yt-dlp-runtime':
+                raise self.windows_error(32)
+            return self.replace(source, destination)
+
+        with patch.object(Path, 'replace', replace), patch.object(time, 'sleep') as sleep:
+            with self.assertRaises(OSError) as failure:
+                self.install(self.staged, self.output, set())
+        # Only the Windows sharing error in the rollback should be retried.
+        self.assertEqual(sleep.call_args_list, [call(0.25), call(0.5), call(1), call(2), call(4)])
+        shutil.rmtree(self.staged.parent)
+        [backup] = self.backups()
+        self.assertIn(str(backup), str(failure.exception))
+        self.assertEqual((backup / 'yt-dlp-runtime' / 'yt-dlp.exe').read_text(), 'old')
+        self.assertEqual((self.output / 'tool-versions.json').read_text(), 'old')
 
 
 if __name__ == '__main__':
