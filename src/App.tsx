@@ -63,8 +63,12 @@ function updateTaskProgress(tasks: Task[], progress?: TaskProgress[]) {
     const update = byId.get(task.id)
     const stage = update?.automaticTranscriptionProgress
     const previousStage = task.automaticTranscriptionProgress
+    const step = update?.downloadStep
+    const previousStep = task.downloadStep
     if (!update || (update.status === task.status && update.progress === task.progress && update.speed === task.speed &&
       update.eta === task.eta && update.recordingSeconds === task.recordingSeconds &&
+      step?.kind === previousStep?.kind && step?.track?.index === previousStep?.track?.index &&
+      step?.track?.total === previousStep?.track?.total &&
       stage?.stage === previousStage?.stage && stage?.percent === previousStage?.percent && stage?.finished === previousStage?.finished &&
       stage?.total === previousStage?.total && stage?.current === previousStage?.current)) return task
     changed = true

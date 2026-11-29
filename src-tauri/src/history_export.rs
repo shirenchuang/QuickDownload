@@ -331,6 +331,7 @@ mod tests {
             progress: None,
             speed: None,
             eta: None,
+            download_step: None,
             recording_seconds: None,
             scheduled_at: None,
             rate_limited_until: None,

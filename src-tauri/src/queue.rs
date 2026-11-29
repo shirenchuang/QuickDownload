@@ -7,8 +7,9 @@ use crate::{
     },
     model::{
         audio_preference::AudioPreference, web_url, Analysis, BatchMergeRequest, BatchSubmission,
-        DownloadBatch, DownloadOptions, FolderBy, FolderPart, MediaItem, Mode, Settings, Snapshot,
-        Status, SubscriptionOrigin, SubtitleChoice, SubtitleSelection, Task,
+        DownloadBatch, DownloadOptions, DownloadStep, DownloadStepKind, FolderBy, FolderPart,
+        MediaItem, Mode, Settings, Snapshot, Status, SubscriptionOrigin, SubtitleChoice,
+        SubtitleSelection, Task,
     },
     output_folders::{self, DestinationCheck, Reservations, DESTINATION_UNAVAILABLE},
     site_limits::{self, SiteLimits},
@@ -333,6 +334,7 @@ pub(crate) struct TaskProgress {
     progress: Option<f64>,
     speed: Option<f64>,
     eta: Option<f64>,
+    download_step: Option<DownloadStep>,
     recording_seconds: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     automatic_transcription_progress: Option<crate::batch_transcription::Progress>,
@@ -683,6 +685,7 @@ impl Queue {
                 progress: task.progress,
                 speed: task.speed,
                 eta: task.eta,
+                download_step: task.download_step,
                 recording_seconds: task.recording_seconds,
                 automatic_transcription_progress: task.automatic_transcription_progress.clone(),
             })
@@ -1212,6 +1215,7 @@ impl Queue {
                 task.progress = None;
                 task.speed = None;
                 task.eta = None;
+                task.download_step = None;
                 task.network_retry = None;
                 task.rate_limit_retry_used = false;
                 task.size_result = None;
@@ -2143,6 +2147,7 @@ impl Queue {
                 progress,
                 speed,
                 eta,
+                step,
             } => {
                 if task.recording_seconds.is_some() {
                     return;
@@ -2152,12 +2157,17 @@ impl Queue {
                 task.progress = progress.map(|progress| progress.min(99.0));
                 task.speed = speed;
                 task.eta = eta;
+                task.download_step = step;
             }
-            Update::Processing => {
+            event @ (Update::Processing | Update::MergingTracks) => {
                 worker.trace.enter(DiagnosticStage::Processing);
                 task.status = Status::Processing;
                 task.speed = None;
                 task.eta = None;
+                task.download_step = matches!(event, Update::MergingTracks).then_some(DownloadStep {
+                    kind: DownloadStepKind::Merging,
+                    track: None,
+                });
             }
             Update::Recording(seconds) => {
                 if task.recording_seconds.is_none() {
@@ -2168,6 +2178,7 @@ impl Queue {
                 task.progress = None;
                 task.speed = None;
                 task.eta = None;
+                task.download_step = None;
             }
         }
     }
@@ -2783,6 +2794,7 @@ fn mark_completed(task: &mut Task, output: PathBuf, batches: &mut BTreeMap<Strin
     task.completed_at = Some(now_seconds());
     task.output_path = Some(output.to_string_lossy().into_owned());
     task.progress = Some(100.0);
+    task.download_step = None;
     task.error = None;
     task.size_result = None;
 }
@@ -3290,6 +3302,7 @@ fn new_task(
         progress: None,
         speed: None,
         eta: None,
+        download_step: None,
         recording_seconds: None,
         scheduled_at: None,
         rate_limited_until: None,
@@ -6572,6 +6585,10 @@ mod tests {
             let task = &mut next.tasks[0];
             task.scheduled_at = Some(scheduled_at);
             task.progress = Some(37.0);
+            task.download_step = Some(DownloadStep {
+                kind: DownloadStepKind::Audio,
+                track: Some(crate::model::TrackPosition { index: 2, total: 2 }),
+            });
             let staging = staging_dir(task);
             fs::create_dir_all(&staging).unwrap();
             let partial = staging.join("episode.mp4.part");
@@ -6597,6 +6614,7 @@ mod tests {
         assert_eq!(resumed.tasks[0].status, Status::Waiting);
         assert_eq!(resumed.tasks[0].scheduled_at, Some(scheduled_at));
         assert_eq!(resumed.tasks[0].progress, Some(37.0));
+        assert_eq!(resumed.tasks[0].download_step.unwrap().kind, DownloadStepKind::Audio);
         assert_eq!(resumed.tasks[1].id, saved.tasks[1].id);
         assert_eq!(fs::read(partial).unwrap(), b"retained download");
     }
@@ -8080,6 +8098,10 @@ esac
                 progress: Some(38.0),
                 speed: Some(5_000.0),
                 eta: Some(19.0),
+                step: Some(DownloadStep {
+                    kind: DownloadStepKind::Audio,
+                    track: Some(crate::model::TrackPosition { index: 2, total: 2 }),
+                }),
             },
         );
         let (current, snapshot, updates) = queue.snapshot_update(Some(revision));
@@ -8100,13 +8122,19 @@ esac
             serde_json::json!({
                 "revision": current,
                 "taskProgress": [{ "id": task.id, "status": "downloading", "progress": 38.0,
-                    "speed": 5000.0, "eta": 19.0, "recordingSeconds": null }],
+                    "speed": 5000.0, "eta": 19.0,
+                    "downloadStep": { "kind": "audio", "track": { "index": 2, "total": 2 } },
+                    "recordingSeconds": null }],
             })
         );
-        queue.progress(&task.id, Update::Processing);
+        queue.progress(&task.id, Update::MergingTracks);
         let (_, _, updates) = queue.snapshot_update(Some(revision));
         assert_eq!(updates[0].status, Status::Processing);
         assert_eq!(updates[0].speed, None);
+        assert_eq!(updates[0].download_step.unwrap().kind, DownloadStepKind::Merging);
+        queue.progress(&task.id, Update::Processing);
+        let (_, _, updates) = queue.snapshot_update(Some(revision));
+        assert_eq!(updates[0].download_step, None);
         queue.finish(&task, Err("意外停止".into()), false);
         let (current, snapshot, updates) = queue.snapshot_update(Some(revision));
         assert!(current > revision);

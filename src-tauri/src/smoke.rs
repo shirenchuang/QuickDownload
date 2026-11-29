@@ -5365,6 +5365,98 @@ fn real_multilingual_subtitles_and_embedding() {
 
 #[test]
 #[ignore = "requires yt-dlp, FFmpeg, and a running tests/media_fixture.py"]
+fn reports_real_split_stream_progress_and_merge() {
+    use crate::{
+        engine::{DownloadOutcome, Update},
+        model::{DownloadStep, DownloadStepKind, TrackPosition},
+    };
+    use std::cell::RefCell;
+    use tokio::sync::watch;
+
+    tauri::async_runtime::block_on(async {
+        let root = tempfile::tempdir().unwrap();
+        let resources = PathBuf::from(std::env::var_os("QD_TEST_RESOURCES").unwrap());
+        let tools = Tools::discover(&resources, root.path().join("cache"));
+        let base = std::env::var("QD_TEST_BASE_URL").unwrap();
+        let settings = Settings {
+            destination: root.path().join("Downloads").to_string_lossy().into_owned(),
+            concurrency: 1,
+            connection: Default::default(),
+            transcription: Default::default(),
+            folder_by: Default::default(),
+        };
+        let analyzed = tools
+            .analyze(
+                vec![
+                    format!("{base}/geometry-choices.mpd"),
+                    format!("{base}/master.m3u8"),
+                ],
+                &settings.connection,
+            )
+            .await
+            .unwrap();
+        assert_eq!(analyzed.items.len(), 2);
+        let mut recipe = options(Mode::Video);
+        recipe.advanced.format_selector = Some("geometry-portrait+geometry-audio".into());
+        let queue = Queue::open(
+            &root.path().join("queue.sqlite3"),
+            settings.clone(),
+            tools.clone(),
+        )
+        .unwrap();
+        queue.set_paused(true).unwrap();
+        let mut items = analyzed.items.into_iter();
+        queue.enqueue(vec![items.next().unwrap()], recipe).unwrap();
+        queue.enqueue(items.collect(), options(Mode::Video)).unwrap();
+        for task in &queue.snapshot().tasks {
+            let steps = RefCell::new(Vec::new());
+            let (_cancel, cancelled) = watch::channel(false);
+            let (_finish, finish) = watch::channel(false);
+            let output = tools
+                .download(task, &settings, cancelled, finish, None, |event| {
+                    let step = match event {
+                        Update::Transfer { step, .. } => step,
+                        Update::MergingTracks => Some(DownloadStep {
+                            kind: DownloadStepKind::Merging,
+                            track: None,
+                        }),
+                        _ => None,
+                    };
+                    if let Some(step) = step {
+                        let mut steps = steps.borrow_mut();
+                        if steps.last() != Some(&step) {
+                            steps.push(step);
+                        }
+                    }
+                })
+                .await
+                .unwrap();
+            assert!(matches!(output, DownloadOutcome::Published(_)));
+            assert_eq!(
+                steps.into_inner(),
+                [
+                    DownloadStep {
+                        kind: DownloadStepKind::Video,
+                        track: Some(TrackPosition { index: 1, total: 2 }),
+                    },
+                    DownloadStep {
+                        kind: DownloadStepKind::Audio,
+                        track: Some(TrackPosition { index: 2, total: 2 }),
+                    },
+                    DownloadStep {
+                        kind: DownloadStepKind::Merging,
+                        track: None,
+                    },
+                ],
+                "{}",
+                task.item.url
+            );
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires yt-dlp, FFmpeg, and a running tests/media_fixture.py"]
 fn named_quality_caps_select_portrait_video_and_merge_its_audio() {
     use crate::model::QualityBasis;
 

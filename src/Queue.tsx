@@ -189,6 +189,7 @@ const statuses = {
 function processingLabel(task: Task) {
   if (task.batchMerge) return '合并中'
   if (task.recordingSeconds != null) return '正在保存录制'
+  if (task.downloadStep?.kind === 'merging') return '正在合并音画'
   switch (task.options.mode) {
     case 'video': return '处理视频'
     case 'audio': return '处理音频'
@@ -226,6 +227,7 @@ function canConfigureQueuedTranscription(task: Task) {
 }
 
 const networkRetryLabels = { connection: '连接中断', timeout: '连接超时', serviceUnavailable: '服务暂不可用' }
+const downloadParts = { video: '画面', audio: '声音', subtitle: '字幕', track: '分轨' }
 
 function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, onOutputs, onPlay, onTranscribe, onMove, onChangePreset, onConfigureTranscription, opening, playDisabled, planned, canPrioritize, onEditSchedule, limitedUntil, retry, batchStopped, queuePaused, pendingMergeInputs = 0, selection, transcriptionStatus, onTranscriptionProgress, onVersions }:
   Omit<Props, 'tasks' | 'busy'> & {
@@ -254,8 +256,11 @@ function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, onOutput
   const resumeScope = batchStopped && queuePaused ? '队列和批次' : batchStopped ? '批次' : queuePaused ? '队列' : null
   const retryAt = retry && Math.max(retry.at, task.scheduledAt ?? 0)
   const progress = task.progress === null ? null : Math.min(100, Math.max(0, task.progress))
+  const step = task.downloadStep
+  const part = step && step.kind !== 'merging' ? downloadParts[step.kind] : ''
+  const track = part && step?.track ? `第 ${step.track.index}/${step.track.total} 轨` : ''
   const progressBeforeWait = task.publishPending ? '成品已暂存，等待保存' :
-    progress != null && progress >= 1 ? `上次下载进度 ${Math.floor(progress)}%` : null
+    progress != null && progress >= 1 ? `上次${part}下载进度 ${Math.floor(progress)}%${track ? ' · ' + track : ''}` : null
   const canRemove = task.status === 'waiting' || task.status === 'paused' || task.status === 'failed' || task.status === 'archived' || task.status === 'limited' || task.status === 'filtered'
   const proceed = task.sizeResult?.scope === 'output' ? '仍然保存成品' : '忽略大小限制并重试'
   const name = task.item.title
@@ -296,6 +301,7 @@ function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, onOutput
           {recording ? '录制中' : batchStopped ? '批次暂停' : waitingForDestination ? '等待保存位置' : waitingForSite ? '站点限流' :
             waitingForSiteRecovery ? '等待站点恢复' : retry ? '等待网络重试' : heldByQueue ? '队列已暂停' : planned ? '已计划' :
             waitingForSiteSlot ? '等待同站下载' : task.status === 'processing' ? processingLabel(task) :
+            transferring && part ? '下载' + part :
             task.batchMerge && task.status === 'failed' ? '合并失败' : label}
         </span>
         {recording && <button type="button" className="secondary-button finish-recording" aria-label={'结束并保存 ' + name}
@@ -376,11 +382,13 @@ function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, onOutput
       </div>}
       {transferring && !recording && (
         <div className="progress-group">
-          <div className="rail" role="progressbar" aria-label={name + '下载进度'} aria-valuenow={progress ?? undefined} data-indeterminate={progress === null}>
+          <div className="rail" role="progressbar" aria-label={name + (part ? ' · ' + part + '下载进度' : '下载进度')}
+            aria-valuenow={progress ?? undefined} data-indeterminate={progress === null}>
             <span style={progress !== null ? { width: progress + '%' } : undefined} />
           </div>
           <span className="progress-data">
             {[
+              track,
               progress === null ? null : Math.floor(progress) + '%',
               task.speed === null ? null : formatSpeed(task.speed),
               task.eta === null ? null : '剩 ' + formatDuration(task.eta),
