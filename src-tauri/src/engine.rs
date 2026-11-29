@@ -8,8 +8,8 @@ use crate::{
     model::{
         audio_preference::{Fallback as AudioFallback, UNAVAILABLE as AUDIO_LANGUAGE_UNAVAILABLE},
         iso_date_from_timestamp, valid_iso_date, video_picture, web_url, Analysis, DownloadOptions,
-        Format, MediaItem, Mode, QualityBasis, Settings, Subtitle, SubtitleSelection, Task,
-        MAX_SAFE_JSON_INTEGER, VIDEO_AND_AUDIO_UNAVAILABLE, VIDEO_CODEC_UNAVAILABLE,
+        DownloadStep, Format, MediaItem, Mode, QualityBasis, Settings, Subtitle, SubtitleSelection,
+        Task, MAX_SAFE_JSON_INTEGER, VIDEO_AND_AUDIO_UNAVAILABLE, VIDEO_CODEC_UNAVAILABLE,
     },
     original_media::{self, VIDEO_CONTAINER},
     playlist::{
@@ -44,6 +44,7 @@ mod douyin;
 pub(crate) mod extractor_catalog;
 mod hls_sections;
 mod simulation;
+mod transfer_progress;
 mod video_quality;
 pub(crate) mod wechat_channels;
 pub use hls_sections::Section as HlsSection;
@@ -242,8 +243,10 @@ pub enum Update {
         progress: Option<f64>,
         speed: Option<f64>,
         eta: Option<f64>,
+        step: Option<DownloadStep>,
     },
     Processing,
+    MergingTracks,
     Recording(f64),
 }
 
@@ -1607,12 +1610,11 @@ impl Tools {
             ]);
         }
         command.args([
+            "--print", transfer_progress::STREAMS_TEMPLATE, "--no-quiet", "--no-simulate",
             "--continue", "--no-overwrites",
             "--windows-filenames", "--newline", "--progress",
-            "--progress-template",
-            "download:QD_PROGRESS %(progress.{status,downloaded_bytes,total_bytes,total_bytes_estimate,speed,eta})j",
-            "--progress-template",
-            "postprocess:QD_PROCESS %(progress.status)s",
+            "--progress-template", transfer_progress::TRANSFER_TEMPLATE,
+            "--progress-template", transfer_progress::PROCESS_TEMPLATE,
             "--paths",
         ]);
         let mut home = OsString::from("home:");
@@ -1796,6 +1798,7 @@ impl Tools {
         let mut reported_removal_durations = Vec::new();
         let mut removal_rejected = false;
         let mut media_issues = Vec::new();
+        let mut transfer = transfer_progress::Reporter::default();
         loop {
             tokio::select! {
                 changed = cancelled.changed() => {
@@ -1841,18 +1844,11 @@ impl Tools {
                             parallel_http_status = Some(code);
                         }
                         youtube_throttled |= youtube && code == 429;
-                    } else if let Some(json) = line.strip_prefix("QD_PROGRESS ") {
-                        if let Ok(progress) = serde_json::from_str::<Value>(json) {
-                            if progress["status"] == "downloading" {
-                                let total = progress["total_bytes"].as_f64().or_else(|| progress["total_bytes_estimate"].as_f64());
-                                update(Update::Transfer {
-                                    progress: progress["downloaded_bytes"].as_f64().zip(total)
-                                        .filter(|(_, total)| *total > 0.0)
-                                        .map(|(bytes, total)| (100.0 * bytes / total).clamp(0.0, 100.0)),
-                                    speed: progress["speed"].as_f64(),
-                                    eta: progress["eta"].as_f64(),
-                                });
-                            }
+                    } else if let Some(report) = line.strip_prefix(transfer_progress::STREAMS_PREFIX) {
+                        transfer.select(report);
+                    } else if let Some(report) = line.strip_prefix(transfer_progress::TRANSFER_PREFIX) {
+                        if let Some(event) = transfer.transfer(report) {
+                            update(event);
                         }
                     } else if let Some(json) = line.strip_prefix(crate::file_times::REPORT_PREFIX) {
                         if use_publication_date && publication_metadata.is_none() {
@@ -1924,7 +1920,9 @@ impl Tools {
                         archive_hit = true;
                     } else if let Some(rejection) = size_limits.source_rejection(&line) {
                         size_result = Some(rejection);
-                    } else if line.starts_with("QD_PROCESS started") || crate::media_fixup::is_repair_line(&line) {
+                    } else if let Some(processor) = line.strip_prefix(transfer_progress::PROCESS_STARTED_PREFIX) {
+                        update(if processor == "Merger" { Update::MergingTracks } else { Update::Processing });
+                    } else if crate::media_fixup::is_repair_line(&line) {
                         update(Update::Processing);
                     } else if let Some(event) = DiagnosticEvent::from_component_line(&line) {
                         netrc_warning = netrc_warning.or_else(|| connection.netrc_parse_hint(&line));

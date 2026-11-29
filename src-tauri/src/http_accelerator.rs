@@ -296,6 +296,7 @@ pub(crate) fn progress(line: &str) -> Option<Update> {
         progress: (total > 0.0).then(|| (done * 100.0 / total).clamp(0.0, 100.0)),
         speed: (speed > 0.0).then_some(speed),
         eta: (total > done && speed > 0.0).then(|| ((total - done) / speed).ceil()),
+        step: None,
     })
 }
 

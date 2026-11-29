@@ -823,6 +823,30 @@ impl Status {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DownloadStepKind {
+    Video,
+    Audio,
+    Subtitle,
+    Track,
+    Merging,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadStep {
+    pub kind: DownloadStepKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track: Option<TrackPosition>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrackPosition {
+    pub index: usize,
+    pub total: usize,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Task {
@@ -850,6 +874,8 @@ pub struct Task {
     pub progress: Option<f64>,
     pub speed: Option<f64>,
     pub eta: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub download_step: Option<DownloadStep>,
     #[serde(default)]
     pub recording_seconds: Option<f64>,
     #[serde(default)]
