@@ -1,12 +1,24 @@
-import { useState } from 'react'
-import { api, message, type OutputSourceReview } from './api'
+import { useEffect, useRef, useState } from 'react'
+import { api, message, rateLimitedUntil, type OutputSourceReview, type SourceTrackDescription } from './api'
 import { CopyFeedback, useCopyText } from './CopyFeedback'
 import { trackDescription } from './plan-media'
 import { SavedComments } from './SavedComments'
+import { RetryTime, useRetryClock } from './RetryTime'
 import { Icon } from './ui'
 
-export function SourceOutputReview({ review, embedded = false }: { review: OutputSourceReview; embedded?: boolean }) {
+export type RestoreSourceTracks = (tracks: SourceTrackDescription[], signal: AbortSignal) => Promise<void>
+
+export function SourceOutputReview({ review, embedded = false, locked, onRestoreTracks }: {
+  review: OutputSourceReview; embedded?: boolean; locked?: boolean; onRestoreTracks?: RestoreSourceTracks
+}) {
   const { selection, copy } = useCopyText()
+  const [matching, setMatching] = useState(false)
+  const [matchError, setMatchError] = useState('')
+  const [matchRetryAt, setMatchRetryAt] = useState<number>()
+  const request = useRef<AbortController>(null)
+  const now = useRetryClock([matchRetryAt])
+  const waiting = matchRetryAt !== undefined && matchRetryAt > now
+  useEffect(() => () => request.current?.abort(), [])
   const title = review.kind === 'source' ? review.title : null
   const rows = review.kind === 'source' ? [
     { label: '作者', value: review.author },
@@ -18,7 +30,28 @@ export function SourceOutputReview({ review, embedded = false }: { review: Outpu
   const citation = [title, ...fields.map(row => row.label + ' ' + row.value)].filter(Boolean).join('\n')
   const description = review.kind === 'source' ? review.description : review.text
   const truncated = review.kind === 'source' ? review.descriptionTruncated : review.truncated
-  const tracks = review.kind === 'source' ? review.selectedTracks?.map(trackDescription) ?? [] : []
+  const recorded = review.kind === 'source' ? review.selectedTracks ?? [] : []
+  const tracks = recorded.map(trackDescription)
+
+  async function restoreTracks() {
+    if (!onRestoreTracks || request.current || locked || waiting) return
+    const controller = new AbortController()
+    request.current = controller
+    setMatching(true)
+    setMatchError('')
+    setMatchRetryAt(undefined)
+    try {
+      await onRestoreTracks(recorded, controller.signal)
+    } catch (failure) {
+      if (!controller.signal.aborted) {
+        setMatchError(message(failure))
+        setMatchRetryAt(rateLimitedUntil(failure))
+      }
+    } finally {
+      request.current = null
+      if (!controller.signal.aborted) setMatching(false)
+    }
+  }
 
   return <div className="source-review">
     {citation && <section className="source-credit" aria-label="来源引用">
@@ -44,17 +77,23 @@ export function SourceOutputReview({ review, embedded = false }: { review: Outpu
       <ol className="output-review-tracks saved-source-tracks" aria-label="来源记录中的选轨" role="list">
         {tracks.map((track, index) => <li key={index}><span>{track}</span></li>)}
       </ol>
-      <button className="secondary-button" type="button" onClick={() => void copy('选轨记录', tracks.join('\n'))}>
-        <Icon name="clipboard" tiny />复制选轨记录
-      </button>
+      <div className="saved-source-track-actions">
+        <button className="secondary-button" type="button" onClick={() => void copy('选轨记录', tracks.join('\n'))}>
+          <Icon name="clipboard" tiny />复制选轨记录
+        </button>
+        {onRestoreTracks && <button className="secondary-button" type="button" disabled={matching || waiting || locked}
+          onClick={() => void restoreTracks()}><Icon name="retry" tiny />{matching ? '正在核对当前轨道…' : '按原选轨另存'}</button>}
+      </div>
+      {matchError && <p className="dialog-error" role="alert">{matchError}</p>}
+      {waiting && <p className="field-hint" role="status"><RetryTime until={matchRetryAt} /></p>}
     </details>}
     {!citation && !description?.trim() && !tracks.length && <p className="detail-text">文件中没有可预览的来源资料。</p>}
     <CopyFeedback selection={selection} />
   </div>
 }
 
-export function EmbeddedSourceOutputReview({ taskId, name, locked, onBusyChange }: {
-  taskId: string; name: string; locked: boolean; onBusyChange: (busy: boolean) => void
+export function EmbeddedSourceOutputReview({ taskId, name, locked, onBusyChange, onRestoreTracks }: {
+  taskId: string; name: string; locked: boolean; onBusyChange: (busy: boolean) => void; onRestoreTracks?: RestoreSourceTracks
 }) {
   const [review, setReview] = useState<OutputSourceReview>()
   const [reading, setReading] = useState(false)
@@ -97,7 +136,7 @@ export function EmbeddedSourceOutputReview({ taskId, name, locked, onBusyChange 
     <summary><span><Icon name="link" tiny />内嵌来源资料</span><Icon name="chevron" tiny /></summary>
     {reading && <p className="detail-text" role="status">正在读取内嵌来源资料…</p>}
     {review && <>
-      <SourceOutputReview review={review} embedded />
+      <SourceOutputReview review={review} embedded locked={locked || saving} onRestoreTracks={onRestoreTracks} />
       <p className="field-hint">原始 JSON 可重新导入，可能包含来源站点返回的地址和请求信息。</p>
       <button className="secondary-button" type="button" disabled={locked || saving} onClick={() => void save()}>
         <Icon name="tray" tiny />{saving ? '正在另存…' : '另存原始 JSON…'}

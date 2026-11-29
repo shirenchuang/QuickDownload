@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { open } from '@tauri-apps/plugin-dialog'
 import { api, mediaIdentity, message } from './api'
 import { fileTimeChoices, mediaFixupModes } from './advanced'
-import type { DownloadOptions, EnqueuePreferences, EnqueuePreview, MediaItem, PlanExportFormat, PlanReviewRow, SimulatedPlanRow, SimulatedProcessingStep } from './api'
+import type { DownloadOptions, EnqueuePreferences, EnqueuePreview, MediaItem, PlanExportFormat, PlanReviewRow, SimulatedPlanRow, SimulatedProcessingStep, SourceTrackDescription } from './api'
 import { clipRanges } from './clips'
 import { retryDelayLabel } from './connection'
 import { formatClipTime } from './MediaDetails'
@@ -138,7 +138,7 @@ function PlannedFiles({ row }: { row: SimulatedPlanRow }) {
   </div>
 }
 
-export default function DownloadPreview({ draft, context, onClose, onConfirm, onItemsChange, onPreferencesChange, onAdjustAudio, onOpenLibraryTask, restored, saveCopy }: {
+export default function DownloadPreview({ draft, context, onClose, onConfirm, onItemsChange, onPreferencesChange, onAdjustAudio, onOpenLibraryTask, restored, saveCopy, sourceRestore }: {
   draft: EnqueueDraft
   context: Pick<DownloadEditorContext, 'defaultDestination' | 'libraryTasks' | 'transcription' | 'onTranscriptionInstalled'>
   onClose: () => void
@@ -148,6 +148,7 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
   onAdjustAudio: (excluded?: ReadonlySet<string>) => void
   onOpenLibraryTask?: (id: string) => void
   saveCopy?: true
+  sourceRestore?: { tracks?: SourceTrackDescription[]; onEdit: () => void }
   restored?: {
     filename: string
     transcription?: TranscriptionSettingsValue
@@ -575,6 +576,19 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
         })}
       </ul>}
     </div>
+    {sourceRestore && <section className="download-plan-restored" aria-label="原选轨核对">
+      {sourceRestore.tracks?.length ? <>
+        <p className="detail-text">已匹配的原选轨{sourceRestore.tracks.every(track => track.kind === 'video') && ' · 仅画面，无声'}</p>
+        <ul className="output-review-tracks saved-source-tracks" aria-label="已匹配的原选轨" role="list">
+          {sourceRestore.tracks.map(track => <li key={track.id}><span>{trackDescription(track)}</span></li>)}
+        </ul>
+      </> : null}
+      <div className="download-plan-tools">
+        <button type="button" className="secondary-button" disabled={!canReorder} onClick={sourceRestore.onEdit}>
+          <Icon name="settings" tiny />调整下载选项
+        </button>
+      </div>
+    </section>}
     {restored && <div className="download-plan-restored">
       <p className="detail-text" title={restored.filename}>已打开 {restored.filename}</p>
       <div className="download-plan-tools">
