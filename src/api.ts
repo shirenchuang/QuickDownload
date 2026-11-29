@@ -232,6 +232,7 @@ export type Task = {
   publicationTime?: { modifiedAt: number | null; issue?: 'unavailable' | 'couldNotSet' }
   mediaIssues?: ('aspectRatio' | 'dashAudio' | 'hlsContainer' | 'duplicateMoov' | 'timestamps' | 'duration')[]
   missingAttachments?: MissingAttachment[]
+  attachmentRecoverySources?: string[]
   skippedFragments?: boolean
   videoAudio?: Record<string, { tracks: number }>
   mediaFiles?: string[]
@@ -818,6 +819,8 @@ export const api = {
     invoke<{ active: string | null; parked: ParkedDownloadDraft[] }>('switch_download_draft', { target, current }),
   enqueue: (items: MediaItem[], options: DownloadOptions, preferences?: EnqueuePreferences & { allowDuplicate?: true }) =>
     invoke<EnqueueResult>('enqueue', { items, options, ...preferences }),
+  enqueueAttachmentRecovery: (sourceId: string, item: MediaItem, options: DownloadOptions) =>
+    invoke<EnqueueResult>('enqueue_attachment_recovery', { sourceId, item, options }),
   previewEnqueue: (items: MediaItem[], options: DownloadOptions, preferences: EnqueuePreferences & { allowDuplicate?: true }) =>
     invoke<EnqueuePreview>('preview_enqueue', { items, options, ...preferences }),
   checkLibraryMatches: (items: MediaItem[], kind: LibraryMediaKind) =>

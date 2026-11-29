@@ -988,6 +988,8 @@ pub struct Task {
     pub media_issues: Vec<crate::media_fixup::Issue>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) missing_attachments: Vec<MissingAttachment>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) attachment_recovery_sources: Vec<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub skipped_fragments: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

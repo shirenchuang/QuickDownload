@@ -4,7 +4,7 @@ import type { PlaybackCompatibility, Task } from './api'
 import { PlaybackCompatibilityDialog } from './ConvertHistoryVideo'
 import { displaySchedule } from './SchedulePicker'
 import { TaskPages } from './TaskPages'
-import { taskDownloadSpec, taskStatuses } from './task-download-summary'
+import { missingAttachmentNotice, taskDownloadSpec, taskStatuses } from './task-download-summary'
 import { otherDownloads } from './task-origin'
 import { Icon, Modal } from './ui'
 import './task-outputs.css'
@@ -15,13 +15,28 @@ export function TaskDownloadVersions({ task, tasks, disabled, onOpen }: {
   disabled?: boolean
   onOpen: (id: string) => void
 }) {
-  const versions = useMemo(() => otherDownloads(task, tasks), [task, tasks])
+  const { sources, recoveries, versions } = useMemo(() => {
+    const sources = tasks.filter(candidate => task.attachmentRecoverySources?.includes(candidate.id))
+    const recoveries = tasks.filter(candidate => candidate.attachmentRecoverySources?.includes(task.id)).reverse()
+    const linked = new Set([...sources, ...recoveries].map(candidate => candidate.id))
+    const versions = otherDownloads(task, tasks).filter(candidate => !linked.has(candidate.id))
+    return { sources, recoveries, versions }
+  }, [task, tasks])
   const [open, setOpen] = useState(false)
-  if (!versions.length) return null
-  return <details className="task-download-versions" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>同一作品的其他下载 <span>{versions.length}</span></summary>
-    {open && <TaskDownloadVersionList versions={versions} disabled={disabled} onOpen={onOpen} />}
-  </details>
+  return <>
+    {!!recoveries.length && <section className="task-download-versions task-recovery-versions">
+      <h3>补下载记录</h3>
+      <TaskDownloadVersionList versions={recoveries} label="补下载记录" disabled={disabled} onOpen={onOpen} />
+    </section>}
+    {!!sources.length && <section className="task-download-versions task-recovery-versions">
+      <h3>原下载任务</h3>
+      <TaskDownloadVersionList versions={sources} label="原下载任务" disabled={disabled} onOpen={onOpen} />
+    </section>}
+    {!!versions.length && <details className="task-download-versions" onToggle={event => setOpen(event.currentTarget.open)}>
+      <summary>同一作品的其他下载 <span>{versions.length}</span></summary>
+      {open && <TaskDownloadVersionList versions={versions} disabled={disabled} onOpen={onOpen} />}
+    </details>}
+  </>
 }
 
 export function SavedDownloadVersionsDialog({ title, versions, onOpen, onClose }: {
@@ -81,6 +96,8 @@ function TaskDownloadVersionList({ versions, label = '其他下载', disabled, o
           <div className="output-file-info">
             <strong>{spec}</strong>
             <small>{taskStatuses[version.status].label}{time && ' · ' + time}</small>
+            {saved && !!version.missingAttachments?.length &&
+              <small className="task-media-warning">{missingAttachmentNotice(version.missingAttachments)}</small>}
             {path && <small className="task-download-version-path" title={path} dir="auto">{path}</small>}
           </div>
           <div className="output-file-actions">

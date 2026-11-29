@@ -374,6 +374,7 @@ mod tests {
             publication_time: None,
             media_issues: Vec::new(),
             missing_attachments: Vec::new(),
+            attachment_recovery_sources: Vec::new(),
             skipped_fragments: false,
             video_audio: Default::default(),
             ignore_archive: false,

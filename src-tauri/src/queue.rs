@@ -36,6 +36,7 @@ use uuid::Uuid;
 
 const MAX_SCHEDULED_AT: u64 = 253_402_300_799;
 
+mod attachment_recovery;
 mod automatic_transcription;
 mod batch_merge;
 #[cfg(test)]
@@ -3275,6 +3276,7 @@ fn new_retry_task(
     reserved: &mut Reservations,
 ) -> Result<Task, String> {
     // The new ID keeps an edited recipe isolated from the previous attempt's partial output.
+    let same_source = attachment_recovery::same_source(&original.item, &planned.item);
     let mut task = new_task(planned.item, options, planned.destination, reserved)?;
     task.require_existing_destination = original.require_existing_destination && using_destination;
     task.scheduled_at = scheduled_at;
@@ -3282,6 +3284,10 @@ fn new_retry_task(
     task.batch_id.clone_from(&original.batch_id);
     task.subscription_origins
         .clone_from(&original.subscription_origins);
+    if same_source {
+        task.attachment_recovery_sources
+            .clone_from(&original.attachment_recovery_sources);
+    }
     Ok(task)
 }
 
@@ -3532,6 +3538,7 @@ fn new_task(
         publication_time: None,
         media_issues: Vec::new(),
         missing_attachments: Vec::new(),
+        attachment_recovery_sources: Vec::new(),
         skipped_fragments: false,
         video_audio: BTreeMap::new(),
         ignore_archive: false,
@@ -5118,6 +5125,79 @@ mod tests {
         fs::remove_file(dirs[0].join("第 2 段.mp4")).unwrap();
         assert!(playlist::export(&queue, &selections, &outside, false, &signal).is_err());
         assert!(!outside.exists());
+    }
+
+    #[test]
+    fn attachment_recovery_tracks_the_original_playlist_task_and_rejects_changed_media() {
+        let work = tempfile::tempdir().unwrap();
+        let queue = paused_queue(work.path());
+        fs::create_dir_all(queue.settings().destination).unwrap();
+        let mut flat = media(1);
+        flat.playlist_index = Some(4);
+        let mut known = flat.clone();
+        known.playlist_index = Some(6);
+        known.media_id = Some("original".into());
+        queue
+            .enqueue(vec![flat.clone(), known.clone()], options(Mode::Video))
+            .unwrap();
+        let sources = {
+            let mut runtime = queue.state.lock().unwrap();
+            let mut next = runtime.snapshot.clone();
+            let sources = next.tasks.iter_mut()
+                .map(|task| {
+                    task.status = Status::Done;
+                    task.missing_attachments = vec![crate::model::MissingAttachment::Cover];
+                    task.id.clone()
+                })
+                .collect::<Vec<_>>();
+            runtime.commit(next).unwrap();
+            sources
+        };
+        let recipe = DownloadOptions {
+            mode: Mode::Pack,
+            pack_video: false,
+            pack_cover: true,
+            pack_subtitles: false,
+            pack_description: false,
+            ..Default::default()
+        };
+        let mut changed = known;
+        changed.media_id = Some("different-work".into());
+        let error = queue
+            .enqueue_attachment_recovery(&sources[1], changed, recipe.clone())
+            .unwrap_err();
+        assert!(error.contains("另一条作品"));
+
+        queue.enqueue(vec![flat.clone()], recipe.clone()).unwrap();
+        let mut refreshed = flat;
+        refreshed.media_id = Some("newly-observed-id".into());
+        let recovery_id = queue
+            .enqueue_attachment_recovery(&sources[0], refreshed.clone(), recipe.clone())
+            .unwrap()
+            .task_id
+            .unwrap();
+        let duplicate = queue
+            .enqueue_attachment_recovery(&sources[0], refreshed.clone(), recipe.clone())
+            .unwrap();
+        assert_eq!(duplicate.skipped[0].existing_task_id, recovery_id);
+        let snapshot = queue.snapshot();
+        assert_eq!(snapshot.tasks.len(), 4);
+        assert!(snapshot.tasks[2].attachment_recovery_sources.is_empty());
+        assert_eq!(snapshot.tasks[3].attachment_recovery_sources, [sources[0].clone()]);
+        let mut runtime = queue.state.lock().unwrap();
+        let mut next = runtime.snapshot.clone();
+        next.tasks[3].status = Status::Failed;
+        runtime.commit(next).unwrap();
+        drop(runtime);
+        let edited = DownloadOptions { pack_description: true, ..recipe };
+        let updated = queue
+            .retry_edited_task(
+                &recovery_id, RetryMedia::Refreshed(refreshed), edited, None, false, None,
+            )
+            .unwrap();
+        let snapshot = queue.snapshot();
+        assert_eq!(snapshot.tasks[3].id, updated);
+        assert_eq!(snapshot.tasks[3].attachment_recovery_sources, [sources[0].clone()]);
     }
 
     #[test]

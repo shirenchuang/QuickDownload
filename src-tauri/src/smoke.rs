@@ -7118,7 +7118,8 @@ fn recovers_download_attachments_without_refetching_the_video() {
             transcription: Default::default(),
             folder_by: Default::default(),
         };
-        let queue = Queue::open(&work.path().join("queue.sqlite3"), settings, tools.clone()).unwrap();
+        let database = work.path().join("queue.sqlite3");
+        let queue = Queue::open(&database, settings.clone(), tools.clone()).unwrap();
         queue.set_archive_skipping(true).unwrap();
         let mut original_options = options(Mode::Video);
         original_options.include_subtitles = true;
@@ -7159,13 +7160,17 @@ fn recovers_download_attachments_without_refetching_the_video() {
         attachments.pack_cover = true;
         attachments.pack_description = true;
         attachments.subtitle_language = Some("en".into());
-        queue
-            .enqueue_to(current, attachments, &destination, false)
+        let recovered_id = queue
+            .enqueue_attachment_recovery(&original.id, current[0].clone(), attachments.clone())
+            .unwrap()
+            .task_id
             .unwrap();
         let results = wait_for_finished(&queue).await;
         assert_eq!(results.len(), 2);
         let recovered = &results[1];
+        assert_eq!(recovered.id, recovered_id);
         assert_eq!(recovered.status, Status::Done, "{:?}", recovered.error);
+        assert_eq!(recovered.attachment_recovery_sources, [original.id.clone()]);
         assert!(
             recovered.missing_attachments.is_empty(),
             "{:?}",
@@ -7185,6 +7190,21 @@ fn recovers_download_attachments_without_refetching_the_video() {
             before["attachment-repair"]["attempts"]
         );
         assert_eq!(queue.archive_info().unwrap().count, 1);
+        drop(queue);
+        let reopened = Queue::open(&database, settings, tools).unwrap();
+        let history = reopened.snapshot();
+        let recovered = &history.tasks[1];
+        assert_eq!(recovered.attachment_recovery_sources, [original.id.clone()]);
+        assert_eq!(reopened.output_path(&recovered.id).unwrap(), recovered_folder);
+        let repeated = reopened
+            .enqueue_attachment_recovery(&original.id, current[0].clone(), attachments)
+            .unwrap();
+        assert_eq!(repeated.added, 0);
+        assert_eq!(
+            serde_json::to_value(repeated).unwrap()["skipped"][0]["existingTaskId"],
+            recovered_id
+        );
+        assert_eq!(reopened.snapshot().tasks.len(), 2);
     });
 }
 

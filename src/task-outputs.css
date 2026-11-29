@@ -74,6 +74,7 @@
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
+.task-recovery-versions > h3 { margin: 0 0 5px; font-size: 12px; font-weight: 650; }
 .task-download-version-list {
   display: grid;
   gap: 4px;
