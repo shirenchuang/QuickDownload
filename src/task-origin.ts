@@ -27,22 +27,53 @@ function extractorIdentity(item: MediaItem) {
   return key.slice(separator + 1) === item.mediaId?.trim() ? key : undefined
 }
 
+function hasDownloadRecord(task: Task) {
+  return !task.batchMerge && task.status !== 'archived' && task.status !== 'filtered'
+}
+
 export function otherDownloads(task: Task, tasks: Task[]) {
   if (task.batchMerge) return []
   const key = mediaIdentity(task.item)
   const extractor = extractorIdentity(task.item)
   const id = task.item.mediaId
-  return tasks.filter(candidate => {
-    if (candidate.id === task.id || candidate.batchMerge || candidate.status === 'archived' || candidate.status === 'filtered') return false
+  const candidates = tasks.filter(candidate => candidate.id !== task.id && hasDownloadRecord(candidate))
+    .map(candidate => ({ candidate, sameLink: mediaIdentity(candidate.item) === key }))
+  const linkIds = new Set(id ? [id] : [])
+  for (const { candidate, sameLink } of candidates) {
+    if (sameLink && candidate.item.mediaId) linkIds.add(candidate.item.mediaId)
+  }
+  return candidates.filter(({ candidate, sameLink }) => {
     const other = candidate.item
     if (extractor && extractorIdentity(other) === extractor) return true
-    if (mediaIdentity(other) !== key) return false
-    if (task.item.playlistIndex != null) return Boolean(id && id === other.mediaId)
-    return !id || !other.mediaId || other.mediaId === id
-  }).reverse().sort((left, right) => {
+    if (!sameLink) return false
+    if (id && other.mediaId) return id === other.mediaId
+    return task.item.playlistIndex == null && linkIds.size <= 1
+  }).map(({ candidate }) => candidate).reverse().sort((left, right) => {
     if (left.status === 'done' && right.status === 'done') {
       return (right.completedAt ?? 0) - (left.completedAt ?? 0)
     }
     return Number(right.status === 'done') - Number(left.status === 'done')
   })
+}
+
+function downloadSourceKeys(item: MediaItem) {
+  const keys = ['link:' + mediaIdentity(item)]
+  const extractor = extractorIdentity(item)
+  if (extractor) keys.push('media:' + extractor)
+  return keys
+}
+
+export function indexCompletedDownloads(tasks: Task[]) {
+  const sources = new Map<string, Task[]>()
+  for (const task of tasks) {
+    if (!hasDownloadRecord(task)) continue
+    for (const key of downloadSourceKeys(task.item)) {
+      const bucket = sources.get(key)
+      if (bucket) bucket.push(task)
+      else sources.set(key, [task])
+    }
+  }
+  return (task: Task) => otherDownloads(task, [...new Set(
+    downloadSourceKeys(task.item).flatMap(key => sources.get(key) ?? []),
+  )]).filter(candidate => candidate.status === 'done')
 }

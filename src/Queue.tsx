@@ -8,7 +8,7 @@ import { HistoryExport } from './HistoryExport'
 import { displaySchedule, EditSchedule } from './SchedulePicker'
 import { TaskOutputs } from './TaskOutputs'
 import type { DownloadHistoryContext } from './TaskOutputs'
-import { TaskDownloadVersions } from './TaskDownloadVersions'
+import { TaskDownloadVersionList, TaskDownloadVersions } from './TaskDownloadVersions'
 import { taskDownloadSpec, taskStatuses } from './task-download-summary'
 import { PlaybackCompatibilityDialog } from './ConvertHistoryVideo'
 import { RelinkOutputs } from './RelinkOutputs'
@@ -17,7 +17,7 @@ import { automaticTranscriptionLabel, hardCaptionProgressLabel, isTranscribableT
 import type { TranscriptionSettingsValue } from './transcription'
 import { clipRanges } from './clips'
 import { ActionMenu, formatDuration, formatSpeed, Icon, MediaThumbnail, Modal, Platform } from './ui'
-import { belongsToSubscription, canMoveTask, canRestartTask, needsTaskAttention } from './task-origin'
+import { belongsToSubscription, canMoveTask, canRestartTask, indexCompletedDownloads, needsTaskAttention } from './task-origin'
 import { isLiveCandidate } from './live-recording'
 import type { DownloadPreset } from './Presets'
 
@@ -176,11 +176,12 @@ function canConfigureQueuedTranscription(task: Task) {
 const networkRetryLabels = { connection: '连接中断', timeout: '连接超时', serviceUnavailable: '服务暂不可用' }
 const downloadParts = { video: '画面', audio: '声音', subtitle: '字幕', track: '分轨' }
 
-export function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, onOutputs, onPlay, onTranscribe, onMove, onChangePreset, onConfigureTranscription, opening, playDisabled, planned, canPrioritize, onEditSchedule, limitedUntil, retry, batchStopped, queuePaused, pendingMergeInputs = 0, selection, transcriptionStatus, onTranscriptionProgress, onVersions }:
+export function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, onOutputs, onPlay, onTranscribe, onMove, onChangePreset, onConfigureTranscription, opening, playDisabled, planned, canPrioritize, onEditSchedule, limitedUntil, retry, batchStopped, queuePaused, pendingMergeInputs = 0, selection, transcriptionStatus, onTranscriptionProgress, onVersions, onSavedVersions }:
   Omit<Props, 'tasks' | 'busy'> & {
     task: Task; busy: boolean; planned?: boolean; canPrioritize?: boolean; onEditSchedule?: () => void;
     onOutputs?: () => void; onPlay?: () => void; onTranscribe?: () => void; opening?: boolean; playDisabled?: boolean; pendingMergeInputs?: number
     transcriptionStatus?: string; onTranscriptionProgress?: () => void; onVersions?: () => void
+    onSavedVersions?: () => void
     onMove?: () => void; onChangePreset?: () => void; onConfigureTranscription?: () => void
     limitedUntil?: number; selection?: { checked: boolean; onChange: (checked: boolean) => void }
     retry?: Task['networkRetry']
@@ -246,6 +247,10 @@ export function TaskCard({ task, busy, onAction, onError, onRestart, onReveal, o
             aria-label={transcriptionStatus + ' ' + name} onClick={onTranscriptionProgress}>{transcriptionStatus}</button>}
           {onVersions && <button type="button" className="media-link-button task-transcription-link"
             aria-label={'转写版本 ' + name} onClick={onVersions}>转写版本</button>}
+          {onSavedVersions && <button type="button" className="media-link-button task-saved-versions-link"
+            aria-haspopup="dialog" aria-label={'查看已下载版本 ' + name} onClick={onSavedVersions}>
+            已下载版本
+          </button>}
         </div>
       </div>
       <div className="task-actions">
@@ -467,7 +472,10 @@ export function Queue({ filter, onFilter, query, onQuery, searchRef, onReschedul
   const [guidedIds, setGuidedIds] = useState<string[]>()
   const [presetTasks, setPresetTasks] = useState<Task[]>()
   const [transcriptionTasks, setTranscriptionTasks] = useState<Task[]>()
+  const [savedSourceId, setSavedSourceId] = useState<string>()
   const queued = useMemo(() => props.tasks.filter(task => task.status !== 'done'), [props.tasks])
+  const lookupCompleted = useMemo(() => indexCompletedDownloads(downloadHistory?.tasks ?? []), [downloadHistory?.tasks])
+  const savedSource = savedSourceId ? props.tasks.find(task => task.id === savedSourceId) : undefined
   const now = useQueueClock(queued)
   const scopedQueue = queued.filter(task => belongsToSubscription(task, subscriptionId))
   const batchWaiting = new Map<string, number>()
@@ -574,6 +582,7 @@ export function Queue({ filter, onFilter, query, onQuery, searchRef, onReschedul
 
   function renderQueuedTask(task: Task, inLibrary = false) {
     const taskSelection = inLibrary ? null : selection
+    const saved = inLibrary ? [] : lookupCompleted(task)
     const stopped = batchStopped(task)
     const planned = task.status === 'waiting' && task.scheduledAt != null && task.scheduledAt > now && !stopped
     const configureTranscription = !taskSelection && transcriptionAvailable && canConfigureQueuedTranscription(task)
@@ -593,6 +602,10 @@ export function Queue({ filter, onFilter, query, onQuery, searchRef, onReschedul
       } : undefined}
       onChangePreset={!taskSelection && canChangePreset(task) ? () => setPresetTasks([task]) : undefined}
       onConfigureTranscription={configureTranscription}
+      onSavedVersions={saved.length ? () => {
+        if (saved.length === 1) downloadHistory?.onOpenTask(saved[0].id)
+        else setSavedSourceId(task.id)
+      } : undefined}
       transcriptionStatus={automaticTranscriptionLabel(task)} onTranscriptionProgress={() => completion.showAutomatic(task.id)}
       selection={taskSelection && selectableIds.has(task.id)
         ? { checked: taskSelection.has(task.id), onChange: checked => changeSelection(task.id, checked) } : undefined} />
@@ -683,6 +696,11 @@ export function Queue({ filter, onFilter, query, onQuery, searchRef, onReschedul
       empty={query.trim() ? '没有符合搜索条件的任务。' : filter === 'recovery' ? '当前范围没有等待恢复的任务。' : filter === 'all' ? scopedBatch ? '这批任务已处理完毕。' :
         subscriptionId ? '此订阅暂无排队任务。' : <TaskEmpty view="queue" intakeActive={intakeActive} /> : '这个筛选下没有任务。'}
       renderTask={task => renderQueuedTask(task)} />}
+    {savedSourceId && <Modal title="已下载版本" className="task-output-dialog" onClose={() => setSavedSourceId(undefined)}>
+      {savedSource && <p className="detail-name">{savedSource.item.title}</p>}
+      <TaskDownloadVersionList versions={savedSource ? lookupCompleted(savedSource) : []} label="已下载版本"
+        onOpen={id => { setSavedSourceId(undefined); downloadHistory?.onOpenTask(id) }} />
+    </Modal>}
     {libraryTaskId && <LibraryTaskDialog task={matchedTask} transcription={transcription}
       onTranscriptionConfigured={onTranscriptionConfigured} onClose={onCloseLibraryTask} downloadHistory={downloadHistory}>
         {matchedTask && matchedTask.status !== 'done' && <div className="task-list" data-populated="true">
