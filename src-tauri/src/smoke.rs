@@ -551,7 +551,6 @@ fn fresh_retry_downloads_every_byte_after_a_corrupted_partial() {
             concurrency: 1,
             connection: Connection {
                 direct: true,
-                speed_limit_kib: Some(100),
                 ..Default::default()
             },
             folder_by: Default::default(),
@@ -566,42 +565,22 @@ fn fresh_retry_downloads_every_byte_after_a_corrupted_partial() {
             .await
             .unwrap()
             .items;
+        let recipe = options(Mode::Video);
+        let plan = tools
+            .simulate_download_plan(item.clone(), recipe.clone(), settings.connection.clone(), None)
+            .await
+            .unwrap();
+        let plan = serde_json::to_value(plan).unwrap();
+        let name = plan["rows"][0]["files"][0]["name"].as_str().unwrap();
         let database = temp.path().join("queue.sqlite3");
         let queue = Queue::open(&database, settings, tools).unwrap();
-        queue.enqueue(item, options(Mode::Video)).unwrap();
+        queue.set_paused(true).unwrap();
+        queue.enqueue(item, recipe).unwrap();
         let task = queue.snapshot().tasks.remove(0);
         let old_stage = staging_dir(&task);
-        let part = tokio::time::timeout(Duration::from_secs(40), async {
-            loop {
-                if let Some(part) = fs::read_dir(&old_stage)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Result::ok)
-                    .find(|entry| {
-                        entry
-                            .path()
-                            .extension()
-                            .is_some_and(|extension| extension == "part")
-                            && entry.metadata().is_ok_and(|data| data.len() > 65536)
-                    })
-                {
-                    break part.path();
-                }
-                tokio::time::sleep(Duration::from_millis(40)).await;
-            }
-        })
-        .await
-        .unwrap();
         queue.action(&task.id, "pause").unwrap();
-        tokio::time::timeout(Duration::from_secs(10), async {
-            while queue.has_workers() {
-                tokio::time::sleep(Duration::from_millis(40)).await;
-            }
-        })
-        .await
-        .unwrap();
-        let corrupt_size = part.metadata().unwrap().len() as usize;
-        fs::write(&part, vec![0; corrupt_size]).unwrap();
+        fs::create_dir_all(&old_stage).unwrap();
+        fs::write(old_stage.join(format!("{name}.part")), vec![0; 96 * 1024]).unwrap();
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
         let stats = || async {
             let raw = client
@@ -616,10 +595,7 @@ fn fresh_retry_downloads_every_byte_after_a_corrupted_partial() {
                 .unwrap();
             serde_json::from_str::<serde_json::Value>(&raw).unwrap()
         };
-        let prior_count = stats().await["chunked"]["ranges"].as_array().unwrap().len();
-        let mut settings = queue.settings();
-        settings.connection.speed_limit_kib = None;
-        queue.save_settings(settings).unwrap();
+        let prior_count = stats().await["chunked"]["ranges"].as_array().map_or(0, Vec::len);
         let result = queue
             .apply_selection(
                 &[task.id.clone(), "removed".into()],
@@ -628,6 +604,7 @@ fn fresh_retry_downloads_every_byte_after_a_corrupted_partial() {
             .unwrap();
         let result = serde_json::to_value(result).unwrap();
         assert_eq!(result, serde_json::json!({"applied": 1, "skipped": 1}));
+        queue.set_paused(false).unwrap();
         let completed = wait_for_finished(&queue).await.remove(0);
         assert_eq!(completed.id, task.id);
         assert_eq!(completed.status, Status::Done, "{:?}", completed.error);
