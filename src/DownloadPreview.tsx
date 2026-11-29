@@ -38,6 +38,7 @@ import './download-preview.css'
 export type EnqueueDraft = { items: MediaItem[]; options: DownloadOptions; preferences: EnqueuePreferences; orderLabel?: string }
 type ExportChoice = PlanExportFormat | 'review'
 type EnqueuePreviewRow = EnqueuePreview['rows'][number]
+type RemovedPlanItem = { item: MediaItem; index: number; report: PlanReviewRow }
 const maxExportItems = 1000
 // Keep each frontend request within the native simulation limit.
 const simulationPageSize = 12
@@ -146,12 +147,12 @@ function PlannedFiles({ row }: { row: SimulatedPlanRow }) {
   </div>
 }
 
-export default function DownloadPreview({ draft, context, onClose, onConfirm, onReorder, onPreferencesChange, onAdjustAudio, onOpenLibraryTask, restored, saveCopy }: {
+export default function DownloadPreview({ draft, context, onClose, onConfirm, onItemsChange, onPreferencesChange, onAdjustAudio, onOpenLibraryTask, restored, saveCopy }: {
   draft: EnqueueDraft
   context: Pick<DownloadEditorContext, 'defaultDestination' | 'libraryTasks' | 'transcription' | 'onTranscriptionInstalled'>
   onClose: () => void
   onConfirm: (allowDuplicate?: true, excluded?: ReadonlySet<string>) => Promise<boolean>
-  onReorder: (items: MediaItem[]) => void
+  onItemsChange: (items: MediaItem[], change: 'order' | 'selection') => void
   onPreferencesChange: (preferences: EnqueuePreferences) => void
   onAdjustAudio: (excluded?: ReadonlySet<string>) => void
   onOpenLibraryTask?: (id: string) => void
@@ -170,6 +171,7 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
   const [simulatedRows, setSimulatedRows] = useState(() => new Map<string, SimulatedPlanRow>())
   const [omitFiltered, setOmitFiltered] = useState(false)
   const [omitSilent, setOmitSilent] = useState(false)
+  const [removedItems, setRemovedItems] = useState<RemovedPlanItem[]>([])
   const [simulationRun, setSimulationRun] = useState<{ continuous: boolean; stopping: boolean; singleKey?: string }>()
   const activeSimulation = useRef<AbortController | null>(null)
   const [simulationError, setSimulationError] = useState('')
@@ -215,12 +217,15 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
 
   const positions = new Map(draft.items.map((item, index) => [mediaIdentity(item), index]))
   const savedSource = savedSourceKey ? draft.items[positions.get(savedSourceKey) ?? -1] : undefined
-  const rows = plan?.rows ? (loading ? plan.rows.slice().sort((left, right) =>
+  const rows = plan?.rows ? (loading ? plan.rows.filter(row => positions.has(row.key)).sort((left, right) =>
     (positions.get(left.key) ?? Infinity) - (positions.get(right.key) ?? Infinity)) : plan.rows) : []
   const busy = committing || exporting !== undefined || pickingFolder
   const canReorder = !loading && !busy && !simulationRun
   const mergeRequested = Boolean(draft.preferences.batchMerge || plan?.batchMerge)
   const merge = plan?.batchMerge
+  const allowsRemoval = rows.length > (mergeRequested ? 2 : 1)
+  const lastRemoved = removedItems.at(-1)
+  const reportCount = rows.length + removedItems.length
   const ready = rows.filter(row => !row.duplicate).length
   const duplicates = rows.length - ready
   const duplicateOnly = !mergeRequested && ready === 0 && duplicates > 0
@@ -276,6 +281,7 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
   const filteredKeys = new Set(checkedRows.filter(row => row.filtered).map(row => row.key))
   const excludedNoAudio = new Set(omitSilent && canOmitSilent ? silentRows.map(row => row.key) : [])
   const excluded = new Set([...excludedNoAudio, ...(omitFiltered && !mergeRequested ? filteredKeys : [])])
+  const editorExclusions = new Set([...excluded, ...removedItems.map(removed => mediaIdentity(removed.item))])
   const exportItems = excluded.size ? draft.items.filter(item => !excluded.has(mediaIdentity(item))) : draft.items
   const toEnqueue = (duplicateOnly ? duplicates : ready) - excluded.size
   const stopOnFiltered = draft.preferences.batchStopOnFiltered === true && toEnqueue > 1
@@ -333,10 +339,33 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
     const items = draft.items.slice()
     items[from] = draft.items[to]
     items[to] = draft.items[from]
+    updateItems(items, 'order')
+  }
+
+  function updateItems(items: MediaItem[], change: 'order' | 'selection') {
     setLoading(true)
     setError('')
     setExportNotice('')
-    onReorder(items)
+    onItemsChange(items, change)
+  }
+
+  function removeItem(row: EnqueuePreviewRow, rowIndex: number) {
+    if (!canReorder || !allowsRemoval) return
+    const index = positions.get(row.key)
+    if (index === undefined) return
+    const items = draft.items.slice()
+    const [item] = items.splice(index, 1)
+    const report: PlanReviewRow = { ...reviewRow(row, rowIndex), action: 'excludedManually' }
+    setRemovedItems(previous => [...previous, { item, index, report }])
+    updateItems(items, 'selection')
+  }
+
+  function restoreItem() {
+    if (!canReorder || !lastRemoved) return
+    const items = draft.items.slice()
+    items.splice(lastRemoved.index, 0, lastRemoved.item)
+    setRemovedItems(previous => previous.slice(0, -1))
+    updateItems(items, 'selection')
   }
 
   async function simulate(requested: MediaItem[], continuous = false, restart = false) {
@@ -458,7 +487,7 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
     setExportNotice('')
     setExportError('')
     try {
-      const count = format === 'review' ? await api.exportDownloadPlanReview(rows.map(reviewRow), includesMedia) :
+      const count = format === 'review' ? await api.exportDownloadPlanReview(reportRows(), includesMedia) :
         await api.exportDownloadPlan(exportItems, draft.options, draft.preferences, format)
       if (count !== null) setExportNotice(format === 'review' ? `已导出 ${count} 项核对结果。` :
         format === 'json' ? `已保存 ${count} 项。可在「任务文件」打开。` : `已导出 ${count} 项选集。`)
@@ -467,6 +496,12 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
     } finally {
       setExporting(undefined)
     }
+  }
+
+  function reportRows() {
+    const report = rows.map(reviewRow)
+    for (const removed of removedItems.slice().reverse()) report.splice(removed.index, 0, removed.report)
+    return report
   }
 
   async function confirm() {
@@ -516,7 +551,7 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
     {restored && <div className="download-plan-restored">
       <p className="detail-text" title={restored.filename}>已打开 {restored.filename}</p>
       <div className="download-plan-tools">
-        <button type="button" className="secondary-button" disabled={!canReorder} onClick={() => restored.onEdit(excluded)}>
+        <button type="button" className="secondary-button" disabled={!canReorder} onClick={() => restored.onEdit(editorExclusions)}>
           <Icon name="settings" tiny />编辑下载选项
         </button>
         <button type="button" className="secondary-button" disabled={!canReorder}
@@ -589,6 +624,10 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
         mediaTags && <span className="download-plan-tags">写入标签 · {mediaTagSummary(mediaTags)}</span>}
     </div>
     {loading && <p className="detail-text" role="status">正在核对队列和保存位置…</p>}
+    {lastRemoved && <div className="download-plan-tools download-plan-removed">
+      <p role="status" title={lastRemoved.item.title}>本次已排除 {removedItems.length} 项 · 最近排除 {lastRemoved.item.title}</p>
+      <button className="media-link-button" type="button" disabled={!canReorder} onClick={restoreItem}>恢复最近一项</button>
+    </div>}
     {plan && <>
       {merge && <section className="download-plan-merge" aria-label="合并成品">
         <strong>{merge.title}</strong>
@@ -632,7 +671,7 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
         {silentRows.length > 0 && <div className="download-plan-notice">
           <p role="status">{rows.length === 1 ? '这项下载包含预计无音轨的视频。' : `${silentRows.length} 项包含预计无音轨的视频。`}</p>
           <button className="media-link-button" type="button" disabled={!canReorder}
-            onClick={() => onAdjustAudio(excluded)}>调整声音设置</button>
+            onClick={() => onAdjustAudio(editorExclusions)}>调整声音设置</button>
         </div>}
         {canOmitSilent && <label className="checkline download-plan-filter">
           <input type="checkbox" checked={omitSilent} disabled={!canReorder}
@@ -672,6 +711,7 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
           const item = draft.items[positions.get(row.key) ?? -1]
           const sourceDuration = item?.duration
           const canCheck = rows.length > 1 && item && reviewKeys.has(row.key) && (!detail || retryKeys.has(row.key))
+          const canRemoveItem = allowsRemoval && Boolean(item)
           const saved = item ? findSavedVersions({ item }) : []
           const existingTask = saved.some(task => task.id === row.existingTaskId) ? undefined : row.existingTaskId
           return <li key={row.key} value={index + 1}>
@@ -695,7 +735,7 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
               </button>}
               {detail && <PlannedFiles row={detail} />}
             </div>
-            {(editingOrder || badge || canCheck || (existingTask && onOpenLibraryTask)) && <div className="download-plan-item-controls">
+            {(editingOrder || badge || canCheck || canRemoveItem || (existingTask && onOpenLibraryTask)) && <div className="download-plan-item-controls">
               {editingOrder && <div className="download-plan-move">
                 {([[-1, '上移'], [1, '下移']] as const).map(([direction, label]) => {
                   const neighbor = rows[index + direction]
@@ -713,6 +753,8 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
                 onClick={() => void simulate([item])}>
                 {simulationRun?.singleKey === row.key ? '核对中…' : detail ? '重试核对' : '核对此项'}
               </button>}
+              {canRemoveItem && <button className="media-link-button" type="button" disabled={!canReorder}
+                aria-label={'本次排除 ' + row.title} onClick={() => removeItem(row, index)}>本次排除</button>}
             </div>}
           </li>
         }} />
@@ -731,10 +773,10 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
           <button type="button" className="secondary-button" disabled={!canReorder || exportItems.length > maxExportItems}
             onClick={() => void save('csv')}><Icon name="list" tiny />{exporting === 'csv' ? '正在导出…' : '导出选集清单 CSV'}</button>
         </>}
-        {rows.length > 0 && <button type="button" className="secondary-button" disabled={!canReorder || rows.length > maxExportItems}
+        {rows.length > 0 && <button type="button" className="secondary-button" disabled={!canReorder || reportCount > maxExportItems}
           onClick={() => void save('review')}><Icon name="list" tiny />{exporting === 'review' ? '正在导出…' : '导出核对报告 CSV'}</button>}
       </div>
-      {(exportItems.length > maxExportItems || rows.length > maxExportItems) && <p className="detail-text">每个文件最多 {maxExportItems} 项，请分批保存。</p>}
+      {(exportItems.length > maxExportItems || reportCount > maxExportItems) && <p className="detail-text">每个文件最多 {maxExportItems} 项，请分批保存。</p>}
       {exportNotice && <p className="detail-text" role="status">{exportNotice}</p>}
       {exportError && <p className="dialog-error" role="alert">{exportError}</p>}
     </details>}

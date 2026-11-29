@@ -100,7 +100,7 @@ function TaskFileDialog({ tasks, editorContext, onAdded, onPlanAdded, onOpenLibr
         restored={{ filename, transcription: editorContext.transcription, editing: Boolean(editing), onEdit: startEditing }}
         onAdjustAudio={excluded => startEditing(excluded, 'audio')}
         onPreferencesChange={preferences => setRestored({ ...restored, draft: { ...draft, preferences } })}
-        onReorder={items => setRestored({ ...restored, draft: { ...draft, items } })}
+        onItemsChange={items => setRestored({ ...restored, draft: { ...draft, items } })}
         onClose={() => setRestored(undefined)} onConfirm={async (allowDuplicate, excluded) => {
           const items = excluded ? draft.items.filter(item => !excluded.has(mediaIdentity(item))) : draft.items
           const result = await api.enqueue(items, draft.options, { ...draft.preferences, allowDuplicate })

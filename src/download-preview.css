@@ -38,6 +38,8 @@
 .download-plan-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; }
 .download-plan-tools { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 .download-plan-tools [aria-pressed="true"] { color: var(--accent); background: var(--mint); }
+.download-plan-removed { margin: 6px 0; }
+.download-plan-removed p { margin: 0; overflow-wrap: anywhere; }
 .download-plan-location { display: grid; gap: 6px; margin-bottom: 10px; }
 .download-plan-storage { display: grid; gap: 6px; list-style: none; margin: 0; padding: 0; max-height: 120px; overflow: auto; }
 .download-plan-storage li { display: grid; gap: 3px; padding: 6px 8px; border-radius: 6px; background: var(--surface); color: var(--muted); font-size: 12px; }
