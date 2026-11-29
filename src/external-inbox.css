@@ -7,6 +7,8 @@
 .external-inbox-search:focus-within { border-color: var(--accent); }
 .external-inbox-search input { flex: 1 1 150px; min-width: 0; margin: 0; background: transparent; border: 0; padding: 5px 0; color: var(--ink); font: 13px var(--body-font); }
 .external-inbox-search > span { font-size: 11px; }
+.external-inbox-scope { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.external-inbox-scope select { max-width: 100%; color: var(--ink); }
 .external-inbox-pages { margin-top: 8px; color: var(--muted); font-size: 12px; }
 .external-inbox-pages > span { margin-inline-end: auto; }
 .external-inbox-list {
@@ -26,4 +28,5 @@
 .external-inbox-list strong { font: 650 13px/1.4 var(--body-font); unicode-bidi: isolate; }
 .external-inbox-source { color: var(--muted); unicode-bidi: isolate; }
 .external-inbox-list small { color: var(--muted); font: 11px/1.5 var(--body-font); }
+.external-inbox-list .external-inbox-failure { color: var(--amber); }
 .external-inbox-actions > :first-child { margin-inline-end: auto; }

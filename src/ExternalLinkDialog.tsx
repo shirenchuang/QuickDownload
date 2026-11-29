@@ -1,9 +1,12 @@
 import { useState } from 'react'
 import { api, batchLinkLimit, message } from './api'
 import type { ExternalLink, InboxImportReceipt } from './api'
+import { RetryTime, useRetryClock } from './RetryTime'
 import { displaySchedule } from './SchedulePicker'
 import { Icon, Modal } from './ui'
 import './external-inbox.css'
+
+type InboxScope = 'pending' | 'failed' | 'all'
 
 export default function ExternalLinkDialog({ initial, disabled, onClose, onRemove, onImported, onAnalyze }: {
   initial: ExternalLink[]
@@ -16,20 +19,26 @@ export default function ExternalLinkDialog({ initial, disabled, onClose, onRemov
   const [links, setLinks] = useState(initial)
   const [page, setPage] = useState(0)
   const [query, setQuery] = useState('')
+  const [scope, setScope] = useState<InboxScope>(() =>
+    initial.some(link => link.analysisFailed) && initial.some(link => !link.analysisFailed) ? 'pending' : 'all')
   const [checked, setChecked] = useState(() => new Set(initial.map(link => link.id)))
   const [working, setWorking] = useState<'refresh' | 'remove' | 'import'>()
   const [receipt, setReceipt] = useState<InboxImportReceipt>()
   const [error, setError] = useState('')
-  const matched = filterLinks(links, query)
+  const failedCount = links.filter(link => link.analysisFailed).length
+  const matched = filterLinks(links, query, scope)
   const last = lastPage(matched)
   const visible = pageLinks(matched, page)
   const selected = visible.filter(link => checked.has(link.id))
   const allChecked = selected.length > 0 && selected.length === visible.length
+  const now = useRetryClock(links.map(link => link.retryAt))
+  const readyToAnalyze = selected.filter(link => (link.retryAt ?? 0) <= now)
+  const waiting = selected.length - readyToAnalyze.length
 
   function updateLinks(received: ExternalLink[], selectNew = false) {
     const known = new Set(links.map(link => link.id))
     setLinks(received)
-    setPage(index => Math.min(index, lastPage(filterLinks(received, query))))
+    setPage(index => Math.min(index, lastPage(filterLinks(received, query, scope))))
     setChecked(previous => new Set(received.filter(link => previous.has(link.id) ||
       (selectNew && !known.has(link.id))).map(link => link.id)))
   }
@@ -107,6 +116,16 @@ export default function ExternalLinkDialog({ initial, disabled, onClose, onRemov
         <Icon name="search" tiny />
         <input type="search" placeholder="搜索作品标题或链接" aria-label="搜索作品标题或链接" data-autofocus
           value={query} disabled={Boolean(working)} onChange={event => { setQuery(event.target.value); setPage(0) }} />
+        {(failedCount > 0 || scope !== 'all') && <label className="external-inbox-scope">链接状态
+          <select value={scope} disabled={Boolean(working)} onChange={event => {
+            setScope(event.target.value as InboxScope)
+            setPage(0)
+          }}>
+            <option value="pending">待处理 · {links.length - failedCount}</option>
+            <option value="failed">待重试 · {failedCount}</option>
+            <option value="all">全部 · {links.length}</option>
+          </select>
+        </label>}
         {query.trim() && <span role="status">{matched.length} / {links.length} 条匹配</span>}
       </div>
     </>}
@@ -136,6 +155,10 @@ export default function ExternalLinkDialog({ initial, disabled, onClose, onRemov
             <span>
               {link.title && <strong dir="auto">{link.title}</strong>}
               <span dir="ltr" className={link.title ? 'external-inbox-source' : undefined}>{link.url}</span>
+              {link.analysisFailed && <small className="external-inbox-failure">
+                {link.retryAt !== undefined && link.retryAt > now ?
+                  <RetryTime until={link.retryAt} /> : '解析失败 · 可重试'}
+              </small>}
               <small>收到于 {displaySchedule(link.receivedAt)}</small>
             </span>
           </label>
@@ -150,23 +173,25 @@ export default function ExternalLinkDialog({ initial, disabled, onClose, onRemov
       </nav>}
     </>}
     {links.length === 0 && <p className="empty-list">暂无待处理链接。可以一次导入多个链接清单或来源快捷方式（.url、.webloc、.desktop）。</p>}
-    {links.length > 0 && matched.length === 0 && <p className="empty-list">没有匹配的作品标题或链接。</p>}
+    {links.length > 0 && matched.length === 0 && <p className="empty-list">当前范围没有匹配的链接。</p>}
+    {waiting > 0 && <p className="detail-text" role="status">{waiting} 条所选链接正在等待限流结束。</p>}
     {error && <p className="dialog-error" role="alert">{error}</p>}
     <div className="dialog-actions external-inbox-actions">
       <button type="button" className="secondary-button" disabled={Boolean(working) || selected.length === 0}
         onClick={() => void remove()}>{working === 'remove' ? '正在移除…' : '移除所选'}</button>
       <button type="button" className="secondary-button" disabled={Boolean(working)} onClick={onClose}>关闭</button>
-      <button type="button" className="primary-button" disabled={disabled || Boolean(working) || selected.length === 0}
-        onClick={() => onAnalyze(selected)}>解析 {selected.length} 条链接</button>
+      <button type="button" className="primary-button" disabled={disabled || Boolean(working) || readyToAnalyze.length === 0}
+        onClick={() => onAnalyze(readyToAnalyze)}>
+        {waiting && !readyToAnalyze.length ? '等待限流结束' : `解析 ${readyToAnalyze.length} 条链接`}
+      </button>
     </div>
   </Modal>
 }
 
-function filterLinks(links: ExternalLink[], query: string) {
+function filterLinks(links: ExternalLink[], query: string, scope: InboxScope) {
   const search = query.trim().normalize('NFKC').toLocaleLowerCase()
-  if (!search) return links
-  return links.filter(link => [link.title, link.url].some(value =>
-    value?.normalize('NFKC').toLocaleLowerCase().includes(search)))
+  return links.filter(link => (scope === 'all' || (scope === 'failed') === Boolean(link.analysisFailed)) &&
+    (!search || [link.title, link.url].some(value => value?.normalize('NFKC').toLocaleLowerCase().includes(search))))
 }
 
 function pageLinks(links: ExternalLink[], page: number) {

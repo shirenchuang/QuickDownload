@@ -1,4 +1,4 @@
-use crate::{batch_import, engine::INPUT_LIMIT, model::web_url};
+use crate::{batch_import, engine::INPUT_LIMIT, model::web_url, playlist::LinkFailure};
 use rusqlite::{Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -37,6 +37,10 @@ pub struct ExternalLink {
     received_at: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     title: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    analysis_failed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    retry_at: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -77,7 +81,9 @@ impl Inbox {
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 url TEXT NOT NULL UNIQUE,
                 received_at INTEGER NOT NULL,
-                title TEXT
+                title TEXT,
+                analysis_failed INTEGER NOT NULL DEFAULT 0,
+                retry_at INTEGER
              );
              CREATE TABLE IF NOT EXISTS external_link_status (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -85,13 +91,22 @@ impl Inbox {
              );
              INSERT OR IGNORE INTO external_link_status (id, rejected) VALUES (1, 0);",
         )?;
-        let has_title: bool = tx.query_row(
-            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('external_links') WHERE name = 'title')",
-            [],
-            |row| row.get(0),
-        )?;
-        if !has_title {
-            tx.execute("ALTER TABLE external_links ADD COLUMN title TEXT", [])?;
+        for (column, migration) in [
+            ("title", "ALTER TABLE external_links ADD COLUMN title TEXT"),
+            (
+                "analysis_failed",
+                "ALTER TABLE external_links ADD COLUMN analysis_failed INTEGER NOT NULL DEFAULT 0",
+            ),
+            ("retry_at", "ALTER TABLE external_links ADD COLUMN retry_at INTEGER"),
+        ] {
+            let exists: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM pragma_table_info('external_links') WHERE name = ?1)",
+                [column],
+                |row| row.get(0),
+            )?;
+            if !exists {
+                tx.execute(migration, [])?;
+            }
         }
         tx.commit()?;
         Ok(Self(Mutex::new(Store {
@@ -140,18 +155,48 @@ impl Inbox {
         let read = || -> rusqlite::Result<Vec<ExternalLink>> {
             let mut statement = store
                 .db
-                .prepare("SELECT id, url, received_at, title FROM external_links ORDER BY id")?;
+                .prepare("SELECT id, url, received_at, title, analysis_failed, retry_at FROM external_links ORDER BY id")?;
             let rows = statement.query_map([], |row| {
                 Ok(ExternalLink {
                     id: row.get(0)?,
                     url: row.get(1)?,
                     received_at: row.get(2)?,
                     title: row.get(3)?,
+                    analysis_failed: row.get(4)?,
+                    retry_at: row.get(5)?,
                 })
             })?;
             rows.collect()
         };
         read().map_err(|_| "无法读取待处理链接。".into())
+    }
+
+    pub(crate) fn record_analysis(
+        &self,
+        sources: &[(String, Option<i64>)],
+        positions: Option<&[usize]>,
+        failures: &[LinkFailure],
+    ) -> rusqlite::Result<()> {
+        let failed: HashMap<_, _> = failures.iter().map(|failure| (failure.position, failure)).collect();
+        let mut store = self.0.lock().expect("external-link inbox");
+        let tx = store.db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        {
+            let mut update = tx.prepare_cached(
+                "UPDATE external_links SET analysis_failed = ?3, retry_at = ?4 WHERE id = ?1 AND url = ?2",
+            )?;
+            for (index, (input, id)) in sources.iter().enumerate() {
+                let (Some(id), Some(url)) = (id, web_url(input)) else {
+                    continue;
+                };
+                let position = positions.map_or(index + 1, |positions| positions[index]);
+                let failure = failed.get(&position);
+                let retry_at = failure
+                    .and_then(|failure| failure.rate_limited_until)
+                    .and_then(|until| i64::try_from(until).ok());
+                update.execute(rusqlite::params![id, url.as_str(), failure.is_some(), retry_at])?;
+            }
+        }
+        tx.commit()
     }
 
     pub(crate) fn import(&self, paths: &[PathBuf]) -> Result<ImportReceipt, String> {
@@ -444,6 +489,70 @@ mod tests {
             .unwrap();
         assert_eq!(inbox.status().unwrap().count, INPUT_LIMIT + 1);
         assert!(!inbox.status().unwrap().rejected);
+    }
+
+    #[test]
+    fn analysis_failures_survive_migration_and_clear_only_the_matching_retried_link() {
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("external-links.sqlite3");
+        let legacy = Connection::open(&database).unwrap();
+        legacy
+            .execute_batch(
+                "CREATE TABLE external_links (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    url TEXT NOT NULL UNIQUE,
+                    received_at INTEGER NOT NULL,
+                    title TEXT
+                 );
+                 INSERT INTO external_links (url, received_at, title) VALUES
+                    ('https://example.test/a', 17, '第一课'),
+                    ('https://example.test/b', 18, NULL),
+                    ('https://example.test/c', 19, '第三课');",
+            )
+            .unwrap();
+        drop(legacy);
+
+        let inbox = Inbox::open(&database).unwrap();
+        let original = inbox.links().unwrap();
+        assert!(original.iter().all(|link| !link.analysis_failed && link.retry_at.is_none()));
+        let sources = [
+            (original[0].url.clone(), Some(original[0].id)),
+            (original[1].url.clone(), Some(original[1].id)),
+            ("https://example.test/removed".into(), Some(original[2].id)),
+        ];
+        let until = 2_000_000_000;
+        inbox
+            .record_analysis(
+                &sources,
+                Some(&[5, 11, 17]),
+                &[
+                    LinkFailure::new(5, "网站限流", Some(until)),
+                    LinkFailure::new(11, "来源暂不可用", None),
+                    LinkFailure::new(17, "已经移除的链接", Some(until)),
+                ],
+            )
+            .unwrap();
+        drop(inbox);
+
+        let reopened = Inbox::open(&database).unwrap();
+        let saved = reopened.links().unwrap();
+        assert_eq!(saved[0].id, original[0].id);
+        assert_eq!(saved[0].received_at, 17);
+        assert_eq!(saved[0].title.as_deref(), Some("第一课"));
+        assert!(saved[0].analysis_failed);
+        assert_eq!(saved[0].retry_at, Some(i64::try_from(until).unwrap()));
+        assert!(saved[1].analysis_failed && saved[1].retry_at.is_none());
+        assert!(!saved[2].analysis_failed);
+        let serialized = serde_json::to_value(&saved[0]).unwrap();
+        assert_eq!(serialized["analysisFailed"], true);
+        assert_eq!(serialized["retryAt"], until);
+
+        reopened
+            .record_analysis(&sources[..1], Some(&[5]), &[])
+            .unwrap();
+        let updated = reopened.links().unwrap();
+        assert!(!updated[0].analysis_failed && updated[0].retry_at.is_none());
+        assert!(updated[1].analysis_failed);
     }
 
     #[test]

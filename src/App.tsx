@@ -519,7 +519,7 @@ export function App() {
     setAnalyzing(true)
     setView('queue')
     try {
-      const result = await api.analyze(urls)
+      const result = await api.analyze(urls, undefined, inbox.length ? inbox.map(link => link.id) : undefined)
       if (analysisRevision.current !== revision) return
       recordAnalysisOrigins(result)
       setItems(result.items)
@@ -562,7 +562,8 @@ export function App() {
     if (scheduled.size) setFailures(previous => previous.map(failure => scheduled.has(failure.position)
       ? { ...failure, scheduledRetryAt: undefined } : failure))
     try {
-      const result = await api.analyze(urls, positions)
+      const inboxIds = positions.map(position => inboxOrigins.current[position - 1] ?? null)
+      const result = await api.analyze(urls, positions, inboxIds.some(id => id !== null) ? inboxIds : undefined)
       if (analysisRevision.current !== revision) return
       const remaining = new Map((result.failures ?? []).map(failure => [failure.position, failure]))
       setFailures(previous => previous.flatMap(failure => {
