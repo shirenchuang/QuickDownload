@@ -349,7 +349,9 @@ h1 { font: 730 32px/1.22 var(--title-font); letter-spacing: -.036em; }
 .task-details-button:focus-visible { outline: none; }
 .task-details-button:focus-visible::after { outline: 2px solid var(--accent); outline-offset: 2px; }
 .task-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; color: var(--muted); font-size: 12px; margin-top: 5px; }
-.task-meta .task-transcription-link { position: relative; z-index: 1; padding: 1px 4px; }
+.task-meta .task-transcription-link,
+.task-meta .task-saved-versions-link { position: relative; z-index: 1; padding: 1px 4px; }
+.task-saved-versions-link { white-space: nowrap; }
 .task-audio-warning { color: var(--amber); }
 .platform { display: inline-flex; align-items: center; gap: 4px; }
 .platform-icon { width: 14px; height: 14px; flex: none; }

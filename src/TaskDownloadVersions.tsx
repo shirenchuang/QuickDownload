@@ -17,6 +17,19 @@ export function TaskDownloadVersions({ task, tasks, disabled, onOpen }: {
 }) {
   const versions = useMemo(() => otherDownloads(task, tasks), [task, tasks])
   const [open, setOpen] = useState(false)
+  if (!versions.length) return null
+  return <details className="task-download-versions" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>同一作品的其他下载 <span>{versions.length}</span></summary>
+    {open && <TaskDownloadVersionList versions={versions} disabled={disabled} onOpen={onOpen} />}
+  </details>
+}
+
+export function TaskDownloadVersionList({ versions, label = '其他下载', disabled, onOpen }: {
+  versions: Task[]
+  label?: string
+  disabled?: boolean
+  onOpen: (id: string) => void
+}) {
   const [playing, setPlaying] = useState<string>()
   const [error, setError] = useState('')
   const [compatibility, setCompatibility] = useState<{ id: string; source: PlaybackCompatibility }>()
@@ -41,41 +54,36 @@ export function TaskDownloadVersions({ task, tasks, disabled, onOpen }: {
     }
   }
 
-  if (!versions.length) return null
   return <>
-    <details className="task-download-versions" onToggle={event => setOpen(event.currentTarget.open)}>
-      <summary>同一作品的其他下载 <span>{versions.length}</span></summary>
-      {open && <>
-        <TaskPages tasks={versions} label="其他下载" listTag="ol" listClassName="task-download-version-list" empty={null}
-          renderTask={version => {
-            const spec = taskDownloadSpec(version)
-            const path = version.outputPath || version.destination
-            const saved = version.status === 'done'
-            const { options } = version
-            const playable = saved && (options.mode === 'video' || options.mode === 'audio' ||
-              (options.mode === 'pack' && (options.packVideo || !!version.audioFiles?.length)))
-            const time = version.completedAt && saved ? displaySchedule(version.completedAt) : undefined
-            return <li className="task-download-version" key={version.id}>
-              <div className="output-file-info">
-                <strong>{spec}</strong>
-                <small>{taskStatuses[version.status].label}{time && ' · ' + time}</small>
-                {path && <small className="task-download-version-path" title={path} dir="auto">{path}</small>}
-              </div>
-              <div className="output-file-actions">
-                {playable && <button type="button" className="media-link-button" disabled={disabled || Boolean(playing)}
-                  aria-label={'播放 ' + spec} onClick={() => void play(version.id)}>
-                  <Icon name="play" tiny />{playing === version.id ? '正在打开…' : '播放'}
-                </button>}
-                <button type="button" className="secondary-button" disabled={disabled || Boolean(playing)}
-                  aria-label={(saved ? '查看成品 ' : '查看任务 ') + spec} onClick={() => onOpen(version.id)}>
-                  {saved ? '查看成品' : '查看任务'}
-                </button>
-              </div>
-            </li>
-          }} />
-        {error && <p className="dialog-error" role="alert">{error}</p>}
-      </>}
-    </details>
+    <TaskPages tasks={versions} label={label} listTag="ol" listClassName="task-download-version-list"
+      empty={<p className="field-hint" role="status">当前没有匹配的下载记录。</p>}
+      renderTask={version => {
+        const spec = taskDownloadSpec(version)
+        const path = version.outputPath || version.destination
+        const saved = version.status === 'done'
+        const { options } = version
+        const playable = saved && (options.mode === 'video' || options.mode === 'audio' ||
+          (options.mode === 'pack' && (options.packVideo || !!version.audioFiles?.length)))
+        const time = version.completedAt && saved ? displaySchedule(version.completedAt) : undefined
+        return <li className="task-download-version" key={version.id}>
+          <div className="output-file-info">
+            <strong>{spec}</strong>
+            <small>{taskStatuses[version.status].label}{time && ' · ' + time}</small>
+            {path && <small className="task-download-version-path" title={path} dir="auto">{path}</small>}
+          </div>
+          <div className="output-file-actions">
+            {playable && <button type="button" className="media-link-button" disabled={disabled || Boolean(playing)}
+              aria-label={'播放 ' + spec} onClick={() => void play(version.id)}>
+              <Icon name="play" tiny />{playing === version.id ? '正在打开…' : '播放'}
+            </button>}
+            <button type="button" className="secondary-button" disabled={disabled || Boolean(playing)}
+              aria-label={(saved ? '查看成品 ' : '查看任务 ') + spec} onClick={() => onOpen(version.id)}>
+              {saved ? '查看成品' : '查看任务'}
+            </button>
+          </div>
+        </li>
+      }} />
+    {error && <p className="dialog-error" role="alert">{error}</p>}
     {compatibility && <PlaybackCompatibilityDialog taskId={compatibility.id} source={compatibility.source}
       onClose={() => setCompatibility(undefined)} />}
   </>
