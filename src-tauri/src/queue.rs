@@ -2268,9 +2268,14 @@ impl Queue {
         else {
             return;
         };
+        let mut persist = false;
         match update {
             Update::Started => worker.trace.enter(DiagnosticStage::InvokingTool),
             Update::Diagnostic(event) => worker.trace.record(event),
+            Update::FragmentSkipped => {
+                persist = !task.skipped_fragments;
+                task.skipped_fragments = true;
+            }
             Update::NetworkFailure(reason) => {
                 if task.status == Status::Downloading {
                     worker.network_failure = Some(reason);
@@ -2312,6 +2317,12 @@ impl Queue {
                 task.speed = None;
                 task.eta = None;
                 task.download_step = None;
+            }
+        }
+        if persist {
+            let next = runtime.snapshot.clone();
+            if let Err(error) = runtime.commit(next) {
+                eprintln!("{error}");
             }
         }
     }
@@ -3274,6 +3285,7 @@ fn requeue_from_start(task: &mut Task, active: bool) -> Result<Option<PathBuf>, 
     task.size_result = None;
     task.publication_time = None;
     task.media_issues.clear();
+    task.skipped_fragments = false;
     task.video_audio.clear();
     task.media_files.clear();
     task.audio_files.clear();
@@ -3493,6 +3505,7 @@ fn new_task(
         completed_at: None,
         publication_time: None,
         media_issues: Vec::new(),
+        skipped_fragments: false,
         video_audio: BTreeMap::new(),
         ignore_archive: false,
         media_files: Vec::new(),
@@ -9068,6 +9081,46 @@ esac
         assert!(updates.is_empty());
         let (_, snapshot, updates) = queue.snapshot_update(Some(current));
         assert!(snapshot.is_none() && updates.is_empty());
+    }
+
+    #[test]
+    fn skipped_fragments_survive_resume_until_a_fresh_download() {
+        let temp = tempfile::tempdir().unwrap();
+        let queue = paused_queue(temp.path());
+        queue.enqueue(vec![media(1)], options(Mode::Video)).unwrap();
+        let task = {
+            let mut runtime = queue.state.lock().unwrap();
+            runtime.snapshot.tasks[0].status = Status::Downloading;
+            let task = runtime.snapshot.tasks[0].clone();
+            runtime.workers.insert(
+                task.id.clone(),
+                Worker {
+                    cancel: watch::channel(false).0,
+                    finish_recording: watch::channel(false).0,
+                    trace: TraceBuilder::default(),
+                    site: None,
+                    recovery_deadline: None,
+                    network_failure: None,
+                },
+            );
+            task
+        };
+        queue.progress(&task.id, Update::FragmentSkipped);
+        let (revision, snapshot, _) = queue.snapshot_update(None);
+        assert!(snapshot.unwrap().tasks[0].skipped_fragments);
+        queue.progress(&task.id, Update::FragmentSkipped);
+        assert_eq!(queue.snapshot_update(None).0, revision);
+        let database = temp.path().join("queue.sqlite3");
+        let settings = queue.settings();
+        let tools = queue.tools.clone();
+        drop(queue);
+        let queue = Queue::open(&database, settings, tools).unwrap();
+        let mut resumed = queue.snapshot().tasks.remove(0);
+        assert!(resumed.skipped_fragments);
+        requeue_task(&mut resumed);
+        assert!(resumed.skipped_fragments);
+        requeue_from_start(&mut resumed, false).unwrap();
+        assert!(!resumed.skipped_fragments);
     }
 
     #[test]

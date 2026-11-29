@@ -111,6 +111,8 @@ struct HistoryRecord<'a> {
     recording_seconds: Option<f64>,
     output_path: Option<&'a str>,
     output_state: OutputState,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    skipped_fragments: bool,
     recipe: &'a DownloadOptions,
     #[serde(skip_serializing_if = "Option::is_none")]
     batch_merge: Option<&'a crate::model::BatchMerge>,
@@ -133,6 +135,7 @@ impl<'a> From<&'a Task> for HistoryRecord<'a> {
             recording_seconds: task.recording_seconds,
             output_path: task.output_path.as_deref(),
             output_state: output_state(task),
+            skipped_fragments: task.skipped_fragments,
             recipe: &task.options,
             batch_merge: task.batch_merge.as_ref(),
             subscription_origins: &task.subscription_origins,
@@ -181,6 +184,7 @@ fn write_csv(mut output: impl Write, records: &[HistoryRecord<'_>]) -> io::Resul
             "文件状态",
             "下载设置（JSON）",
             "来源订阅",
+            "分片下载提示",
         ],
     )?;
     for record in records {
@@ -228,6 +232,11 @@ fn write_csv(mut output: impl Write, records: &[HistoryRecord<'_>]) -> io::Resul
                 record.output_state.label(),
                 &serde_json::to_string(record.recipe).map_err(io::Error::other)?,
                 &subscriptions,
+                if record.skipped_fragments {
+                    "已跳过缺失分片"
+                } else {
+                    ""
+                },
             ],
         )?;
     }
@@ -347,6 +356,7 @@ mod tests {
             completed_at: None,
             publication_time: None,
             media_issues: Vec::new(),
+            skipped_fragments: false,
             video_audio: Default::default(),
             ignore_archive: false,
             media_files: vec![],
@@ -426,6 +436,7 @@ mod tests {
         video.item.duration = Some(12.25);
         video.completed_at = Some(1_795_175_260);
         video.output_path = Some(output.to_string_lossy().into_owned());
+        video.skipped_fragments = true;
         video
             .subscription_origins
             .push(crate::model::SubscriptionOrigin {
@@ -459,6 +470,8 @@ mod tests {
         assert_eq!(data[0]["durationSeconds"], 12.25);
         assert_eq!(data[0]["outputPath"], output.to_string_lossy().as_ref());
         assert_eq!(data[0]["outputState"], "present");
+        assert_eq!(data[0]["skippedFragments"], true);
+        assert!(data[1].get("skippedFragments").is_none());
         assert_eq!(data[0]["recipe"]["container"], "mp4");
         assert_eq!(data[0]["subscriptionOrigins"][0]["name"], "=访谈合集");
         assert!(data[1].get("subscriptionOrigins").is_none());
@@ -479,6 +492,8 @@ mod tests {
         assert!(csv.contains("\"完成时间（Unix 秒，UTC）\""));
         assert!(csv.contains("\"1795175260\""));
         assert!(csv.contains("\"来源订阅\""));
+        assert!(csv.contains("\"分片下载提示\""));
+        assert!(csv.contains("\"已跳过缺失分片\""));
         assert!(csv.contains("\"'=访谈合集\""));
         assert_eq!(fs::read(output).unwrap(), b"media bytes");
     }

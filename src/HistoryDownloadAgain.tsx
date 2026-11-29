@@ -14,7 +14,10 @@ export default function HistoryDownloadAgain({ task, editorContext, onPlanAdded,
 }) {
   const [draft, setDraft] = useState<EnqueueDraft>(() => ({
     items: [task.item],
-    options: task.options,
+    options: task.skippedFragments ? {
+      ...task.options,
+      transfer: { ...task.options.transfer, fragmentPolicy: 'abort', hlsDownloader: 'native' },
+    } : task.options,
     preferences: { destinationOverride: task.destination || undefined },
   }))
   const [preview, setPreview] = useState(false)

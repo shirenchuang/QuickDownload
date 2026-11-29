@@ -210,6 +210,14 @@ def smoke_media_files(root: Path, port: int, ffmpeg_program="ffmpeg") -> None:
     (root / "subscription.xml").write_text("\n".join(episodes), encoding="utf-8")
 
 
+def fragmented_vod_fixture(root: Path, ffmpeg_program="ffmpeg") -> None:
+    encode_fixture(
+        root, ffmpeg_program, "-i", "fixture.mp4", "-c:v", "libx264", "-preset", "ultrafast",
+        "-g", "50", "-sc_threshold", "0", "-c:a", "copy", "-f", "hls", "-hls_time", "2",
+        "-hls_list_size", "0", "-hls_segment_filename", "live-stream%d.ts", "live-vod.m3u8",
+    )
+
+
 def media_files(root: Path, port: int) -> None:
     smoke_media_files(root, port)
     ffmpeg = partial(encode_fixture, root, "ffmpeg")
@@ -239,9 +247,7 @@ def media_files(root: Path, port: int) -> None:
     )
     ffmpeg("-i", "dual-audio.mkv", "-map", "0:a:1", "-c", "copy",
            "-f", "hls", "-hls_playlist_type", "vod", "-hls_time", "2", "audio-fr.m3u8")
-    ffmpeg("-i", "fixture.mp4", "-c:v", "libx264", "-preset", "ultrafast", "-g", "50",
-           "-sc_threshold", "0", "-c:a", "copy", "-f", "hls", "-hls_time", "2",
-           "-hls_list_size", "0", "-hls_segment_filename", "live-stream%d.ts", "live-vod.m3u8")
+    fragmented_vod_fixture(root)
     ffmpeg("-i", "fixture.mp4", "-map", "0:v:0", "-map", "0:a:0", "-c", "copy",
            "-f", "dash", "-seg_duration", "2", "-use_template", "1", "-use_timeline", "1",
            "-init_seg_name", "source-dash-$RepresentationID$-init.m4s",

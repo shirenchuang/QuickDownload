@@ -9,6 +9,24 @@ use serde_json::Value;
 use std::{path::PathBuf, process::Command, time::Duration};
 
 #[test]
+fn detects_a_skipped_fragment_without_counting_retries_or_failures() {
+    for report in [
+        "[download] Skipping fragment 2 ...",
+        "[download] HTTP Error 404: Not Found; Skipping fragment 125 ...",
+    ] {
+        assert!(super::reports_skipped_fragment(report), "{report}");
+    }
+    for report in [
+        "[download] Got error: HTTP Error 404: Not Found. Retrying fragment 2 ...",
+        "ERROR: fragment 2 not found, unable to continue",
+        "[download] Skipping fragment other ...",
+        "[download] Skipping fragment 2 ... continuing elsewhere",
+    ] {
+        assert!(!super::reports_skipped_fragment(report), "{report}");
+    }
+}
+
+#[test]
 #[ignore = "requires bundled tools and a running tests/transfer_fixture.py server"]
 fn real_hls_downloader_selection_preserves_playable_mp4_and_clip_priority() {
     tauri::async_runtime::block_on(async {

@@ -244,6 +244,7 @@
 - 下载组件用完重试后，连接中断、超时或服务暂不可用的普通任务会保留暂存，按 15 秒和 60 秒的间隔再试最多两次。等待时间会在队列显示，关闭应用后仍会保留。可暂停等待或立即重试，其他任务可占用空出的并发名额。可在「设置 → 网络与登录 → 下载网络参数」关闭自动重试，也可将任务的 HTTP 重试次数设为 0。
 - 长时间下载可在队列顶部开启「下载时防止休眠」。应用会在任务下载、处理或等待短时网络重试期间暂缓系统因闲置触发的休眠，屏幕照常关闭。队列空闲、只剩未来预约或退出应用时会释放请求。开关默认关闭，开启后会记住选择。合盖、手动休眠和电源策略由系统控制。 [macOS 电源管理](https://developer.apple.com/documentation/iokit/kiopmassertiontypepreventuseridlesystemsleep) · [Windows 电源请求](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-powersetrequest)
 - HLS（M3U8）点播可按任务选择「自动」「yt-dlp 原生」或「FFmpeg」，也可保存进自定义预设。分片并发、重试与缺失处理取决于所用下载器。分片下载失败后，可打开「调整选项后重试」，在「下载网络」切换下载器。 [yt-dlp 下载选项](https://github.com/yt-dlp/yt-dlp/blob/2026.10.26/README.md#download-options)
+- 原生下载器报告跳过缺失分片时，队列、成品详情和历史导出会标记。需要完整内容时，可从成品详情点「尝试下载完整版本」，核对缺片时停止的下载设置并另存。
 - 点播清单含断点时，可以在下载面板打开「HLS 分段」，识别并勾选最多 24 段。每段按清单编号独立保存，可导出视频、音频或包含视频的素材包。分段使用原生下载器，保存前核对分段编号与分轨时间范围。使用源字幕、在线截取或直播录制时请选择整条下载。 [yt-dlp HLS 分段选项](https://github.com/yt-dlp/yt-dlp/blob/2026.10.26/README.md#extractor-options)
 - 「下载网络」也可设置解析请求间隔、远程字幕下载前等待、媒体下载前的固定或随机等待。原生 HTTP(S) 下载可启用低速恢复，持续低于阈值时让 yt-dlp 重新解析来源。等待作用于单个任务，队列仍可并行。 [yt-dlp 下载和等待选项](https://github.com/yt-dlp/yt-dlp/blob/2026.10.26/README.md#download-options)
 - 在「下载网络」可设定 HTTP 直链的分块大小，适用于支持 Range 的原生 HTTP(S) 下载。也可单独设置 yt-dlp 读写下载临时文件的重试次数和间隔。两项可随预设和下载计划复用，入队前可核对。 [yt-dlp 分块和文件重试](https://github.com/yt-dlp/yt-dlp/blob/2026.10.26/README.md#download-options)
