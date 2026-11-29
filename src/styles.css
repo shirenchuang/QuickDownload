@@ -479,6 +479,13 @@ h1 { font: 730 32px/1.22 var(--title-font); letter-spacing: -.036em; }
 .output-note > .icon { flex: none; color: var(--accent); }
 .output-note[data-warning="true"], .output-note[data-warning="true"] > .icon { color: var(--amber); }
 .output-note.batch-quality-note { margin: 0 0 8px; }
+.source-quality-comparison { margin-top: 5px; color: var(--muted); font-size: 12px; }
+.source-quality-comparison > summary { cursor: pointer; }
+.source-quality-comparison ul { list-style: none; padding: 0; margin: 5px 0 0; }
+.source-quality-comparison li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 4px 0; }
+.source-quality-comparison li + li { border-top: 1px solid var(--line); }
+.source-quality-comparison strong { color: var(--ink); }
+.source-quality-comparison p { margin: 2px 0 0; }
 .download-more > summary { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 8px 10px; cursor: pointer; color: var(--muted); border: 1px solid var(--line); border-radius: 8px; font-size: 12px; font-weight: 640; list-style: none; }
 .download-more > summary::-webkit-details-marker { display: none; }
 .download-more > summary:hover, .download-more[open] > summary { color: var(--ink); background: var(--surface); }

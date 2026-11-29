@@ -932,6 +932,9 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
     selected[0].liveStatus !== 'post_live' && !recordLive && advanced?.waitForVideo == null &&
     !advanced?.liveFromStart && !hasClip && !hasRemoval && !advanced?.chapterFilter && !hlsSections.length
     ? downloadOptions() : null
+  const compareQuality = choosingVideo && !advanced?.formatSelector?.trim()
+  const sizeScope = sizeOptions && compareQuality
+    ? { ...sizeOptions, quality: null, qualityBasis: undefined } : sizeOptions
   function videoSoundNote(states?: PlannedVideoAudio[]) {
     const confirmed = videoAudioSummary(states)
     const warning = confirmed ? states?.includes('silent') : videoSummary.warning
@@ -1088,9 +1091,10 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
             {selected.length === 1 && <SourceCoverPicker key={coverTarget} item={selected[0]} disabled={enqueueing}
               selected={advanced?.thumbnailChoice} onSelect={cover => chooseSourceCover(selected[0], cover)} />}
           </>}
-          {sizeOptions ? <SourceDetailsCheck key={JSON.stringify([mediaIdentity(selected[0]), sizeOptions])}
+          {sizeOptions ? <SourceDetailsCheck key={JSON.stringify([mediaIdentity(selected[0]), sizeScope])}
             item={selected[0]} options={sizeOptions} disabled={enqueueing || refreshingDetails}
-            soundNote={choosingVideo ? videoSoundNote : undefined} /> : choosingVideo && videoSoundNote()}
+            soundNote={choosingVideo ? videoSoundNote : undefined} onQuality={compareQuality ? useQuality : undefined} />
+            : choosingVideo && videoSoundNote()}
           {needsSilentFallback && silentFallbackToggle}
           {needsSilentFallback && !canAllowSilent && <p className="field-hint">当前下载设置需要音频。</p>}
           {exceedsQualityCap && <p className="output-note" role="status" data-warning="true">
