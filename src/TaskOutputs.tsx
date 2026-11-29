@@ -69,10 +69,25 @@ function transcriptionLabel(file: OutputFile) {
   return '转写视频'
 }
 
-function FileRow({ file, disabled, showTime, onLocate, onReview, onPlay }: {
+const outputSections = [
+  ['primary', '主成品'],
+  ['captions', '字幕与转写版本'],
+  ['originals', '保留的原件'],
+  ['other', '其他文件'],
+] as const
+
+function outputSection(file: OutputFile): typeof outputSections[number][0] {
+  if (file.primary) return 'primary'
+  if (file.transcription || file.kind === 'subtitle') return 'captions'
+  if (file.editingSource || file.sourceTrack) return 'originals'
+  return 'other'
+}
+
+function FileRow({ file, disabled, showTime, showPrimary, onLocate, onReview, onPlay }: {
   file: OutputFile
   disabled: boolean
   showTime: boolean
+  showPrimary: boolean
   onLocate: () => void
   onReview: (button: HTMLButtonElement) => void
   onPlay: () => void
@@ -80,12 +95,13 @@ function FileRow({ file, disabled, showTime, onLocate, onReview, onPlay }: {
   const { label, icon } = kinds[file.kind]
   const extension = file.kind === 'subtitle' || file.kind === 'audio' ? extensionOf(file.name) : undefined
   const review = file.review && reviews[file.review]
+  const filename = file.name.slice(file.name.lastIndexOf('/') + 1)
   return <li className="output-file">
     <span className="output-file-icon"><Icon name={icon} /></span>
     <div className="output-file-info">
-      <strong title={file.name}>{file.name}</strong>
+      <strong title={file.name}>{filename}</strong>
       <small>{(file.translationSource ? '简体中文译文' : transcriptionLabel(file)) ?? (file.editingSource ? '转换前媒体' : file.sourceTrack ?
-        (file.kind === 'audio' ? '原始音轨' : '原始视频轨') : label)}{extension && ' · ' + extension} · {formatSize(file.bytes)}{file.primary && ' · 主成品'}</small>
+        (file.kind === 'audio' ? '原始音轨' : '原始画面轨') : label)}{extension && ' · ' + extension} · {formatSize(file.bytes)}{showPrimary && file.primary && ' · 主成品'}</small>
       {file.transcriptionOrigin && <small className="output-transcription-source">原文件 · {file.transcriptionOrigin.name}</small>}
       {file.translationSource && <small className="output-transcription-source">原字幕 · {file.translationSource}</small>}
       {showTime && file.modifiedAt !== undefined && <small><ModifiedTime seconds={file.modifiedAt} /></small>}
@@ -321,12 +337,17 @@ export function TaskOutputs({ task, chooseFile, transcriptionOnly, transcription
   }
 
   const files = transcriptionOnly ? inventory?.files.filter(file => file.transcription) :
-    chooseFile ? inventory?.files.filter(file => file.review === 'media' && !file.sourceTrack && !file.transcription) : inventory?.files
+    chooseFile ? inventory?.files.filter(file => file.review === 'media') : inventory?.files
+  const sections = outputSections.flatMap(([id, label]) => {
+    const matching = files?.filter(file => outputSection(file) === id)
+    return matching?.length ? [{ id, label: chooseFile && id === 'captions' ? '转写版本' : label, files: matching }] : []
+  })
+  const showSections = !transcriptionOnly && (sections.length > 1 || Boolean(chooseFile && inventory?.missingPrimary))
   const locked = exporting
   const canRelink = !loading && Boolean(inventory?.missingPrimary || (!inventory && error) || inventory?.files.length === 0)
 
   return <><Modal title={reviewing?.review ? reviews[reviewing.review].title : transcriptionOnly ? '转写版本' : chooseFile ? '选择播放文件' : '成品文件'}
-    onClose={onClose} closeDisabled={locked || relinking}>
+    className="task-output-dialog" onClose={onClose} closeDisabled={locked || relinking}>
     {reviewing && <ReviewContents key={reviewing.name} file={reviewing} taskId={task.id} item={task.item} onBack={() => setReviewing(null)}
       locked={locked} transcription={transcription} onTranscriptionConfigured={onTranscriptionConfigured}
       onExporting={setExporting} onPlay={play} />}
@@ -336,19 +357,24 @@ export function TaskOutputs({ task, chooseFile, transcriptionOnly, transcription
       {task.publicationTime?.issue === 'unavailable' && <p className="output-notice">未取得来源发布日期，文件采用保存时间。</p>}
       {task.publicationTime?.issue === 'couldNotSet' && <p className="output-notice">部分文件或目录未能设置发布日期。</p>}
       {inventory && <p className="output-directory" title={inventory.directory}>{inventory.directory}</p>}
-      {inventory?.missingPrimary && <p className="output-notice">部分主成品已移动、删除或无法访问。</p>}
+      {inventory?.missingPrimary && <p className="output-notice">
+        主成品有缺失。{chooseFile && !!files?.length && '可以播放下方仍可访问的文件。'}
+      </p>}
       {chooseFile && files?.length === 0 && <p className="output-notice">没有可播放的音频或视频文件。</p>}
       {transcriptionOnly && files?.length === 0 && <p className="output-notice">找不到转写版本。请检查原文件夹。</p>}
       <div className="output-list" aria-busy={loading || working || relinking}>
-        {files && <ul aria-label="任务成品">
-          {files.map(file => <FileRow key={file.name} file={file} disabled={working || loading || relinking}
-            showTime={Boolean(task.options.advanced?.fileTime)}
-            onPlay={() => void runFileAction(() => play(file.name))}
-            onLocate={() => void runFileAction(() => api.revealTaskFile(task.id, file.name))} onReview={button => {
-              reviewOrigin.current = button
-              setReviewing(file)
-            }} />)}
-        </ul>}
+        {sections.map(section => <section className="output-section" key={section.id}>
+          {showSections && <h3>{section.label}</h3>}
+          <ul aria-label={showSections ? section.label : transcriptionOnly ? '转写版本' : '任务成品'}>
+            {section.files.map(file => <FileRow key={file.name} file={file} disabled={working || loading || relinking}
+              showTime={Boolean(task.options.advanced?.fileTime)} showPrimary={!showSections}
+              onPlay={() => void runFileAction(() => play(file.name))}
+              onLocate={() => void runFileAction(() => api.revealTaskFile(task.id, file.name))} onReview={button => {
+                reviewOrigin.current = button
+                setReviewing(file)
+              }} />)}
+          </ul>
+        </section>)}
       </div>
       {error && <p className="dialog-error" role="alert">{error}</p>}
       {showRelink && <RelinkOutputs ids={[task.id]} single onBusy={setRelinking} onComplete={refresh} />}
