@@ -1223,20 +1223,26 @@ impl Tools {
         if items.is_empty() || items.len() > 20 {
             return Err("每次可补查 1 到 20 个条目的详情".into());
         }
-        if items
-            .iter()
-            .any(|item| web_url(&item.url).is_none() || item.playlist_index == Some(0))
-        {
-            return Err("条目包含无效链接或播放列表编号".into());
-        }
         let mut report = MediaDetailsReport::default();
         let mut seen = HashSet::new();
         for batch in items.chunks(3) {
             let mut groups = Vec::<Vec<_>>::new();
             let mut sites = BTreeMap::new();
+            let mut results = Vec::with_capacity(batch.len());
             for (index, item) in batch.iter().enumerate() {
                 let key = item.identity();
                 if !seen.insert(key.clone()) {
+                    continue;
+                }
+                if web_url(&item.url).is_none() || item.playlist_index == Some(0) {
+                    results.push((
+                        index,
+                        key,
+                        item.title.clone(),
+                        Err(SiteRequestError::from(
+                            "条目包含无效链接或播放列表编号".to_owned(),
+                        )),
+                    ));
                     continue;
                 }
                 let group = queue
@@ -1264,7 +1270,6 @@ impl Tools {
                     results
                 });
             }
-            let mut results = Vec::with_capacity(batch.len());
             while let Some(result) = jobs.join_next().await {
                 results.extend(result.map_err(|_| "详情补查中断")?);
             }

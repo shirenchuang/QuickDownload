@@ -141,9 +141,15 @@ export function BatchSelection({ items, unchecked, sort, mediaFilters, libraryKi
   const hiddenChecked = checkedCount - visibleChecked
   const allVisibleChecked = visible.length > 0 && visibleChecked === visible.length
   const waiting = missingDetails.map(item => rateLimits.get(mediaIdentity(item)) ?? 0).filter(until => until > now)
-  const available = missingDetails.filter(item => (rateLimits.get(mediaIdentity(item)) ?? 0) <= now)
-  const untried = available.filter(item => !lookedUp.has(mediaIdentity(item)))
-  const lookup = (untried.length ? untried : available).slice(0, 20)
+  const available = new Map(missingDetails.flatMap(item => {
+    const key = mediaIdentity(item)
+    return (rateLimits.get(key) ?? 0) <= now ? [[key, item] as const] : []
+  }))
+  const untried = [...available].flatMap(([key, item]) => lookedUp.has(key) ? [] : [item])
+  const lookup = (untried.length ? untried : [...lookedUp].flatMap(key => {
+    const item = available.get(key)
+    return item ? [item] : []
+  })).slice(0, 20)
   const error = rangeError(draft)
 
   function selectOnly(keys: Set<string>) {
@@ -163,13 +169,12 @@ export function BatchSelection({ items, unchecked, sort, mediaFilters, libraryKi
 
   async function loadDetails() {
     if (lookingUp || !lookup.length) return
+    const keys = lookup.map(mediaIdentity)
     setLookingUp(true)
     setDetailMessage('')
     setDetailWarnings([])
     try {
       const report = await onDetails(lookup)
-      const keys = lookup.map(mediaIdentity)
-      setLookedUp(previous => new Set([...previous, ...keys]))
       setRateLimits(previous => {
         const next = new Map(previous)
         keys.forEach(key => next.delete(key))
@@ -181,6 +186,15 @@ export function BatchSelection({ items, unchecked, sort, mediaFilters, libraryKi
     } catch (failure) {
       setDetailWarnings([message(failure)])
     } finally {
+      // Keep earlier attempts ahead of this batch, even when the request failed.
+      setLookedUp(previous => {
+        const next = new Set(previous)
+        for (const key of keys) {
+          next.delete(key)
+          next.add(key)
+        }
+        return next
+      })
       setLookingUp(false)
     }
   }
