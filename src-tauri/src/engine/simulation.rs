@@ -6,7 +6,7 @@ use super::{
 use crate::{
     connection::Connection,
     diagnostics::DiagnosticTrace,
-    model::{web_url, DownloadOptions, MediaItem, Mode, SubtitleSelection},
+    model::{audio_preference::Fallback, web_url, DownloadOptions, MediaItem, Mode, SubtitleSelection},
     queue::{Queue, SiteProbeResult},
     site_limits,
 };
@@ -38,7 +38,7 @@ const ITEM_TIMEOUT: Duration = Duration::from_secs(12);
 const PLAN_TIMEOUT: Duration = Duration::from_secs(36);
 const TIMEOUT: &str = "获取预览详情超时，可继续使用下载计划或稍后重试。";
 const LIVE: &str = "直播的文件名与大小会在录制或下载时确认。";
-const TEMPLATE: &str = r#"video:QD_PLAN {"media":%(.{filename,ext,id,format_id,filesize,filesize_approx,vcodec,acodec,live_status,width,height,fps,dynamic_range,protocol,language,format_note})j,"tracks":%(requested_formats.:.{format_id,filesize,filesize_approx,vcodec,acodec,width,height,fps,dynamic_range,protocol,language,format_note})j,"subtitle_formats":%(requested_subtitles.:.ext)j"#;
+const TEMPLATE: &str = r#"video:QD_PLAN {"media":%(.{filename,ext,id,format_id,filesize,filesize_approx,vcodec,acodec,live_status,width,height,fps,dynamic_range,protocol,language,format_note,audio_channels})j,"tracks":%(requested_formats.:.{format_id,filesize,filesize_approx,vcodec,acodec,width,height,fps,dynamic_range,protocol,language,format_note,audio_channels})j,"subtitle_formats":%(requested_subtitles.:.ext)j"#;
 const PREFIX: &str = "QD_PLAN ";
 static SLOTS: Semaphore = Semaphore::const_new(4);
 
@@ -139,6 +139,8 @@ struct PlannedTrack {
     #[serde(skip_serializing_if = "Option::is_none")]
     audio_codec: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    audio_channels: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     width: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     height: Option<u64>,
@@ -182,9 +184,18 @@ struct SourceTrack {
     protocol: Option<String>,
     language: Option<String>,
     format_note: Option<String>,
+    audio_channels: Option<Number>,
 }
 
 impl SourceTrack {
+    fn audio_channels(&self) -> Option<u64> {
+        self.audio_channels
+            .as_ref()
+            .filter(|_| self.acodec.as_deref() != Some("none"))
+            .and_then(Number::as_u64)
+            .filter(|count| *count > 0)
+    }
+
     fn fps(&self) -> Option<f64> {
         self.fps.filter(|value| *value > 0.0)
     }
@@ -201,7 +212,7 @@ impl SourceTrack {
         let no_video = self.vcodec.as_deref() == Some("none");
         let has_video = self.has_video();
         let no_audio = self.acodec.as_deref() == Some("none");
-        let has_audio = known_codec(self.acodec.as_deref());
+        let has_audio = known_codec(self.acodec.as_deref()) || self.audio_channels().is_some();
         let hls_audio = no_video
             && !no_audio
             && self
@@ -256,6 +267,7 @@ impl SourceTrack {
                 .as_deref()
                 .filter(|_| known_codec(self.acodec.as_deref()))
                 .and_then(|value| format_label(value, 64)),
+            audio_channels: self.audio_channels(),
         }
     }
 }
@@ -737,6 +749,12 @@ fn summarize(
     let mut processing = Vec::new();
     let picture_preference = options.active_video_picture_preference();
     let mut picture_fallback = false;
+    let preferred_channels = options
+        .active_audio_preference()
+        .filter(|preference| preference.fallback == Fallback::Automatic)
+        .and_then(|preference| preference.channels)
+        .map(u64::from);
+    let mut channels_fallback = false;
     let source_id = selections[0]
         .media
         .id
@@ -768,6 +786,11 @@ fn summarize(
         } else {
             &selection.tracks
         };
+        channels_fallback |= preferred_channels.is_some_and(|count| {
+            !selected_tracks
+                .iter()
+                .any(|track| track.audio_channels() == Some(count))
+        });
         let selected_audio = options.wants_video().then(|| video_audio_for(selected_tracks));
         if let Some(audio) = selected_audio.filter(|audio| !video_audio.contains(audio)) {
             video_audio.push(audio);
@@ -822,6 +845,9 @@ fn summarize(
     }
     if picture_fallback {
         warnings.push("未匹配所设画面规格，选用了其他可用轨道。请核对所选轨道。");
+    }
+    if channels_fallback {
+        warnings.push("未匹配所选声道，已按自动选轨处理。请核对所选轨道。");
     }
     let sidecars = sidecars::planned_files(options, selections, &mut warnings);
     if probing {
@@ -962,6 +988,32 @@ fn expected_filename(media: &SelectedMedia, options: &DownloadOptions) -> Option
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn simulation_reports_muxed_source_channels_and_warns_on_fallback() {
+        let mut options = crate::smoke::options(Mode::Video);
+        options.audio_preference.channels = Some(2);
+        for (channels, expected_warning) in [(Some(2), false), (Some(6), true), (None, true)] {
+            let selection = serde_json::from_value(json!({
+                "media": {
+                    "id": "test", "filename": "test.mp4", "ext": "mp4", "format_id": "muxed",
+                    "width": 640, "height": 360, "acodec": "aac", "audio_channels": channels
+                },
+                "tracks": [],
+            }))
+            .unwrap();
+            let row = summarize("test".into(), &options, &[selection], false, false);
+            let row = serde_json::to_value(row).unwrap();
+            assert_eq!(row["tracks"][0]["audioChannels"], json!(channels));
+            assert_eq!(row["tracks"][0]["kind"], "muxed");
+            assert_eq!(
+                row["warning"]
+                    .as_str()
+                    .is_some_and(|warning| warning.contains("未匹配所选声道")),
+                expected_warning
+            );
+        }
+    }
 
     #[test]
     fn simulation_sums_reported_tracks_and_keeps_unknown_and_estimated_distinct() {

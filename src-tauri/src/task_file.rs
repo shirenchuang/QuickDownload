@@ -543,6 +543,7 @@ mod tests {
             let items = vec![sample(url, "第二课", 2), sample(url, "第一课", 1)];
             let mut download = options(Mode::Video);
             download.include_subtitles = true;
+            download.audio_preference.channels = Some(2);
             let preferences = PlanPreferences {
                 scheduled_at: Some(now_seconds() + 3600),
                 batch_merge: Some(BatchMergeRequest {
@@ -564,6 +565,7 @@ mod tests {
             assert!(imported.tasks.is_empty());
             let restored = imported.plan.unwrap();
             assert!(restored.options.include_subtitles);
+            assert_eq!(restored.options.audio_preference.channels, Some(2));
             assert_eq!(restored.items[0].playlist_index, Some(2));
             assert_eq!(restored.items[1].playlist_index, Some(1));
             assert_eq!(restored.items[0].url, url);
@@ -625,6 +627,7 @@ mod tests {
                 .find(|task| task.id == inputs[0])
                 .unwrap();
             assert_eq!(input.item.title, "第二课");
+            assert_eq!(input.options.audio_preference.channels, Some(2));
             let batch = snapshot
                 .download_batches
                 .get(input.batch_id.as_deref().unwrap())

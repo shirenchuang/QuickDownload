@@ -11,10 +11,38 @@ from shutil import copyfile
 from subprocess import run
 from tempfile import TemporaryDirectory
 from time import monotonic
+from xml.etree import ElementTree
 
 
 def encode_fixture(root: Path, program, *args: str) -> None:
     run((program, "-hide_banner", "-loglevel", "error", "-y", *args), cwd=root, check=True)
+
+
+def smooth_audio_channel_fixture(root: Path, ffmpeg) -> None:
+    ffmpeg("-i", "fixture.mp4", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=5.1",
+           "-t", "2", "-map", "0:v:0", "-map", "0:a:0", "-map", "1:a:0",
+           "-c:v", "copy", "-c:a", "aac", "-ac:a:0", "2",
+           "-f", "smoothstreaming", "channel-tracks")
+    streams = root / "channel-tracks"
+    manifest = ElementTree.parse(streams / "Manifest")
+    parent = manifest.getroot()
+    for stream in list(parent):
+        kind = stream.attrib["Type"]
+        for quality in stream.findall("QualityLevel"):
+            # FFmpeg omits the first time from the manifest but adds it to the fragment name.
+            folder = streams / f'QualityLevels({quality.attrib["Bitrate"]})'
+            fragment, = folder.glob("Fragments(*)")
+            fragment.rename(folder / f"Fragments({kind}=0)")
+            if kind == "audio":
+                stream.remove(quality)
+                attributes = {**stream.attrib, "QualityLevels": "1"}
+                attributes["Language"] = {"2": "en", "6": "fr"}[quality.attrib["Channels"]]
+                track = ElementTree.SubElement(parent, "StreamIndex", attributes)
+                track.append(quality)
+                track.extend(stream.findall("c"))
+        if kind == "audio":
+            parent.remove(stream)
+    manifest.write(streams / "audio-channels.xml", encoding="utf-8", xml_declaration=True)
 
 
 def smoke_media_files(root: Path, port: int, ffmpeg_program="ffmpeg") -> None:
@@ -26,6 +54,7 @@ def smoke_media_files(root: Path, port: int, ffmpeg_program="ffmpeg") -> None:
         "-t", "12", "-c:v", "libx264", "-preset", "fast", "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-movflags", "+faststart", "fixture.mp4",
     )
+    smooth_audio_channel_fixture(root, ffmpeg)
     for codec, size in (("vp9", "1280:720"), ("vp8", "1920:1080")):
         audio = ("-an",) if codec == "vp9" else ("-c:a", "libopus")
         ffmpeg("-i", "fixture.mp4", "-t", "1", "-vf", f"scale={size},fps=5",

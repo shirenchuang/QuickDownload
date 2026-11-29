@@ -3,7 +3,7 @@ import type { FormEvent, ReactNode } from 'react'
 import { api, message, safeWebUrl } from './api'
 import type { AudioPreference, DownloadOptions, NewSubscription, PlaylistPageInfo, Subscription, SubscriptionDestination, SubscriptionOrigin, SubscriptionPreviewRequest, SubscriptionSubtitleSettings, SubscriptionSubtitleView, Task } from './api'
 import { LanguagePreferencePicker } from './LanguagePreferencePicker'
-import { normalizedAudioPreference } from './audio-preference'
+import { audioPreferenceLabel, normalizedAudioPreference } from './audio-preference'
 import { defaultRules, EditSubscriptionRules, subscriptionRuleError, SubscriptionRulesPicker } from './SubscriptionRules'
 import { SubscriptionFiles } from './SubscriptionFiles'
 import { SubscriptionHistory } from './SubscriptionHistory'
@@ -157,7 +157,7 @@ export function Subscriptions({ options, defaultDestination, tasks, initialSourc
       <SubscriptionRulesPicker rules={rules} onChange={setRules} />
       {hasMedia && <LanguagePreferencePicker value={audioPreference} onChange={value => setAudioDraft({ value })}
         disabled={busy !== null || usesManualTracks}
-        inactiveReason={usesManualTracks ? '当前配置使用手动选轨。请在右侧恢复自动选轨后设置订阅的语言偏好。' : undefined} />}
+        inactiveReason={usesManualTracks ? '当前配置使用手动选轨。请在右侧恢复自动选轨后设置订阅的音轨偏好。' : undefined} />}
       {subtitleView && subtitleSettings && <details className="subscription-rule-picker subscription-subtitle-picker">
         <summary>字幕设置 <span>{subtitleSettingsLabel(subtitleSettings)}</span></summary>
         <SubscriptionSubtitleFields view={subtitleView} settings={subtitleSettings} disabled={busy !== null}
@@ -200,7 +200,7 @@ export function Subscriptions({ options, defaultDestination, tasks, initialSourc
             {item.waitingLiveCount ? ` · 等待直播或回放 ${item.waitingLiveCount} 项` : ''}
             {item.lastFiltered ? ' · 排除 ' + item.lastFiltered + ' 项' : ''}
             {item.lastBelowEngagement ? ' · ' + item.lastBelowEngagement + ' 项互动量待达标' : ''}</p>
-          {preference && <p className="task-meta">音轨语言 · {preference.languages.join(' → ')} · {preference.fallback === 'required' ? '无匹配时停止下载' : '无匹配时自动选轨'}</p>}
+          {preference && <p className="task-meta">音轨偏好 · {audioPreferenceLabel(preference)} · {preference.fallback === 'required' ? '无匹配时停止下载' : '无匹配时自动选轨'}</p>}
           {item.subtitleSettings && <p className="task-meta">字幕 · {subtitleSettingsLabel(item.subtitleSettings.settings)}</p>}
           {item.destinationPath && <div className="subscription-destination-choice">
             <p className="subscription-destination-path" title={item.destinationPath}>{item.destinationPath}</p>
@@ -232,7 +232,7 @@ export function Subscriptions({ options, defaultDestination, tasks, initialSourc
             <button className="secondary-button" type="button" disabled={busy !== null || item.checking}
               onClick={() => setEditing(item)}>编辑筛选规则</button>
             {item.supportsAudioPreference === true && <button className="secondary-button" type="button" disabled={busy !== null || item.checking}
-              onClick={() => setEditingAudio(item)}>编辑音轨语言</button>}
+              onClick={() => setEditingAudio(item)}>编辑音轨偏好</button>}
             {item.subtitleSettings && <button className="secondary-button" type="button" disabled={busy !== null || item.checking}
               onClick={() => setEditingSubtitles(item)}>编辑字幕设置</button>}
             {item.destinationPath && <button className="secondary-button" type="button" disabled={busy !== null || item.checking}
@@ -299,7 +299,7 @@ function EditSubscriptionAudio({ initial, onClose, onSave }: {
   onSave: (preference: AudioPreference | undefined) => Promise<void>
 }) {
   const [value, setValue] = useState(() => normalizedAudioPreference(initial))
-  return <SubscriptionEditDialog title="编辑订阅音轨语言" saveLabel="保存音轨语言" onClose={onClose} onSave={() => onSave(value)}>
+  return <SubscriptionEditDialog title="编辑订阅音轨偏好" saveLabel="保存音轨偏好" onClose={onClose} onSave={() => onSave(value)}>
     {saving => <LanguagePreferencePicker value={value} onChange={setValue} disabled={saving} initiallyOpen />}
   </SubscriptionEditDialog>
 }

@@ -25,7 +25,8 @@ export function normalizeSubtitleLanguage(value: string) {
 export function isValidSubtitlePreference(value: unknown): value is SubtitlePreference | undefined {
   if (!isValidAudioPreference(value)) return false
   if (value === undefined) return true
-  return (!('manualOnly' in value) || typeof value.manualOnly === 'boolean' || value.manualOnly === undefined) &&
+  return value.languages.length > 0 &&
+    (!('manualOnly' in value) || typeof value.manualOnly === 'boolean' || value.manualOnly === undefined) &&
     (!('mode' in value) || value.mode === undefined || subtitleSelectionModes.some(mode => mode.id === value.mode)) &&
     new Set(value.languages.map(normalizeSubtitleLanguage)).size === value.languages.length
 }

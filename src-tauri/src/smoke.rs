@@ -5571,6 +5571,168 @@ fn keeps_silent_video_only_when_explicitly_allowed() {
 
 #[test]
 #[ignore = "requires yt-dlp, FFmpeg, and a running tests/media_fixture.py"]
+fn selects_source_audio_channels_in_preview_and_download() {
+    use crate::model::audio_preference::{AudioPreference, Fallback, UNAVAILABLE};
+
+    tauri::async_runtime::block_on(async {
+        let root = tempfile::tempdir().unwrap();
+        let resources = PathBuf::from(std::env::var_os("QD_TEST_RESOURCES").unwrap());
+        let tools = Tools::discover(&resources, root.path().join("cache"));
+        let (_, ffprobe) = tools.ffmpeg_tools().unwrap();
+        let base = std::env::var("QD_TEST_BASE_URL").unwrap();
+        let settings = Settings {
+            destination: root.path().join("Downloads").to_string_lossy().into_owned(),
+            concurrency: 2,
+            connection: Default::default(),
+            transcription: Default::default(),
+            folder_by: Default::default(),
+        };
+        let analysis = tools
+            .analyze(
+                vec![
+                    format!("{base}/channel-tracks/audio-channels.xml"),
+                    format!("{base}/master.m3u8"),
+                ],
+                &settings.connection,
+            )
+            .await
+            .unwrap();
+        let [labelled, unknown] = analysis.items.as_slice() else {
+            panic!("{:?}", analysis.warnings);
+        };
+        let recipe = |count, languages: &[&str]| DownloadOptions {
+            audio_preference: AudioPreference {
+                channels: Some(count),
+                languages: languages.iter().map(|code| (*code).into()).collect(),
+                fallback: Fallback::Required,
+            },
+            ..options(Mode::Video)
+        };
+        let stereo = recipe(2, &["fr", "en"]);
+        let surround = recipe(6, &[]);
+        let missing = recipe(8, &[]);
+        let mut automatic = missing.clone();
+        automatic.audio_preference.fallback = Fallback::Automatic;
+        let mut manual = missing.clone();
+        let video = labelled
+            .formats
+            .iter()
+            .find(|format| format.height.is_some())
+            .unwrap();
+        let audio = labelled
+            .formats
+            .iter()
+            .find(|format| format.audio_channels == Some(2))
+            .unwrap();
+        manual.advanced.format_selector = Some(format!("{}+{}", video.id, audio.id));
+        let mut audio_only = stereo.clone();
+        audio_only.mode = Mode::Audio;
+        audio_only.audio_format = "mp3".into();
+        let queue = Queue::open(
+            &root.path().join("queue.sqlite3"),
+            settings.clone(),
+            tools.clone(),
+        )
+        .unwrap();
+        queue.set_paused(true).unwrap();
+        let cases = [
+            (labelled, stereo, Some((2, "en"))),
+            (labelled, surround, Some((6, "fr"))),
+            (labelled, missing.clone(), None),
+            (unknown, missing, None),
+            (labelled, automatic, None),
+            (labelled, manual, Some((2, "en"))),
+            (labelled, audio_only, Some((2, "en"))),
+        ];
+        let mut expected_outputs = Vec::new();
+        for (item, recipe, expected) in cases {
+            let plan = tools
+                .simulate_download_plan(
+                    vec![item.clone()],
+                    recipe.clone(),
+                    settings.connection.clone(),
+                    None,
+                )
+                .await
+                .unwrap();
+            let plan = serde_json::to_value(plan).unwrap();
+            let row = &plan["rows"][0];
+            let warning = row["warning"].as_str().unwrap_or_default();
+            let selected_audio = row["tracks"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|track| track["kind"] == "audio");
+            if let Some((channels, language)) = expected {
+                let track = selected_audio.unwrap();
+                assert_eq!(track["audioChannels"], channels, "{row}");
+                assert_eq!(
+                    track["language"]
+                        .as_str()
+                        .and_then(crate::model::audio_preference::canonical_code)
+                        .as_deref(),
+                    Some(language),
+                    "{row}"
+                );
+                assert!(!warning.contains("未匹配所选声道"), "{row}");
+            } else if recipe.audio_preference.fallback == Fallback::Automatic {
+                assert!(warning.contains("未匹配所选声道"), "{row}");
+                assert!(
+                    matches!(
+                        selected_audio.unwrap()["audioChannels"].as_u64(),
+                        Some(2 | 6)
+                    ),
+                    "{row}"
+                );
+            } else {
+                assert!(warning.contains(UNAVAILABLE), "{row}");
+                assert_eq!(row["files"], serde_json::json!([]), "{row}");
+            }
+            expected_outputs.push(selected_audio.and_then(|track| track["audioChannels"].as_u64()));
+            assert_eq!(queue.enqueue(vec![item.clone()], recipe).unwrap().added, 1);
+        }
+        queue.set_paused(false).unwrap();
+        let tasks = wait_for_finished(&queue).await;
+        assert_eq!(tasks.len(), expected_outputs.len());
+        for (task, channels) in tasks.iter().zip(expected_outputs) {
+            let Some(channels) = channels else {
+                assert_eq!(task.status, Status::Failed, "{:?}", task.error);
+                assert!(queue.output_path(&task.id).is_err());
+                continue;
+            };
+            assert_eq!(task.status, Status::Done, "{:?}", task.error);
+            let path = queue.output_path(&task.id).unwrap();
+            let probe = Command::new(ffprobe)
+                .args([
+                    "-v",
+                    "error",
+                    "-select_streams",
+                    "a",
+                    "-show_entries",
+                    "stream=channels",
+                    "-of",
+                    "csv=p=0",
+                ])
+                .arg(&path)
+                .output()
+                .unwrap();
+            assert!(
+                probe.status.success(),
+                "{}",
+                String::from_utf8_lossy(&probe.stderr)
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&probe.stdout).trim(),
+                channels.to_string(),
+                "{path:?} ({:?})",
+                task.options.mode
+            );
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires yt-dlp, FFmpeg, and a running tests/media_fixture.py"]
 fn named_quality_caps_select_portrait_video_and_merge_its_audio() {
     use crate::model::QualityBasis;
 
@@ -8760,6 +8922,7 @@ fn source_video_codec_preferences_match_preview_and_real_output() {
         let english = AudioPreference {
             languages: vec!["en".into()],
             fallback: Fallback::Required,
+            channels: None,
         };
         let mut ordered = h264.clone();
         ordered.audio_preference.clone_from(&english);
@@ -8780,7 +8943,7 @@ fn source_video_codec_preferences_match_preview_and_real_output() {
             (
                 &incompatible,
                 None,
-                Some("未找到同时符合视频编码和音轨语言偏好的可用格式"),
+                Some(crate::model::VIDEO_AND_AUDIO_UNAVAILABLE),
             ),
         ] {
             let plan = tools
@@ -8928,6 +9091,7 @@ fn source_picture_preferences_match_preview_and_real_output() {
         ordered.audio_preference = AudioPreference {
             languages: vec!["fr".into(), "en".into()],
             fallback: Fallback::Required,
+            channels: None,
         };
         let mut manual = missing.clone();
         manual.advanced.format_selector = Some("picture-sdr".into());

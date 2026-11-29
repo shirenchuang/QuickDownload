@@ -1,7 +1,7 @@
 import { useId, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { AudioPreference, SubtitlePreference } from './api'
-import { maxAudioLanguages, normalizeAudioLanguage, normalizedAudioPreference } from './audio-preference'
+import { audioChannelLabel, audioPreferenceLabel, isAudioChannelCount, maxAudioLanguages, normalizeAudioLanguage, normalizedAudioPreference } from './audio-preference'
 import { normalizedSubtitlePreference, normalizeSubtitleLanguage, subtitleSelectionModes } from './subtitle-preference'
 import { Icon } from './ui'
 import './audio-preference.css'
@@ -16,10 +16,11 @@ function languageLabel(code: string) {
   return Object.hasOwn(commonLanguages, code) ? `${commonLanguages[code]}（${code}）` : code
 }
 
-export function LanguagePreferencePicker({ value, onChange, kind = 'audio', sourceLanguages = [], disabled, inactiveReason, initiallyOpen, hideFallback, children }: {
+export function LanguagePreferencePicker({ value, onChange, kind = 'audio', sourceLanguages = [], sourceChannels = [], disabled, inactiveReason, initiallyOpen, hideFallback, children }: {
   value?: AudioPreference
   onChange: (value: AudioPreference | undefined) => void
   sourceLanguages?: string[]
+  sourceChannels?: number[]
   disabled?: boolean
   inactiveReason?: string
   initiallyOpen?: boolean
@@ -34,7 +35,10 @@ export function LanguagePreferencePicker({ value, onChange, kind = 'audio', sour
   const languages = preference?.languages ?? []
   const fallback = preference?.fallback ?? 'automatic'
   const subtitles = kind === 'subtitle'
-  const label = subtitles ? '字幕语种优先级' : '音轨语言偏好'
+  const label = subtitles ? '字幕语种优先级' : '音轨偏好'
+  const channels = subtitles ? undefined : preference?.channels
+  const channelChoices = [...new Set([1, 2, 4, 6, 8, ...sourceChannels, channels].filter(isAudioChannelCount))].sort((a, b) => a - b)
+  const summary = preference ? audioPreferenceLabel(preference) : ''
   const languageName = subtitles ? '字幕语言' : '音轨语言'
   const automaticLabel = subtitles ? '自动选择字幕' : '自动选轨'
   const normalize = subtitles ? normalizeSubtitleLanguage : normalizeAudioLanguage
@@ -47,7 +51,7 @@ export function LanguagePreferencePicker({ value, onChange, kind = 'audio', sour
 
   function update(next: string[], nextFallback = fallback) {
     setError('')
-    onChange(normalizedAudioPreference({ languages: next, fallback: nextFallback }))
+    onChange(normalizedAudioPreference({ languages: next, channels, fallback: nextFallback }))
   }
 
   function add(value: string) {
@@ -74,14 +78,27 @@ export function LanguagePreferencePicker({ value, onChange, kind = 'audio', sour
   return <details className="audio-preference" open={initiallyOpen}>
     <summary><span><Icon name={subtitles ? 'subs' : 'audio'} tiny />{label}</span>
       <span className="audio-preference-summary">
-        <span title={languages.join(' → ')}>{inactiveReason ? '手动选轨优先' : languages.length ? languages.join(' → ') : automaticLabel}</span><Icon name="chevron" tiny />
+        <span title={summary}>{inactiveReason ? '手动选轨优先' : summary || automaticLabel}</span><Icon name="chevron" tiny />
       </span>
     </summary>
     <fieldset className="audio-preference-body" disabled={disabled} aria-label={label}>
+      {inactiveReason && <p className="audio-preference-inactive" role="status">{inactiveReason}</p>}
+      {!subtitles && <>
+        <label>源音轨声道
+          <select value={channels ?? ''} onChange={event => {
+            const count = Number(event.currentTarget.value)
+            setError('')
+            onChange(normalizedAudioPreference({ languages, channels: count || undefined, fallback }))
+          }}>
+            <option value="">自动</option>
+            {channelChoices.map(count => <option key={count} value={count}>{audioChannelLabel(count)}</option>)}
+          </select>
+        </label>
+        {channels && <p>按来源标记匹配声道数。导出格式会影响成品规格。</p>}
+      </>}
       <p>{subtitles
         ? '同语种优先人工字幕。通用代码可匹配地区变体。'
-        : '按列表顺序查找，只选择首个匹配语言的一条音轨。通用代码可匹配地区变体，指定变体就按该变体查找。'}</p>
-      {inactiveReason && <p className="audio-preference-inactive" role="status">{inactiveReason}</p>}
+        : '按列表顺序选择第一条匹配的音轨。有声道偏好时会同时匹配。'}</p>
       {languages.length > 0 && <ol className="audio-language-order" aria-label={languageName + '顺序'}>
         {languages.map((code, index) => <li key={code}>
           <span className="audio-language-index">{index + 1}</span>
@@ -111,12 +128,12 @@ export function LanguagePreferencePicker({ value, onChange, kind = 'audio', sour
       {atLimit && <p role="status">已选择 {maxAudioLanguages} 种语言，移除后可继续添加。</p>}
       {error && <p className="audio-preference-error" role="alert">{error}</p>}
       {languages.length > 0 && children}
-      {languages.length > 0 && <div className="audio-preference-fallback">
+      {preference && <div className="audio-preference-fallback">
         {!hideFallback && <label>无匹配时<select aria-label="无匹配时" value={fallback} onChange={event => update(languages, event.currentTarget.value === 'required' ? 'required' : 'automatic')}>
           <option value="automatic">{automaticLabel}</option>
           <option value="required">{subtitles ? '略过来源字幕' : '停止下载'}</option>
         </select></label>}
-        <button className="secondary-button" type="button" onClick={() => { setCustom(''); update([]) }}>清空偏好</button>
+        <button className="secondary-button" type="button" onClick={() => { setCustom(''); setError(''); onChange(undefined) }}>清空偏好</button>
       </div>}
     </fieldset>
   </details>

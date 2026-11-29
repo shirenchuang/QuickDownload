@@ -231,6 +231,7 @@ fn recipe(languages: &[&str], fallback: Fallback) -> DownloadOptions {
             .map(|language| (*language).to_owned())
             .collect(),
         fallback,
+        channels: None,
     };
     recipe.advanced.embed_metadata = true;
     recipe

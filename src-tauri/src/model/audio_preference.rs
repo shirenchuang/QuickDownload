@@ -3,7 +3,7 @@ use std::collections::HashSet;
 
 const LANGUAGE_CODES: &str = include_str!("audio_language_codes.txt");
 const MAX_LANGUAGES: usize = 6;
-pub(crate) const UNAVAILABLE: &str = "未找到符合音轨语言偏好的可用格式";
+pub(crate) const UNAVAILABLE: &str = "未找到符合音轨偏好的可用格式";
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -18,16 +18,21 @@ pub enum Fallback {
 pub struct AudioPreference {
     pub languages: Vec<String>,
     pub fallback: Fallback,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub channels: Option<u32>,
 }
 
 impl AudioPreference {
     pub fn is_empty(&self) -> bool {
-        self.languages.is_empty()
+        self.languages.is_empty() && self.channels.is_none()
     }
 
     pub fn validate(&self) -> Result<(), String> {
         if self.languages.len() > MAX_LANGUAGES {
             return Err(format!("最多可以设置 {MAX_LANGUAGES} 种音轨语言"));
+        }
+        if self.channels == Some(0) {
+            return Err("声道数必须大于 0".into());
         }
         if self
             .languages
@@ -50,16 +55,24 @@ impl AudioPreference {
         Self {
             languages,
             fallback: self.fallback,
+            channels: self.channels,
         }
     }
 
     pub(crate) fn select(&self, default: &str, for_audio: impl Fn(&str) -> String) -> String {
-        let mut choices: Vec<_> = self
-            .normalized()
+        let preference = self.normalized();
+        let channels = preference
+            .channels
+            .map(|count| format!("[audio_channels={count}]"))
+            .unwrap_or_default();
+        let mut choices: Vec<_> = preference
             .languages
             .iter()
-            .map(|code| for_audio(&language_filter(code)))
+            .map(|code| for_audio(&(language_filter(code) + &channels)))
             .collect();
+        if choices.is_empty() && !channels.is_empty() {
+            choices.push(for_audio(&channels));
+        }
         if choices.is_empty() || self.fallback == Fallback::Automatic {
             choices.push(default.to_owned());
         }
@@ -115,6 +128,7 @@ mod tests {
         let preference = AudioPreference {
             languages: vec![" FRA_ca ".into(), "fr-CA".into(), "EN".into(), "jpn".into()],
             fallback: Fallback::Required,
+            channels: None,
         };
         assert!(preference.validate().is_ok());
         assert_eq!(preference.normalized().languages, ["fr-ca", "en", "ja"]);
@@ -134,5 +148,35 @@ mod tests {
         ] {
             assert!(canonical_code(invalid).is_none(), "{invalid}");
         }
+    }
+
+    #[test]
+    fn matches_channel_count_with_or_without_an_ordered_language_preference() {
+        let mut preference = AudioPreference {
+            channels: Some(6),
+            ..Default::default()
+        };
+        let select = |preference: &AudioPreference| {
+            preference.select("bv*+ba/b", |filter| format!("bv+ba{filter}/b{filter}"))
+        };
+        assert!(!preference.is_empty());
+        assert!(preference.validate().is_ok());
+        assert_eq!(
+            select(&preference),
+            "bv+ba[audio_channels=6]/b[audio_channels=6]/bv*+ba/b"
+        );
+        preference.fallback = Fallback::Required;
+        preference.languages = vec!["fr".into(), "en".into()];
+        assert_eq!(
+            select(&preference),
+            concat!(
+                "bv+ba[language~='(?i)^(?:fr|fra|fre)(?:[-_]|$)'][audio_channels=6]/",
+                "b[language~='(?i)^(?:fr|fra|fre)(?:[-_]|$)'][audio_channels=6]/",
+                "bv+ba[language~='(?i)^(?:en|eng)(?:[-_]|$)'][audio_channels=6]/",
+                "b[language~='(?i)^(?:en|eng)(?:[-_]|$)'][audio_channels=6]"
+            )
+        );
+        preference.channels = Some(0);
+        assert!(preference.validate().is_err());
     }
 }
