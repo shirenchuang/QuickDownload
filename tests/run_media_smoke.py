@@ -35,6 +35,7 @@ SMOKE_TESTS = (
     'queue::pending_move::tests::failed_transfer_resumes_at_the_copied_byte_after_moving',
     'queue::destinations::tests::missing_destination_waits_while_other_downloads_run_and_resumes_after_restart',
     'queue::network_retry_tests::network_retry_resumes_real_partial_download_after_reopening_the_queue',
+    'smoke::fresh_retry_downloads_every_byte_after_a_corrupted_partial',
     'queue::shutdown_tests::shutdown_resumes_at_the_actual_partial_offset',
     'queue::site_limit_tests::site_throttle_waits_through_reopen_and_recovers_in_order',
     'smoke::native_download_archive_import_export_skip_and_explicit_retry',

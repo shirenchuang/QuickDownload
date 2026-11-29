@@ -121,6 +121,7 @@ pub(crate) enum SelectionAction {
     Retry,
     RetryNetwork,
     RetrySiteOnce,
+    RestartFromStart,
     Schedule { scheduled_at: u64 },
     ClearSchedule,
 }
@@ -1283,33 +1284,7 @@ impl Queue {
                 requeue_site_retry(task);
             }
             ("restart_from_start", Status::Paused | Status::Failed) => {
-                if runtime.workers.contains_key(id) {
-                    return Err("任务正在停止，请稍后再从头下载。".into());
-                }
-                if task.batch_merge.is_some()
-                    || task.recording_seconds.is_some()
-                    || task.publish_pending
-                    || task.output_path.is_some()
-                    || recovered_output(task).is_some()
-                {
-                    return Err("此任务正在保存成品或已有完成结果，请使用原任务继续处理。".into());
-                }
-                remove_staging = retry_staging_directory(task);
-                task.staging_folder = Some(new_staging_folder_name());
-                requeue_task(task);
-                task.progress = None;
-                task.speed = None;
-                task.eta = None;
-                task.download_step = None;
-                task.network_retry = None;
-                task.rate_limit_retry_used = false;
-                task.size_result = None;
-                task.publication_time = None;
-                task.media_issues.clear();
-                task.video_audio.clear();
-                task.media_files.clear();
-                task.audio_files.clear();
-                task.subtitle_files.clear();
+                remove_staging = requeue_from_start(task, runtime.workers.contains_key(id))?;
             }
             ("retry_archived", Status::Archived) => {
                 task.status = Status::Waiting;
@@ -1460,6 +1435,7 @@ impl Queue {
         let mut next = runtime.snapshot.clone();
         let mut applied = 0;
         let mut cancelling = Vec::new();
+        let mut restarting = Vec::new();
         for task in next.tasks.iter_mut().filter(|task| {
             selected.contains(task.id.as_str()) && !runtime.moving_tasks.contains(&task.id)
         }) {
@@ -1488,6 +1464,14 @@ impl Queue {
                 {
                     requeue_site_retry(task);
                 }
+                (SelectionAction::RestartFromStart, Status::Paused | Status::Failed) => {
+                    let Ok(staging) =
+                        requeue_from_start(task, runtime.workers.contains_key(&task.id))
+                    else {
+                        continue;
+                    };
+                    restarting.push((task.id.clone(), staging));
+                }
                 (SelectionAction::Schedule { scheduled_at }, Status::Waiting) => {
                     task.scheduled_at = Some(scheduled_at);
                 }
@@ -1501,13 +1485,22 @@ impl Queue {
             applied += 1;
         }
         if applied > 0 {
-            runtime.commit(next)?;
+            let finalized: Vec<_> = restarting
+                .iter()
+                .map(|(id, _)| (id.as_str(), false))
+                .collect();
+            runtime.commit_archive(next, &finalized)?;
             for id in cancelling {
                 if let Some(worker) = runtime.workers.get(&id) {
                     worker.cancel.send_replace(true);
                 }
             }
             drop(runtime);
+            for (_, staging) in restarting {
+                if let Some(directory) = staging {
+                    discard_retry_staging(directory);
+                }
+            }
             self.kick();
         }
         Ok(SelectionResult {
@@ -3236,6 +3229,37 @@ fn new_retry_task(
     Ok(task)
 }
 
+fn requeue_from_start(task: &mut Task, active: bool) -> Result<Option<PathBuf>, String> {
+    if active {
+        return Err("任务正在停止，请稍后再从头下载。".into());
+    }
+    if task.batch_merge.is_some()
+        || task.recording_seconds.is_some()
+        || task.publish_pending
+        || task.output_path.is_some()
+        || recovered_output(task).is_some()
+    {
+        return Err("此任务正在保存成品或已有完成结果，请使用原任务继续处理。".into());
+    }
+    let previous = retry_staging_directory(task);
+    task.staging_folder = Some(new_staging_folder_name());
+    requeue_task(task);
+    task.progress = None;
+    task.speed = None;
+    task.eta = None;
+    task.download_step = None;
+    task.network_retry = None;
+    task.rate_limit_retry_used = false;
+    task.size_result = None;
+    task.publication_time = None;
+    task.media_issues.clear();
+    task.video_audio.clear();
+    task.media_files.clear();
+    task.audio_files.clear();
+    task.subtitle_files.clear();
+    Ok(previous)
+}
+
 fn retry_staging_directory(task: &Task) -> Option<PathBuf> {
     (Uuid::parse_str(&task.id).is_ok() && Path::new(&task.destination).is_absolute())
         .then(|| staging_dir(task))
@@ -3990,6 +4014,144 @@ mod tests {
         assert!(queue.action(&original.id, "restart_from_start").is_err());
         assert!(queue.action(&other.id, "restart_from_start").is_err());
         assert!(other_stage.join("keep.mp4.part").is_file());
+    }
+
+    #[test]
+    fn selected_restart_resets_only_eligible_stages_and_preserves_batch_and_merge() {
+        use serde_json::to_value;
+
+        let temp = tempfile::tempdir().unwrap();
+        let queue = paused_queue(temp.path());
+        let scheduled = now_seconds() + 3600;
+        queue
+            .enqueue_items(
+                (1..=8).map(media).collect(),
+                options(Mode::Video),
+                None,
+                Some(scheduled),
+                false,
+                BatchOptions {
+                    failure_limit: Some(2),
+                    merge: Some(BatchMergeRequest {
+                        title: Some("合集".into()),
+                        mode: crate::history_merge::MergeMode::Copy,
+                    }),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let (before, targets) = {
+            let mut runtime = queue.state.lock().unwrap();
+            let mut next = runtime.snapshot.clone();
+            let statuses = [
+                Status::Failed,
+                Status::Paused,
+                Status::Waiting,
+                Status::Paused,
+                Status::Failed,
+                Status::Paused,
+                Status::Paused,
+                Status::Failed,
+                Status::Failed,
+            ];
+            assert_eq!(next.tasks.len(), statuses.len());
+            for (task, status) in next.tasks.iter_mut().zip(statuses) {
+                task.status = status;
+                task.progress = Some(32.0);
+                let stage = staging_dir(task);
+                fs::create_dir_all(&stage).unwrap();
+                fs::write(stage.join("media.mp4.part"), task.id.as_bytes()).unwrap();
+                archive::stage(&mut runtime.db, &task.id, &[format!("test {}", task.id)]).unwrap();
+            }
+            next.tasks[3].publish_pending = true;
+            let recovered_task = &next.tasks[4];
+            let recovered = published_dir(recovered_task);
+            fs::create_dir_all(&recovered).unwrap();
+            output_folders::mark_owned(recovered_task, &recovered).unwrap();
+            fs::write(recovered.join("finished.mp4"), b"already saved").unwrap();
+            runtime.workers.insert(
+                next.tasks[5].id.clone(),
+                Worker {
+                    cancel: watch::channel(false).0,
+                    finish_recording: watch::channel(false).0,
+                    trace: TraceBuilder::default(),
+                    site: None,
+                    recovery_deadline: None,
+                    network_failure: None,
+                },
+            );
+            runtime.moving_tasks.insert(next.tasks[6].id.clone());
+            let mut targets: Vec<_> = next
+                .tasks
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| *index != 7)
+                .map(|(_, task)| task.id.clone())
+                .collect();
+            targets.extend([next.tasks[0].id.clone(), "removed".into()]);
+            let before = next.tasks.clone();
+            runtime.commit(next).unwrap();
+            (before, targets)
+        };
+        let result = queue
+            .apply_selection(
+                &targets,
+                serde_json::from_value(json!({"kind": "restartFromStart"})).unwrap(),
+            )
+            .unwrap();
+        assert_eq!((result.applied, result.skipped), (2, 7));
+        let updated = queue.snapshot();
+        {
+            let mut runtime = queue.state.lock().unwrap();
+            for (index, (old, new)) in before.iter().zip(&updated.tasks).enumerate() {
+                assert_eq!(old.id, new.id);
+                let pending: i64 = runtime
+                    .db
+                    .query_row(
+                        "SELECT count(*) FROM pending_download_archive WHERE task_id = ?1",
+                        [&old.id],
+                        |row| row.get(0),
+                    )
+                    .unwrap();
+                let stage = staging_dir(old);
+                if index < 2 {
+                    assert_eq!(pending, 0);
+                    assert_eq!(new.status, Status::Waiting);
+                    assert_eq!(new.progress, None);
+                    assert_eq!(new.destination, old.destination);
+                    assert_eq!(new.scheduled_at, old.scheduled_at);
+                    assert_eq!(new.batch_id, old.batch_id);
+                    assert_eq!(
+                        to_value(&new.options).unwrap(),
+                        to_value(&old.options).unwrap()
+                    );
+                    assert_ne!(staging_dir(new), stage);
+                    assert!(!stage.exists());
+                } else {
+                    assert_eq!(pending, 1);
+                    assert_eq!(to_value(new).unwrap(), to_value(old).unwrap());
+                    assert_eq!(
+                        fs::read(stage.join("media.mp4.part")).unwrap(),
+                        old.id.as_bytes()
+                    );
+                }
+            }
+            runtime.workers.clear();
+            runtime.moving_tasks.clear();
+        }
+        assert_eq!(
+            fs::read(published_dir(&before[4]).join("finished.mp4")).unwrap(),
+            b"already saved"
+        );
+        drop(queue);
+        let reopened = paused_queue(temp.path()).snapshot();
+        for (saved, expected) in reopened.tasks.iter().zip(&updated.tasks).take(2) {
+            assert_eq!(to_value(saved).unwrap(), to_value(expected).unwrap());
+        }
+        assert_eq!(
+            reopened.tasks[8].batch_merge.as_ref().unwrap().inputs,
+            before[8].batch_merge.as_ref().unwrap().inputs
+        );
     }
 
     #[test]

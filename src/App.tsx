@@ -3,6 +3,7 @@ import type { DragEvent, FormEvent } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { api, batchLinkLimit, mediaIdentity, message, rateLimitedUntil, safeWebUrl } from './api'
 import { FailureDiagnostics } from './FailureDiagnostics'
+import { RestartDownloadDialog } from './RestartDownloadDialog'
 import type { Aria2InstallProgress, GuidedRetryRequest } from './api'
 import type { BatchImport, DownloadOptions, EnqueuePreferences, EnqueueResult, ExternalLink, LinkAnalysis, LinkFailure, MediaItem, PlaylistPageInfo, QueueSelectionAction, Settings as SettingsValue, Snapshot, SourceInfoImport, SubscriptionOrigin, Task, TaskAction, TaskFileResult, TaskProgress, Tools, WorkbookPreview } from './api'
 import { AnalysisFailures } from './AnalysisFailures'
@@ -1064,6 +1065,7 @@ export function App() {
       retry: '已重新排队',
       retryNetwork: '已重新排队',
       retrySiteOnce: '已安排限流重试',
+      restartFromStart: '已安排从头下载',
       schedule: '已设置开始时间',
       clearSchedule: '已取消定时',
     }[action.kind]
@@ -1737,18 +1739,8 @@ export function App() {
           onClick={() => editFailedTask(taskError)}>调整选项后重试</button>
       </div>}
     </Modal>}
-    {restartTask && <Modal title="从头下载" onClose={closeRestart} closeDisabled={busy.has(restartTask.id)}>
-      <p className="detail-name">{restartTask.item.title}</p>
-      <p className="detail-text">确认后会丢弃这个任务的暂存进度，从头下载。任务仍使用原来的下载选项、保存位置和批次顺序。</p>
-      {retryError && <p className="dialog-error" role="alert">{retryError}</p>}
-      <div className="dialog-actions">
-        <button type="button" className="secondary-button" data-autofocus disabled={busy.has(restartTask.id)} onClick={closeRestart}>取消</button>
-        <button type="button" className="primary-button" disabled={busy.has(restartTask.id)}
-          onClick={() => void taskAction(restartTask.id, 'restart_from_start')}>
-          <Icon name="retry" />{busy.has(restartTask.id) ? '正在重新排队…' : '确认从头下载'}
-        </button>
-      </div>
-    </Modal>}
+    {restartTask && <RestartDownloadDialog tasks={[restartTask]} working={busy.has(restartTask.id)} error={retryError}
+      onClose={closeRestart} onConfirm={() => void taskAction(restartTask.id, 'restart_from_start')} />}
     {transcriptionTask && <TaskOutputs key={transcriptionTask.id} task={transcriptionTask} captionView={transcriptionOutput?.captionView}
       transcription={snapshot?.settings.transcription} onTranscriptionConfigured={transcriptionInstalled}
       onClose={() => setTranscriptionOutput(undefined)} downloadHistory={completionProps.downloadHistory} />}

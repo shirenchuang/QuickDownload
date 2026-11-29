@@ -6,6 +6,7 @@ import type { DownloadBatch, GuidedRetryRequest, GuidedRetryResult, PlaybackComp
 import { formatSize } from './size-limits'
 import { HistoryExport } from './HistoryExport'
 import { displaySchedule, EditSchedule } from './SchedulePicker'
+import { RestartDownloadDialog } from './RestartDownloadDialog'
 import { TaskOutputs } from './TaskOutputs'
 import type { DownloadHistoryContext } from './TaskOutputs'
 import { SavedDownloadVersionsDialog, TaskDownloadVersions } from './TaskDownloadVersions'
@@ -159,6 +160,7 @@ const selectionActions: { kind: QueueSelectionAction['kind']; label: string; mat
   { kind: 'pause', label: '暂停', matches: canPauseSelection },
   { kind: 'resume', label: '继续', matches: task => task.status === 'paused' },
   { kind: 'retry', label: '重试', matches: task => task.status === 'failed' },
+  { kind: 'restartFromStart', label: '从头下载', matches: canRestartTask },
   { kind: 'schedule', label: '设置开始时间', matches: task => task.status === 'waiting' },
   { kind: 'clearSchedule', label: '取消定时', matches: task => task.status === 'waiting' && task.scheduledAt != null },
 ]
@@ -470,6 +472,8 @@ export function Queue({ filter, onFilter, query, onQuery, searchRef, onReschedul
   const [selectionError, setSelectionError] = useState('')
   const [priorityMoves, setPriorityMoves] = useState(0)
   const [scheduleSelection, setScheduleSelection] = useState<{ ids: string[]; time?: number }>()
+  const [restartSelection, setRestartSelection] = useState<Task[]>()
+  const [restartError, setRestartError] = useState('')
   const [guidedIds, setGuidedIds] = useState<string[]>()
   const [presetTasks, setPresetTasks] = useState<Task[]>()
   const [transcriptionTasks, setTranscriptionTasks] = useState<Task[]>()
@@ -563,11 +567,27 @@ export function Queue({ filter, onFilter, query, onQuery, searchRef, onReschedul
         tasks.every(task => task.scheduledAt === first) ? first : undefined })
       return
     }
+    if (kind === 'restartFromStart') {
+      setRestartError('')
+      setRestartSelection(tasks)
+      return
+    }
     try {
       await onApplySelection(ids, { kind })
       if (kind === 'prioritize') setPriorityMoves(count => count + 1)
     } catch (failure) {
       setSelectionError(message(failure))
+    }
+  }
+
+  async function restartSelected() {
+    if (!restartSelection || selectionLocked) return
+    setRestartError('')
+    try {
+      await onApplySelection(restartSelection.map(task => task.id), { kind: 'restartFromStart' })
+      setRestartSelection(undefined)
+    } catch (failure) {
+      setRestartError(message(failure))
     }
   }
 
@@ -716,6 +736,8 @@ export function Queue({ filter, onFilter, query, onQuery, searchRef, onReschedul
     {scheduleSelection && <EditSchedule title={`为 ${scheduleSelection.ids.length} 项设置开始时间`} timestamp={scheduleSelection.time}
       onClose={() => setScheduleSelection(undefined)}
       onSave={scheduledAt => onApplySelection(scheduleSelection.ids, { kind: 'schedule', scheduledAt })} />}
+    {restartSelection && <RestartDownloadDialog tasks={restartSelection} working={selectionLocked} error={restartError}
+      onClose={() => setRestartSelection(undefined)} onConfirm={() => void restartSelected()} />}
     {guidedIds && <Suspense fallback={<p className="sr-only" role="status">正在打开批量修复…</p>}>
       <BatchRetryDialog ids={guidedIds} onApply={onApplyGuidedRetries} onClose={() => setGuidedIds(undefined)} />
     </Suspense>}
