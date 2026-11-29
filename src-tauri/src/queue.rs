@@ -5636,9 +5636,15 @@ mod tests {
             "字幕文件（de）、简介"
         );
         assert!(!batch_manifest.contains("Episode 2"));
+        let verified = json!(delivery::verify(&zip_path, cancel.clone(), |_| {}).unwrap());
+        assert_eq!(verified["issueCount"], 0);
         assert_eq!(
-            json!(delivery::verify(&zip_path, cancel.clone(), |_| {}).unwrap())["issueCount"],
-            0
+            verified["attachmentCoverage"],
+            json!({
+                "recoveredTasks": 1,
+                "unresolvedTasks": 1,
+                "unresolved": [{"folder": "001 - 课程", "missing": "字幕文件（de）、简介"}],
+            })
         );
 
         let complete_file_set = || {
