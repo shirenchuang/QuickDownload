@@ -143,8 +143,8 @@ export function mediaIdentity(item: MediaItem) {
 
 export type ClipRange = { start: number; end: number }
 export type SourceCover = { id: string; signature: string; url: string; extension: string; width: number | null; height: number | null }
-export type AudioPreference = { languages: string[]; fallback?: 'automatic' | 'required' }
-export type SubtitlePreference = AudioPreference & { manualOnly?: boolean; mode?: 'first' | 'each' | 'requireAll' }
+export type AudioPreference = { languages: string[]; channels?: number; fallback?: 'automatic' | 'required' }
+export type SubtitlePreference = Pick<AudioPreference, 'languages' | 'fallback'> & { manualOnly?: boolean; mode?: 'first' | 'each' | 'requireAll' }
 export type VideoContainer = 'mp4' | 'mkv' | 'webm' | 'mov' | 'original'
 export type QualityBasis = 'height' | 'shortEdge'
 
@@ -347,7 +347,7 @@ export type SimulatedPlanRow = {
   tracks?: {
     id: string; kind: 'video' | 'audio' | 'muxed' | 'unknown'
     width?: number; height?: number
-    language?: string; note?: string; videoCodec?: string; audioCodec?: string; fps?: number; dynamicRange?: string
+    language?: string; note?: string; videoCodec?: string; audioCodec?: string; audioChannels?: number; fps?: number; dynamicRange?: string
   }[]
   subtitleFormats?: string[]
   processing?: SimulatedProcessingStep[]

@@ -6,7 +6,7 @@ use crate::{
     editing_video,
     live_recording::{self, LiveRecording},
     model::{
-        audio_preference::{Fallback as AudioFallback, UNAVAILABLE as AUDIO_LANGUAGE_UNAVAILABLE},
+        audio_preference::{Fallback as AudioFallback, UNAVAILABLE as AUDIO_PREFERENCE_UNAVAILABLE},
         iso_date_from_timestamp, valid_iso_date, video_picture, web_url, Analysis, DownloadOptions,
         DownloadStep, Format, MediaItem, Mode, QualityBasis, Settings, Subtitle, SubtitleChoice,
         SubtitleSelection, Task, MAX_SAFE_JSON_INTEGER, VIDEO_AND_AUDIO_UNAVAILABLE,
@@ -2571,20 +2571,18 @@ fn download_media_arguments(
                     };
                     command.arg(format!("--format-sort={resolution}{container_sort}"));
                 }
-                let choose = |language: Option<&str>| {
+                let choose = |audio_filter: Option<&str>| {
                     filters
                         .iter()
                         .map(|filter| {
-                            video_format_options(options, &cap, language, filter, quality_first)
+                            video_format_options(options, &cap, audio_filter, filter, quality_first)
                         })
                         .collect::<Vec<_>>()
                         .join("/")
                 };
                 let default = choose(None);
                 let with_sound = match options.active_audio_preference() {
-                    Some(preference) => {
-                        preference.select(&default, |language| choose(Some(language)))
-                    }
+                    Some(preference) => preference.select(&default, |filter| choose(Some(filter))),
                     None => default,
                 };
                 if !options.allows_silent_video() {
@@ -2643,9 +2641,7 @@ fn download_media_arguments(
             || {
                 options.active_audio_preference().map_or_else(
                     || "ba/b".into(),
-                    |preference| {
-                        preference.select("ba/b", |language| format!("ba{language}/b{language}"))
-                    },
+                    |preference| preference.select("ba/b", |filter| format!("ba{filter}/b{filter}")),
                 )
             },
             str::to_owned,
@@ -2689,7 +2685,7 @@ fn video_preference_filters(options: &DownloadOptions) -> Vec<String> {
     );
     let base = required_codec + &required_picture;
     let mut filters = Vec::with_capacity(4);
-    // Audio language is selected first. Within each language, prefer picture specs, then codec.
+    // Audio filters take priority. Within each choice, prefer picture specs, then codec.
     for suffix in [picture.clone() + &codec, picture, codec, String::new()] {
         let filter = base.clone() + &suffix;
         if !filters.contains(&filter) {
@@ -2704,16 +2700,16 @@ const MP4_COPY_VIDEO_FILTER: &str = "[vcodec!~=?'(?i)^(vp0?8x?|theora)([.]|$)']"
 fn video_format_options(
     options: &DownloadOptions,
     cap: &str,
-    language: Option<&str>,
+    audio_filter: Option<&str>,
     filters: &str,
     quality_first: bool,
 ) -> String {
     // A muxed video selected by bv* would keep its existing audio and discard
-    // the preferred detached track. Pair a video-only format with a language match.
-    let video = if language.is_some() { "bv" } else { "bv*" };
-    let language = language.unwrap_or_default();
+    // the preferred detached track. Pair a video-only format with the matching audio.
+    let video = if audio_filter.is_some() { "bv" } else { "bv*" };
+    let audio_filter = audio_filter.unwrap_or_default();
     let generic = |guard: &str| {
-        format!("{video}{cap}{filters}{guard}+ba{language}/b{cap}{filters}{guard}{language}")
+        format!("{video}{cap}{filters}{guard}+ba{audio_filter}/b{cap}{filters}{guard}{audio_filter}")
     };
     let container = options.container.as_str();
     if quality_first {
@@ -2731,7 +2727,7 @@ fn video_format_options(
         _ => return generic(""),
     };
     format!(
-        "{video}{cap}{filters}[ext={container}]+ba[ext={audio_extension}]{language}/b{cap}{filters}[ext={container}]{language}/{}",
+        "{video}{cap}{filters}[ext={container}]+ba[ext={audio_extension}]{audio_filter}/b{cap}{filters}[ext={container}]{audio_filter}/{}",
         generic(""),
     )
 }
@@ -2778,7 +2774,7 @@ fn unavailable_preferred_format(options: &DownloadOptions, message: &str) -> Opt
     match (video, audio) {
         (true, true) => Some(VIDEO_AND_AUDIO_UNAVAILABLE),
         (true, false) => Some(VIDEO_CODEC_UNAVAILABLE),
-        (false, true) => Some(AUDIO_LANGUAGE_UNAVAILABLE),
+        (false, true) => Some(AUDIO_PREFERENCE_UNAVAILABLE),
         (false, false)
             if options.wants_video()
                 && options.advanced.format_selector().is_none()

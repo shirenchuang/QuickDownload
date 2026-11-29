@@ -20,6 +20,7 @@ import { describeFormatSort } from './format-sort'
 import { formatDuration, Icon, Modal, Platform } from './ui'
 import { videoCodecLabels } from './video-codecs'
 import { loudnessLabels, activeAudioLoudness } from './audio-formats'
+import { audioChannelLabel, audioPreferenceLabel, normalizedAudioPreference } from './audio-preference'
 import { fpsLabel, videoPictureLabel } from './video-picture'
 import { storageCoverage, storageGroups, storageLabel, storageNeedsAttention, storageWarning } from './download-storage'
 import { automaticTranscriptionOutputs, transcriptionOutputLanguage, transcriptionOutputLanguages } from './transcription'
@@ -85,7 +86,7 @@ function normalizeSearch(text: string) {
 
 function trackDescription(track: NonNullable<SimulatedPlanRow['tracks']>[number]) {
   return [planTrackLabel[track.kind], trackDimensions(track), track.dynamicRange, fpsLabel(track.fps), track.videoCodec,
-    track.audioCodec, track.note, track.language, track.id].filter(Boolean).join(' · ')
+    track.audioCodec, track.audioChannels && audioChannelLabel(track.audioChannels), track.note, track.language, track.id].filter(Boolean).join(' · ')
 }
 
 function sidecarDescription(file: NonNullable<SimulatedPlanRow['sidecars']>[number]) {
@@ -247,7 +248,7 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
   const retryKeys = new Set(incomplete.filter(row => (row.rateLimitedUntil ?? 0) <= now).map(row => row.key))
   const clipCount = clipRanges(draft.options).length
   const removals = normalizeRemoval(draft.options.removeRanges ?? [])
-  const audioPreference = !draft.options.advanced?.formatSelector?.trim() && draft.options.audioPreference
+  const audioPreference = !draft.options.advanced?.formatSelector?.trim() && normalizedAudioPreference(draft.options.audioPreference)
   const videoCodecPreference = !draft.options.advanced?.formatSelector?.trim() && draft.options.videoCodecPreference
   const videoPicture = !draft.options.advanced?.formatSelector?.trim() && draft.options.videoPicturePreference
   const formatSort = describeFormatSort(draft.options.advanced?.formatSort)
@@ -554,8 +555,8 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
         <span>本批成功完成 {successLimit} 项后暂停</span> : null}
       {(stopOnArchive || stopOnFiltered) && <span>按顺序处理 · {stopOnArchive && stopOnFiltered ? '命中归档或筛选未通过时暂停' :
         stopOnArchive ? '命中归档时暂停' : '筛选未通过时暂停'}</span>}
-      {audioPreference && audioPreference.languages.length > 0 && <span>
-        音轨语言 · {audioPreference.languages.join(' → ')} · {audioPreference.fallback === 'required' ? '无匹配时停止' : '无匹配时自动'}
+      {audioPreference && <span>
+        音轨偏好 · {audioPreferenceLabel(audioPreference)} · {audioPreference.fallback === 'required' ? '无匹配时停止' : '无匹配时自动'}
       </span>}
       {videoCodecPreference && <span>源视频编码 · {videoCodecPreference.required ? '仅选' : '优先'} {videoCodecLabels[videoCodecPreference.codec]}</span>}
       {videoPicture && <span>源画面规格 · {videoPicture.required ? '仅选' : '优先'} {videoPictureLabel(videoPicture)}</span>}

@@ -2617,7 +2617,7 @@ impl Queue {
             .find(|item| item.id == id)
             .ok_or("找不到这个订阅")?;
         if !item.options.supports_audio_preference() {
-            return Err("这个订阅的导出设置不使用音轨语言偏好".into());
+            return Err("这个订阅的导出设置不使用音轨偏好".into());
         }
         item.options.audio_preference = preference.normalized();
         runtime.commit(next)
@@ -7919,6 +7919,7 @@ mod tests {
                 AudioPreference {
                     languages: vec!["FRE_ca".into()],
                     fallback: crate::model::audio_preference::Fallback::Required,
+                    channels: Some(2),
                 },
             )
             .unwrap();
@@ -7949,6 +7950,7 @@ mod tests {
             snapshot.tasks[0].options.audio_preference.fallback,
             crate::model::audio_preference::Fallback::Required
         );
+        assert_eq!(snapshot.tasks[0].options.audio_preference.channels, Some(2));
 
         queue.subscription_action(&id, "disable").unwrap();
         check(&queue, vec![media(3)], SubscriptionScanEnd::SourceEnd);

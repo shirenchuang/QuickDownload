@@ -185,8 +185,8 @@ impl IssueKind {
                 "重新解析链接，选择可用轨道或关闭手动格式选择后重试。",
             ),
             Self::AudioLanguage => (
-                "未找到符合音轨语言偏好的可用格式",
-                "选择「调整选项后重试」，核对可用音轨、画质和容器，或将无匹配时的行为改为自动选轨。",
+                crate::model::audio_preference::UNAVAILABLE,
+                "选择「调整选项后重试」，核对来源音轨的语言或声道数，或将无匹配时的行为改为自动选轨。",
             ),
             Self::VideoCodec => (
                 crate::model::VIDEO_CODEC_UNAVAILABLE,
@@ -194,7 +194,7 @@ impl IssueKind {
             ),
             Self::VideoCodecAndAudioLanguage => (
                 crate::model::VIDEO_AND_AUDIO_UNAVAILABLE,
-                "选择「调整选项后重试」，核对源视频编码和音轨语言，可允许其中一项无匹配时自动选择。",
+                "选择「调整选项后重试」，核对源视频编码和音轨偏好，可允许其中一项无匹配时自动选择。",
             ),
             Self::VideoPicture => (
                 crate::model::video_picture::UNAVAILABLE,
@@ -202,7 +202,7 @@ impl IssueKind {
             ),
             Self::VideoPictureCombined => (
                 crate::model::video_picture::COMBINED_UNAVAILABLE,
-                "选择「调整选项后重试」，核对画面规格、编码和音轨语言，或将其中一项改为自动选择。",
+                "选择「调整选项后重试」，核对画面规格、编码和音轨偏好，或将其中一项改为自动选择。",
             ),
             Self::VideoQuality => (
                 crate::model::video_picture::QUALITY_CAP_UNAVAILABLE,
@@ -317,11 +317,17 @@ const MESSAGE_CATEGORIES: &[(IssueKind, &[&str])] = &[
     ),
     (
         IssueKind::VideoCodecAndAudioLanguage,
-        &[crate::model::VIDEO_AND_AUDIO_UNAVAILABLE],
+        &[
+            crate::model::VIDEO_AND_AUDIO_UNAVAILABLE,
+            "未找到同时符合视频编码和音轨语言偏好的可用格式",
+        ],
     ),
     (
         IssueKind::AudioLanguage,
-        &[crate::model::audio_preference::UNAVAILABLE],
+        &[
+            crate::model::audio_preference::UNAVAILABLE,
+            "未找到符合音轨语言偏好的可用格式",
+        ],
     ),
     (
         IssueKind::Region,

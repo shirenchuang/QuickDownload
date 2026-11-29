@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { api, mediaIdentity, message } from './api'
 import type { DownloadOptions, MediaItem, PlannedVideoAudio, QualityBasis, SimulatedPlanRow } from './api'
+import { audioChannelLabel } from './audio-preference'
 import { trackDimensions, videoAudioSummary } from './plan-media'
 import { RetryTime, useRetryClock } from './RetryTime'
 import { formatSize } from './size-limits'
@@ -26,6 +27,11 @@ function sourceSize(row: SimulatedPlanRow) {
   const scope = row.sourceSizeIncomplete ? '已知轨道' : '源媒体'
   const bytes = (row.approximate ? '约 ' : '') + formatSize(row.sourceBytes)
   return `${scope} ${bytes}${row.sourceSizeIncomplete ? '，其余大小未知' : ''}`
+}
+
+function sourceSound(row?: SimulatedPlanRow) {
+  const counts = new Set(row?.tracks?.flatMap(track => track.audioChannels ? [track.audioChannels] : []))
+  return counts.size ? '源声音 ' + [...counts].map(audioChannelLabel).join(' / ') : undefined
 }
 
 function confirmedRow(row: SimulatedPlanRow) {
@@ -72,6 +78,7 @@ export function SourceDetailsCheck({ item, options, disabled, soundNote, onQuali
   const waiting = until > now
   const details = row && confirmedRow(row) ? row : undefined
   const picture = sourcePicture(details)
+  const audio = sourceSound(details)
   const comparisons = [...entries].flatMap(([entryKey, lookup]) => lookup.state === 'ready' && hasDetails(lookup.row)
     ? [{ key: entryKey, choice: lookup.choice, row: lookup.row }] : [])
   const alternatives = qualityChoices?.filter(choice => choiceKey(choice) !== key) ?? []
@@ -126,6 +133,7 @@ export function SourceDetailsCheck({ item, options, disabled, soundNote, onQuali
         {checking ? '正在核对…' : (current ? '重新核对' : '核对') + purpose}
       </button>
       {soundNote && picture && <span role="status">{picture}</span>}
+      {audio && <span role="status">{audio}</span>}
       {details && <span role="status">{sourceSize(details)}</span>}
       {warning && <span role={current?.state === 'failed' ? 'alert' : 'status'}>{warning}</span>}
       {waiting && <span role="status"><RetryTime until={until} /></span>}
@@ -152,7 +160,7 @@ export function SourceDetailsCheck({ item, options, disabled, soundNote, onQuali
           const title = quality === null ? qualityLabel(null) :
             '最高 ' + qualityLabel(quality, qualityBasis === 'shortEdge' ? undefined : item) +
             (duplicate ? (qualityBasis === 'shortEdge' ? '（短边）' : '（画面高度）') : '')
-          const description = [sourcePicture(entry.row), videoAudioSummary(entry.row.videoAudio), sourceSize(entry.row)]
+          const description = [sourcePicture(entry.row), videoAudioSummary(entry.row.videoAudio), sourceSound(entry.row), sourceSize(entry.row)]
             .filter(Boolean).join(' · ')
           return <li key={entry.key}>
             <div><strong>{title}</strong><p>{description}</p></div>

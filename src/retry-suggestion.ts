@@ -3,7 +3,7 @@ import type { DownloadOptions, RetryChange, RetryEdit } from './api'
 export const retryChangeLabels: Record<RetryChange, string> = {
   automaticFormat: '改用自动选轨',
   removeQualityCap: '取消画质上限，改用最高可用画质',
-  allowAudioFallback: '音轨语言无匹配时可选其他语言',
+  allowAudioFallback: '音轨偏好无匹配时自动选轨',
   allowCodecFallback: '视频编码无匹配时可选其他编码',
   allowPictureFallback: '画面规格无匹配时可选其他规格',
   wholeHls: '从所选 HLS 分段改为整条下载',

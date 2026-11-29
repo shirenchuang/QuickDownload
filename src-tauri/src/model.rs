@@ -269,7 +269,7 @@ pub struct VideoCodecPreference {
 
 pub(crate) const VIDEO_CODEC_UNAVAILABLE: &str = "未找到符合视频编码偏好的可用格式";
 pub(crate) const VIDEO_AND_AUDIO_UNAVAILABLE: &str =
-    "未找到同时符合视频编码和音轨语言偏好的可用格式";
+    "未找到同时符合视频编码和音轨偏好的可用格式";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]

@@ -534,11 +534,11 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
     dynamicRange && dynamicRange !== 'sdr' && (editCompatibleMp4 || options.container === 'mov')
       ? '所选剪辑模式仅处理 SDR。选择 SDR，或改用普通 MP4、MKV、WebM 或随来源导出。' : null
   ) : null
-  const sourceAudioLanguages = target.kind === 'sidecars' ? [] : selected.flatMap(item => (item.formats ?? []).flatMap(format => {
+  const sourceAudioFormats = target.kind === 'sidecars' ? [] : selected.flatMap(item => (item.formats ?? []).filter(format => {
     const codec = format.audioCodec?.trim().toLowerCase()
     const hlsRendition = !codec && format.videoCodec?.toLowerCase() === 'none' &&
       (format.protocol === 'm3u8' || format.protocol === 'm3u8_native')
-    return format.language && ((codec && codec !== 'none') || hlsRendition) ? [format.language] : []
+    return (codec && codec !== 'none') || hlsRendition || (codec !== 'none' && Boolean(format.audioChannels))
   }))
   const usingOriginalClip = hasClip && options.subtitleFormat === 'original'
   const alignedSubtitleFormat = options.subtitleFormat === 'original' || options.subtitleFormat === 'txt'
@@ -1175,7 +1175,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
             </div>}
             {choosingVideo && videoCodecPreference && <p className="field-hint">{advanced?.formatSelector?.trim()
               ? '手动选轨已启用。恢复自动选轨后使用编码偏好。'
-              : mediaAudioPreference ? '先按音轨语言顺序查找，再按视频编码选轨。最终编码取决于导出设置。'
+              : mediaAudioPreference ? '先匹配音轨偏好，再按视频编码选轨。最终编码取决于导出设置。'
                 : '用于选择源视频轨道。最终编码取决于导出设置。'}</p>}
             {choosingVideo && <details className="advanced" open={pictureOpen} onToggle={event => setPictureOpen(event.currentTarget.open)}>
               <summary>源画面规格{videoPicture && !manualVideo && ` · ${videoPictureLabel(videoPicture)}`}</summary>
@@ -1261,9 +1261,11 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
                 {formatSort && !sortPreset && <option value="custom" disabled>自定义排序</option>}
               </SelectField>
             </div>}
-            {target.kind !== 'sidecars' && <LanguagePreferencePicker value={audioPreference} sourceLanguages={sourceAudioLanguages}
+            {target.kind !== 'sidecars' && <LanguagePreferencePicker value={audioPreference}
+              sourceLanguages={sourceAudioFormats.flatMap(format => format.language ?? [])}
+              sourceChannels={sourceAudioFormats.flatMap(format => format.audioChannels ?? [])}
               disabled={enqueueing} onChange={value => assign('audioPreference', value)}
-              inactiveReason={advanced?.formatSelector ? '手动选轨优先。恢复自动选轨后，按此偏好选择语言。' : undefined} />}
+              inactiveReason={advanced?.formatSelector ? '手动选轨优先。恢复自动选轨后会应用此偏好。' : undefined} />}
 
             {options.mode === 'video' && (
               <div className="options-list">
