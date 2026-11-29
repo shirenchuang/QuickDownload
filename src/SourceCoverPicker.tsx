@@ -56,7 +56,7 @@ export function SourceCoverPicker({ item, selected, disabled, onSelect }: Props)
       </> : covers.length ? <>
         <p className="field-hint">点选一张图片，随本次下载保存。</p>
         <div className="source-cover-grid" role="group" aria-label="可用封面">
-          {covers.map(cover => <CoverCard key={cover.id} cover={cover}
+          {covers.map(cover => <CoverCard key={cover.id} cover={cover} source={item.url}
             selected={cover.id === selected?.id && cover.signature === selected.signature} onClick={() => select(cover)} />)}
         </div>
       </> : <p role="status">来源没有提供可选封面。</p>}
@@ -65,10 +65,10 @@ export function SourceCoverPicker({ item, selected, disabled, onSelect }: Props)
   </div>
 }
 
-function CoverCard({ cover, selected, onClick }: { cover: SourceCover; selected: boolean; onClick: () => void }) {
+function CoverCard({ cover, source, selected, onClick }: { cover: SourceCover; source: string; selected: boolean; onClick: () => void }) {
   return <button type="button" className="source-cover-card" aria-pressed={selected} onClick={onClick}>
     <span className="source-cover-image">
-      <SourceImage address={cover.url} lazy recover fallback={reason =>
+      <SourceImage address={cover.url} source={source} lazy fallback={reason =>
         <span>{reason === 'loading' ? '正在加载…' : '预览不可用'}</span>} />
     </span>
     <span className="source-cover-caption">

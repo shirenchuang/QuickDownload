@@ -771,9 +771,11 @@ export const api = {
     invoke<MediaDetailsReport>('batch_media_details', { items }),
   hlsSections: (item: MediaItem) => invoke<HlsSection[]>('hls_sections', { item }),
   listSourceCovers: (item: MediaItem) => invoke<SourceCover[]>('list_source_covers', { item }),
+  refreshSourceCoverUrls: (item: MediaItem) => invoke<string[]>('refresh_source_cover_urls', { item }),
+  previewSourceCover: (source: string, url: string) =>
+    invoke<{ kind: 'browser' | 'unavailable' } | { kind: 'image'; data: string }>('preview_source_cover', { source, url }),
   previewSourceSubtitle: (item: MediaItem, track: SubtitleChoice) =>
     invoke<OutputSubtitleReview>('preview_source_subtitle', { item, track }),
-  previewBilibiliCover: (url: string) => invoke<string | null>('preview_bilibili_cover', { url }),
   analyzePlaylistPage: (url: string, start: number, end: number) =>
     invoke<{ items: MediaItem[]; warnings: string[]; playlist: PlaylistPageInfo; interrupted: boolean }>(
       'analyze_playlist_page', { url, start, end }),

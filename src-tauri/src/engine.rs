@@ -612,6 +612,29 @@ impl Tools {
         item: &MediaItem,
         connection: &Connection,
     ) -> Result<Vec<crate::source_cover::SourceCover>, String> {
+        let document = self.probe_cover_source(item, connection).await?;
+        Ok(crate::source_cover::list(&document))
+    }
+
+    pub async fn refresh_source_cover_urls(
+        &self,
+        item: &MediaItem,
+        connection: &Connection,
+    ) -> Result<Vec<String>, String> {
+        let document = self.probe_cover_source(item, connection).await?;
+        Ok(crate::cover_preview::media_candidates(
+            document["entries"]
+                .as_array()
+                .and_then(|entries| entries.iter().find(|entry| entry.is_object()))
+                .unwrap_or(&document),
+        ))
+    }
+
+    async fn probe_cover_source(
+        &self,
+        item: &MediaItem,
+        connection: &Connection,
+    ) -> Result<Value, String> {
         let url = web_url(&item.url).ok_or("媒体链接无效")?;
         let result = self
             .probe(url.as_str(), Probe::Media(item.playlist_index), connection)
@@ -619,7 +642,7 @@ impl Tools {
         if result.rate_limited {
             return Err(throttled_probe_hint(url.as_str()).into());
         }
-        Ok(crate::source_cover::list(&result.document))
+        Ok(result.document)
     }
 
     pub(crate) async fn source_subtitle_preview(
@@ -3526,17 +3549,7 @@ fn media_with_url(
             }
         }
     }
-    let mut thumbnails = crate::cover_preview::thumbnail_candidates(
-        field(document, "thumbnail").into_iter().chain(
-            document["thumbnails"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .rev()
-                .filter_map(|image| field(image, "url")),
-        ),
-    )
-    .into_iter();
+    let mut thumbnails = crate::cover_preview::media_candidates(document).into_iter();
     let formats: Vec<Format> = document["formats"]
         .as_array()
         .into_iter()

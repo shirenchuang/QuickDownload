@@ -258,6 +258,16 @@ fn selected_source_cover_is_previewed_and_downloaded_through_the_queue() {
             .unwrap();
         assert_eq!(full.thumbnail.as_deref(), Some(large.as_str()));
         assert_eq!(full.thumbnail_alternatives, [small, list_cover, list_backup]);
+        let mut outdated = item.clone();
+        outdated.thumbnail = Some(format!("{base}/expired-cover.jpg"));
+        outdated.thumbnail_alternatives.clear();
+        assert_eq!(
+            tools
+                .refresh_source_cover_urls(&outdated, &settings.connection)
+                .await
+                .unwrap(),
+            [large, format!("{base}/cover-sm.png")],
+        );
 
         let covers = tools
             .source_covers(&item, &settings.connection)

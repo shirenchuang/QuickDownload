@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from 'rea
 import type { ReactNode, Ref } from 'react'
 import { open } from '@tauri-apps/plugin-dialog'
 import type { BatchMergeRequest, ClipRange, DownloadOptions, DownloadStorage, EnqueuePreferences, HlsSection, LinkTime, MediaItem, PlannedVideoAudio, QualityBasis, Settings, SourceCover, SubtitleChoice } from './api'
-import { api, mediaIdentity, message } from './api'
+import { api, mediaIdentity, message, rateLimitedUntil } from './api'
 import { AdvancedOptionsPanel } from './AdvancedOptions'
 import { advancedDefaults, advancedOptionsForTarget, chapterSidecarFormats, thumbnailFormats, thumbnailSelections, writesAdvancedSidecars } from './advanced'
 import type { AdvancedTarget } from './advanced'
@@ -43,7 +43,7 @@ import { isValidDownloadTransfer } from './connection'
 import { filenameReplacementsError, parseFilenameTemplate } from './filename-template'
 import { isSubtitleFormat, normalizedSourceSubtitleFormats, originalClipSubtitleHint, subtitleExtension, subtitleFormats, supportsEmbeddedSubtitles } from './subtitle-formats'
 import { SubtitleSourceFormats } from './SubtitleSourceFormats'
-import { formatDuration, Icon, MediaThumbnail, Modal, Platform, qualityLabel } from './ui'
+import { formatDuration, Icon, Modal, Platform, qualityLabel, SourceImage } from './ui'
 import { mediaCountLabels } from './MediaMetadataFields'
 import { TranscriptionSettings } from './TranscriptionSettings'
 import { transcriptionConfigured } from './transcription'
@@ -989,7 +989,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
     <div className="inspector-form">
       <div className="inspector-scroll">
         {recovery?.note && <p className="retry-draft-note">{recovery.note} 核对后可保存并重试。</p>}
-        {single ? <><SinglePreview item={items[0]} compact={Boolean(planEdit)} />
+        {single ? <><SinglePreview key={mediaIdentity(items[0])} item={items[0]} compact={Boolean(planEdit)} />
           {reviewSingle && singleKey !== undefined && <label className="checkline">
             <input type="checkbox" checked={!unchecked.has(singleKey)} disabled={enqueueing} onChange={event => {
               const next = new Set(unchecked)
@@ -1496,9 +1496,36 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
 }
 
 function SinglePreview({ item, compact = false }: { item: MediaItem; compact?: boolean }) {
+  const [covers, setCovers] = useState<{ urls: string[]; attempt: number }>()
+  const [working, setWorking] = useState(false)
+  const [failure, setFailure] = useState<{ text: string; retryAt?: number }>()
+  const now = useRetryClock([failure?.retryAt])
+  const waiting = failure?.retryAt !== undefined && failure.retryAt > now
+
+  async function refresh() {
+    setWorking(true)
+    setFailure(undefined)
+    try {
+      const urls = await api.refreshSourceCoverUrls(item)
+      setCovers(previous => ({ urls, attempt: (previous?.attempt ?? 0) + 1 }))
+    } catch (error) {
+      setFailure({ text: message(error), retryAt: rateLimitedUntil(error) })
+    } finally {
+      setWorking(false)
+    }
+  }
+
   return <header className="download-media" data-has-cover={!compact}>
     {!compact && <div className="media-cover">
-      <MediaThumbnail item={item} preview />
+      {working ? <div className="media-fallback" role="status">正在重新读取封面…</div> :
+        <SourceImage key={covers?.attempt ?? 0} source={item.url} alt="作品封面"
+          address={covers ? covers.urls[0] ?? null : item.thumbnail}
+          alternatives={covers ? covers.urls.slice(1) : item.thumbnailAlternatives}
+          fallback={reason => reason === 'loading' ? <div className="media-fallback" role="status">正在加载封面…</div> :
+            <div className="media-fallback cover-load-failed">
+              <span>{reason === 'missing' ? '来源未提供封面' : '封面暂时无法加载'}</span>
+              <button className="media-link-button" type="button" disabled={waiting} onClick={() => void refresh()}>重新读取封面</button>
+            </div>} />}
       {item.duration !== null && <time className="duration">{formatDuration(item.duration)}</time>}
     </div>}
     <div className="download-media-info">
@@ -1507,6 +1534,9 @@ function SinglePreview({ item, compact = false }: { item: MediaItem; compact?: b
         <span className="download-media-author" dir="auto" title={item.author}>{item.author}</span></>}
         <LiveBadge status={item.liveStatus} />
       </div>
+      {!compact && failure && <p className="field-hint" role="status">
+        {waiting && failure.retryAt !== undefined ? <RetryTime until={failure.retryAt} /> : failure.text}
+      </p>}
     </div>
   </header>
 }

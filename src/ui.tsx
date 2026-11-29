@@ -1,3 +1,4 @@
+import { isTauri } from '@tauri-apps/api/core'
 import { useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -88,7 +89,7 @@ export function Modal({ title, onClose, children, className, closeDisabled }: {
 
 type SourceImageProps = {
   alt?: string
-  recover?: boolean
+  source?: string
   lazy?: boolean
   fallback: (reason: 'missing' | 'loading' | 'failed') => ReactNode
 }
@@ -106,47 +107,46 @@ export function SourceImage({ address, alternatives = [], ...props }: SourceImag
 }) {
   const urls = [...new Set([address, ...alternatives].map(sourceImageUrl).filter(url => url !== null))].slice(0, 4)
   if (!urls.length) return props.fallback('missing')
-  return <SourceImageAttempts key={JSON.stringify(urls)} urls={urls} {...props} />
+  return <SourceImageAttempts key={JSON.stringify([props.source, urls])} urls={urls} {...props} />
 }
 
-type ImageAttempt = { index: number; status: 'remote' | 'recovering' } |
-  { index: number; status: 'recovered'; preview: string }
+type ImageAttempt = { index: number; status: 'browser' | 'native' } |
+  { index: number; status: 'ready'; data: string }
 
-function SourceImageAttempts({ urls, alt = '', recover = false, lazy = false, fallback }: SourceImageProps & { urls: string[] }) {
-  const [attempt, setAttempt] = useState<ImageAttempt>({ index: 0, status: 'remote' })
+function SourceImageAttempts({ urls, alt = '', source, lazy = false, fallback }: SourceImageProps & { urls: string[] }) {
+  const initial = source && isTauri() ? 'native' : 'browser'
+  const [visible, setVisible] = useState(!lazy || typeof IntersectionObserver === 'undefined')
+  const placeholder = useRef<HTMLSpanElement>(null)
+  const [attempt, setAttempt] = useState<ImageAttempt>({ index: 0, status: initial })
   const url = urls[attempt.index]
   useEffect(() => {
-    if (attempt.status !== 'recovering') return
+    if (visible || !placeholder.current) return
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry?.isIntersecting) setVisible(true)
+    })
+    observer.observe(placeholder.current)
+    return () => observer.disconnect()
+  }, [visible])
+  useEffect(() => {
+    if (!visible || !url || !source || attempt.status !== 'native') return
     let active = true
-    void api.previewBilibiliCover(url).catch(() => null).then(preview => {
+    void api.previewSourceCover(source, url).catch(() => ({ kind: 'unavailable' } as const)).then(preview => {
       if (!active) return
-      setAttempt(preview ? { index: attempt.index, status: 'recovered', preview } :
-        { index: attempt.index + 1, status: 'remote' })
+      if (preview.kind === 'image') setAttempt({ index: attempt.index, status: 'ready', data: preview.data })
+      else if (preview.kind === 'browser') setAttempt({ index: attempt.index, status: 'browser' })
+      else setAttempt({ index: attempt.index + 1, status: 'native' })
     })
     return () => { active = false }
-  }, [attempt, url])
+  }, [attempt, url, source, visible])
+  if (!visible) return <span ref={placeholder}>{fallback('loading')}</span>
   if (!url) return fallback('failed')
-  if (attempt.status === 'recovering') return fallback('loading')
-  return <img key={attempt.index} src={attempt.status === 'recovered' ? attempt.preview : url} alt={alt}
-    loading={lazy ? 'lazy' : undefined} referrerPolicy="no-referrer"
-    onError={() => setAttempt(current => {
-      if (current !== attempt) return current
-      if (attempt.status === 'remote' && recover && bilibiliImage.test(url)) return { ...attempt, status: 'recovering' }
-      return { index: attempt.index + 1, status: 'remote' }
-    })} />
+  if (attempt.status === 'native') return fallback('loading')
+  return <img key={attempt.index} src={attempt.status === 'ready' ? attempt.data : url} alt={alt} referrerPolicy="no-referrer"
+    onError={() => setAttempt(current => current === attempt ? { index: attempt.index + 1, status: initial } : current)} />
 }
 
-export function MediaThumbnail({ item, preview = false }: { item: MediaItem; preview?: boolean }) {
-  const [retry, setRetry] = useState(0)
-  return <SourceImage key={retry} address={item.thumbnail} alternatives={preview ? item.thumbnailAlternatives : undefined}
-    alt={preview ? '作品封面' : ''} recover={preview}
-    fallback={reason => preview && reason === 'failed' ?
-      <div className="media-fallback cover-load-failed">
-        <span>封面暂时无法加载</span>
-        <button className="media-link-button" type="button" onClick={() => setRetry(previous => previous + 1)}>重载封面</button>
-      </div> : <div className="media-fallback"><Icon name="video" />
-        {preview && <span>{reason === 'missing' ? '来源未提供封面' : '正在加载封面…'}</span>}
-      </div>} />
+export function MediaThumbnail({ item }: { item: MediaItem }) {
+  return <SourceImage address={item.thumbnail} fallback={() => <div className="media-fallback"><Icon name="video" /></div>} />
 }
 
 export function Platform({ source }: { source: string }) {
