@@ -1,10 +1,12 @@
 use crate::{
+    automatic_transcription::SourceStamp,
     history_merge::{self, OutputTrack},
     output_inventory::{self, Review, SUBTITLE_PREVIEW_BYTES},
     track_export,
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    fs,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -12,6 +14,36 @@ use tempfile::TempDir;
 use tokio::sync::{watch, Semaphore};
 
 static PREVIEW_SLOTS: Semaphore = Semaphore::const_new(2);
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+pub(crate) struct PreviewedTrack {
+    pub(crate) index: usize,
+    stamp: SourceStamp,
+}
+
+impl PreviewedTrack {
+    fn stamp(source: &Path) -> Option<SourceStamp> {
+        let metadata = fs::symlink_metadata(source).ok()?;
+        metadata
+            .is_file()
+            .then(|| SourceStamp::from_metadata(&metadata))
+            .flatten()
+    }
+
+    pub(crate) fn verify(self, source: &Path) -> Result<(), String> {
+        if Self::stamp(source) != Some(self.stamp) {
+            return Err("成品文件已变更，请重新读取内嵌字幕后再截取。".into());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Serialize)]
+pub(crate) struct Preview {
+    #[serde(flatten)]
+    review: Review,
+    pub(crate) selection: PreviewedTrack,
+}
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -129,11 +161,13 @@ pub(crate) async fn preview(
     index: usize,
     ffmpeg: &Path,
     ffprobe: &Path,
-) -> Result<Review, String> {
+) -> Result<Preview, String> {
     let _slot = PREVIEW_SLOTS
         .try_acquire()
         .map_err(|_| "正在读取其他字幕，请稍后重试。")?;
     tokio::time::timeout(Duration::from_secs(25), async {
+        let stamp = PreviewedTrack::stamp(source).ok_or("无法核对视频文件，请刷新成品清单。")?;
+        let selection = PreviewedTrack { index, stamp };
         let (_active, mut cancel) = watch::channel(false);
         let media = history_merge::inspect_output_cancellable(source, ffprobe, &mut cancel).await?;
         let track = media
@@ -153,7 +187,9 @@ pub(crate) async fn preview(
             Some(SUBTITLE_PREVIEW_BYTES + 1),
         )
         .await?;
-        output_inventory::subtitle_preview(&work.path().join(name))
+        selection.verify(source)?;
+        let review = output_inventory::subtitle_preview(&work.path().join(name))?;
+        Ok(Preview { review, selection })
     })
     .await
     .map_err(|_| "读取内嵌字幕超时。可尝试导出这条字幕。")?

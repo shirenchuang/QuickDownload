@@ -6036,9 +6036,33 @@ fn soft_subtitle_mp4_and_legacy_copy_keep_captions_and_originals() {
             let preview = crate::subtitle_export::preview(&new, subtitle.index, ffmpeg, ffprobe)
                 .await
                 .unwrap();
+            let previewed_track = preview.selection;
             let preview = serde_json::to_value(preview).unwrap();
             assert_eq!(preview["cues"][0]["startMillis"], 120);
             assert_eq!(preview["cues"][1]["text"], "中文字幕第二行");
+            let excerpts = crate::history_clips::export(
+                &new,
+                vec![crate::clips::ClipRange { start: 0.12, end: 0.58 }],
+                crate::history_clips::ExportOptions {
+                    destination: scratch.path(),
+                    content: crate::history_clips::Content::Video(editing_video::ExportFormat::Mp4),
+                    subtitles: false,
+                    transcription: None,
+                    embedded_subtitle: Some(crate::history_clips::EmbeddedSubtitle {
+                        track: previewed_track,
+                        include: true,
+                    }),
+                    ffmpeg,
+                    ffprobe,
+                },
+                cancel.clone(),
+                |_| {},
+            )
+            .await
+            .unwrap();
+            assert_eq!(excerpts.paths.len(), 1);
+            let aligned = fs::read_to_string(excerpts.paths[0].with_extension("srt")).unwrap();
+            assert!(aligned.contains("00:00:00,000 --> 00:00:00,460\n原字幕时间轴"));
             assert_eq!(fs::read(&source).unwrap(), source_bytes);
             if recode {
                 continue;

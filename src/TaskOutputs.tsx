@@ -1,6 +1,6 @@
 import { Fragment, lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { api, message } from './api'
-import type { ClipRange, MediaItem, OutputFile, OutputReview, OutputTrack, PlaybackCompatibility, Task, TaskOutputs as Inventory } from './api'
+import type { ClipRange, MediaItem, OutputFile, OutputReview, OutputTrack, PlaybackCompatibility, PreviewedSubtitleTrack, Task, TaskOutputs as Inventory } from './api'
 import { formatClipTime } from './MediaDetails'
 import { mediaTagFields } from './media-tags'
 import { formatSize } from './size-limits'
@@ -167,6 +167,7 @@ function ReviewContents({ taskId, item, file, onBack, locked, transcription, onT
   const [loading, setLoading] = useState(true)
   const [opening, setOpening] = useState<'play' | 'locate' | 'original'>()
   const [clipRange, setClipRange] = useState<ClipRange>()
+  const [embeddedClip, setEmbeddedClip] = useState<{ range: ClipRange; track: PreviewedSubtitleTrack }>()
   const [readError, setReadError] = useState('')
   const [openError, setOpenError] = useState('')
   const back = useRef<HTMLButtonElement>(null)
@@ -214,7 +215,9 @@ function ReviewContents({ taskId, item, file, onBack, locked, transcription, onT
       </p>
       {subtitles.some(track => track.subtitleExport?.text) && <EmbeddedSubtitlePreview taskId={taskId}
         name={file.name} tracks={subtitles.filter(track => track.subtitleExport?.text)} locked={locked}
-        expanded={isSoftSubtitleVideo(file)} />}
+        expanded={isSoftSubtitleVideo(file)} onClip={audio.length || video.length ? (range, track) => setEmbeddedClip({ range, track }) : undefined} />}
+      {embeddedClip && <SubtitleClipDialog taskId={taskId} name={file.name} range={embeddedClip.range}
+        source={{ media: result, track: embeddedClip.track }} onClose={() => setEmbeddedClip(undefined)} />}
       <ul className="output-review-tracks" aria-label="成品轨道">
         {result.tracks.map(track => <TrackRow key={track.index} track={track} />)}
       </ul>
@@ -275,7 +278,7 @@ function ReviewContents({ taskId, item, file, onBack, locked, transcription, onT
         onClip={origin?.verified && !locked ? setClipRange : undefined} />
       {!file.translationSource && ['SRT', 'VTT', 'ASS', 'SSA'].includes(extensionOf(file.name) ?? '') &&
         <SubtitleTranslation taskId={taskId} name={file.name} locked={locked} />}
-      {origin?.verified && clipRange && <SubtitleClipDialog taskId={taskId} name={origin.name} subtitle={file.name}
+      {origin?.verified && clipRange && <SubtitleClipDialog taskId={taskId} name={origin.name} source={{ subtitle: file.name }}
         range={clipRange} onClose={() => setClipRange(undefined)} />}
     </>}
     {(result?.kind === 'source' || result?.kind === 'description') && <SourceOutputReview review={result} />}

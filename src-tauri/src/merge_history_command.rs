@@ -556,6 +556,7 @@ pub struct ClipExportRequest {
     transcription_version: Option<String>,
     #[serde(default)]
     include_transcription: bool,
+    embedded_subtitle: Option<history_clips::EmbeddedSubtitle>,
 }
 
 #[tauri::command]
@@ -577,6 +578,7 @@ pub async fn export_history_clips(
         job_id,
         transcription_version,
         include_transcription,
+        embedded_subtitle,
     } = request;
     let content = match (format, audio.as_ref()) {
         (Some(format), None) => history_clips::Content::Video(format),
@@ -586,7 +588,11 @@ pub async fn export_history_clips(
     if include_transcription && transcription_version.is_none() {
         return Err("请选择要保存的转写字幕版本。".into());
     }
-    history_clips::validate(&ranges, content, subtitles, include_transcription)?;
+    if embedded_subtitle.is_some() && (subtitles || transcription_version.is_some()) {
+        return Err("请确认要随片段保存的字幕来源。".into());
+    }
+    let align_subtitle = include_transcription || embedded_subtitle.is_some_and(|subtitle| subtitle.include);
+    history_clips::validate(&ranges, content, subtitles, align_subtitle)?;
     let (_reservation, mut cancel) = jobs.begin(job_id)?;
     let tools = queue.tools.refreshed();
     let (ffmpeg, ffprobe) = tools.ffmpeg_tools()?;
@@ -612,6 +618,9 @@ pub async fn export_history_clips(
     .map_err(|_| "无法核对片段来源。")??;
     if *cancel.borrow() {
         return Ok(None);
+    }
+    if let Some(subtitle) = embedded_subtitle {
+        subtitle.track.verify(&source)?;
     }
     let directory = source
         .parent()
@@ -648,6 +657,7 @@ pub async fn export_history_clips(
         content,
         subtitles,
         transcription: transcription.as_deref(),
+        embedded_subtitle,
         ffmpeg,
         ffprobe,
     };

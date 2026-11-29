@@ -33,7 +33,7 @@ export function SubtitleOutputReview({ review, transcript, source, embedded, onC
   }, [cues, query])
   const count = matched?.length ?? 0
   const pages = Math.ceil(count / pageSize)
-  const canPickRange = source && onClip && cues && cues.length > 1 &&
+  const canPickRange = (source || embedded) && onClip && cues && cues.length > 1 &&
     cues.some(cue => cue.endMillis !== null && cue.endMillis > cue.startMillis)
   const label = terms.length ? '搜索结果' : review.truncated ? '预览文字' : '字幕文字'
   const rawLabel = review.truncated ? '原文预览' : transcript ? '文字稿' : '原文'
@@ -73,7 +73,8 @@ export function SubtitleOutputReview({ review, transcript, source, embedded, onC
           const end = cue.endMillis
           const canEnd = end !== null && cue.startMillis >= start && end > start
           const pickingStart = clipSelection?.step === 'start'
-          const action = pickingStart ? '从这里开始' : clipSelection ? '在这里结束并加入' : clipLabel
+          const action = pickingStart ? '从这里开始' : clipSelection ?
+            (source ? '在这里结束并加入' : '在这里结束并截取') : clipLabel
           return <li key={page * pageSize + index}>
             <div className="subtitle-review-cue-heading">
               <span className="subtitle-review-time">
@@ -83,7 +84,10 @@ export function SubtitleOutputReview({ review, transcript, source, embedded, onC
               {onClip && (canEnd || clipSelection) && <button type="button" className="media-link-button"
                 disabled={!pickingStart && !canEnd} onClick={() => {
                   if (pickingStart) setClipSelection({ step: 'end', start: cue.startMillis })
-                  else if (canEnd) onClip({ start: start / 1000, end: end / 1000 })
+                  else if (canEnd) {
+                    if (!source) setClipSelection(undefined)
+                    onClip({ start: start / 1000, end: end / 1000 })
+                  }
                 }}><Icon name="clock" tiny />{action}</button>}
             </div>
             <p>{cue.text}</p>

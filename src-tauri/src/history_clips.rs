@@ -47,8 +47,15 @@ pub(crate) struct ExportOptions<'a> {
     pub(crate) content: Content<'a>,
     pub(crate) subtitles: bool,
     pub(crate) transcription: Option<&'a Path>,
+    pub(crate) embedded_subtitle: Option<EmbeddedSubtitle>,
     pub(crate) ffmpeg: &'a Path,
     pub(crate) ffprobe: &'a Path,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+pub(crate) struct EmbeddedSubtitle {
+    pub(crate) track: subtitle_export::PreviewedTrack,
+    pub(crate) include: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -93,7 +100,7 @@ pub(crate) fn validate(
             return Err("另存片段字幕需要选择精确视频导出。".into());
         }
         if transcription && audio.format == "original" {
-            return Err("要另存与片段对齐的转写字幕，请选择精确音频格式。".into());
+            return Err("要另存与片段对齐的字幕，请选择精确音频格式。".into());
         }
         audio_export::validate_format(
             &audio.format,
@@ -239,8 +246,14 @@ pub(crate) async fn export(
         &ranges,
         options.content,
         options.subtitles,
-        options.transcription.is_some(),
+        options.transcription.is_some()
+            || options
+                .embedded_subtitle
+                .is_some_and(|subtitle| subtitle.include),
     )?;
+    if let Some(subtitle) = options.embedded_subtitle {
+        subtitle.track.verify(source)?;
+    }
     crate::model::validate_selected_directory(options.destination)?;
     let media =
         history_merge::inspect_output_cancellable(source, options.ffprobe, &mut cancel).await?;
@@ -298,15 +311,36 @@ pub(crate) async fn export(
             )
         }
     };
-    let transcription = match options.transcription {
-        Some(path) => Some(Transcription::read(path).await?),
-        None => None,
-    };
     history_merge::check_cancel(&cancel)?;
     let work = track_export::work_directory(source, options.destination, "片段")?;
     let directory = work.path().to_owned();
     let subtitle_scratch = tempfile::tempdir_in(&directory)
         .map_err(|error| format!("无法创建片段字幕临时目录。{error}"))?;
+    let transcription = if let Some(path) = options.transcription {
+        Some(Transcription::read(path).await?)
+    } else if let Some(subtitle) = options
+        .embedded_subtitle
+        .filter(|subtitle| subtitle.include)
+    {
+        let tracks = subtitle_export::plan(
+            &media.tracks,
+            &[subtitle.track.index],
+            subtitle_export::Format::Srt,
+        )?;
+        history_merge::write_subtitle_tracks_with_limit(
+            source,
+            subtitle_scratch.path(),
+            &tracks,
+            options.ffmpeg,
+            &mut cancel,
+            Some(SUBTITLE_LIMIT as usize + 1),
+        )
+        .await?;
+        subtitle.track.verify(source)?;
+        Some(Transcription::read(&subtitle_scratch.path().join(&tracks[0].name)).await?)
+    } else {
+        None
+    };
     let (subtitles, warnings) = if options.subtitles {
         export_source_subtitles(
             source,
@@ -345,6 +379,9 @@ pub(crate) async fn export(
         });
         let name = format!("{stem} - {label}.{extension}");
         let saved = async {
+            if let Some(subtitle) = options.embedded_subtitle {
+                subtitle.track.verify(source)?;
+            }
             let stage = tempfile::Builder::new()
                 .prefix(".quickdownload-clip-")
                 .tempdir_in(&directory)
@@ -396,6 +433,9 @@ pub(crate) async fn export(
                 false
             };
             history_merge::check_cancel(&cancel)?;
+            if let Some(subtitle) = options.embedded_subtitle {
+                subtitle.track.verify(source)?;
+            }
             let final_dir = directory.join(&label);
             rename_exclusive(stage.path(), &final_dir)
                 .map_err(|error| format!("无法保存片段。{error}"))?;
@@ -600,6 +640,7 @@ mod tests {
             content: Content::Audio(audio),
             subtitles: false,
             transcription: None,
+            embedded_subtitle: None,
             ffmpeg,
             ffprobe,
         };
@@ -772,6 +813,12 @@ mod tests {
             "1\n00:00:00,500 --> 00:00:01,500\n开场\n\n2\n00:00:02,000 --> 00:00:03,000\n蓝色\n",
         )
         .unwrap();
+        let second = directory.join("另一轨.srt");
+        fs::write(
+            &second,
+            "1\n00:00:02,000 --> 00:00:03,000\nSecond subtitle track\n",
+        )
+        .unwrap();
         let source = directory.join("讲座.mp4");
         run(ffmpeg, |command| {
             command
@@ -795,6 +842,8 @@ mod tests {
                     "-i",
                 ])
                 .arg(&captions)
+                .arg("-i")
+                .arg(&second)
                 .args([
                     "-filter_complex",
                     "[0:v][1:v]concat=n=2:v=1:a=0[v]",
@@ -806,6 +855,8 @@ mod tests {
                     "3:a",
                     "-map",
                     "4:s",
+                    "-map",
+                    "5:s",
                     "-c:v",
                     "libx264",
                     "-g",
@@ -847,6 +898,7 @@ mod tests {
             content: Content::Video(format),
             subtitles,
             transcription: None,
+            embedded_subtitle: None,
             ffmpeg,
             ffprobe,
         };
@@ -907,6 +959,46 @@ mod tests {
         assert!(fs::read_to_string(caption)
             .unwrap()
             .contains("00:00:00,100 --> 00:00:00,500\n开场"));
+
+        let preview = subtitle_export::preview(&source, 4, ffmpeg, ffprobe)
+            .await
+            .unwrap();
+        let selected = EmbeddedSubtitle {
+            track: preview.selection,
+            include: true,
+        };
+        let selected_options = || ExportOptions {
+            embedded_subtitle: Some(selected),
+            ..options(ExportFormat::Mp4, false)
+        };
+        let clipped = export(
+            &source,
+            inputs.to_vec(),
+            selected_options(),
+            cancel.clone(),
+            |_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(clipped.results[0].subtitles, ["讲座 - 片段 001.srt"]);
+        let text = fs::read_to_string(clipped.paths[0].with_extension("srt")).unwrap();
+        assert!(text.contains("00:00:00,650 --> 00:00:00,900\nSecond subtitle track"));
+        assert!(!text.contains("开场"));
+        assert!(clipped.results[1].transcription_missing);
+        assert!(!clipped.paths[1].with_extension("srt").exists());
+        let copy = directory.join("已更换.mp4");
+        fs::write(&copy, b"file replaced after preview").unwrap();
+        assert!(export(
+            &copy,
+            vec![inputs[0]],
+            selected_options(),
+            cancel.clone(),
+            |_| {}
+        )
+        .await
+        .err()
+        .unwrap()
+        .contains("成品文件已变更"));
 
         let prores = export(
             &source,

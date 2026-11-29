@@ -470,6 +470,7 @@ export type OutputReview = { kind: 'media'; duration: number | null; tracks: Out
   | OutputSourceReview
 export type OutputSubtitleReview = { kind: 'subtitle'; text: string; truncated: boolean;
   cues?: { startMillis: number; endMillis: number | null; text: string }[] }
+export type PreviewedSubtitleTrack = { index: number; stamp: { bytes: number; modified: { secs: number; nanos: number } } }
 export type ReplayChatFilter = { query: string; startMillis?: number; endMillis?: number }
 export type ReplayChatCursor = { byte: number; action: number; fileSize: number; modifiedSeconds: number; modifiedNanos: number }
 export type ReplayChatMessage = {
@@ -515,7 +516,8 @@ export type HistoryClipsReceipt = {
   warnings: string[]
   cancelled: boolean
 }
-type ClipTranscriptionSelection = { transcriptionVersion: string; includeTranscription: boolean }
+type ClipSubtitleSelection = { transcriptionVersion: string; includeTranscription: boolean } |
+  { embeddedSubtitle: { track: PreviewedSubtitleTrack; include: boolean } }
 export type HistoryFrameFormat = 'png' | 'jpg' | 'webp'
 type HistoryFrameOptions = { track: number; format: HistoryFrameFormat; maxEdge?: number }
 export type HistoryFramesReceipt = {
@@ -839,7 +841,7 @@ export const api = {
   revealTaskFile: (id: string, name: string) => invoke<void>('reveal_task_file', { id, name }),
   reviewTaskOutput: (id: string, name: string) => invoke<OutputReview>('review_task_output', { id, name }),
   previewEmbeddedSubtitle: (id: string, name: string, track: number) =>
-    invoke<OutputSubtitleReview>('preview_embedded_subtitle', { id, name, track }),
+    invoke<OutputSubtitleReview & { selection: PreviewedSubtitleTrack }>('preview_embedded_subtitle', { id, name, track }),
   readSavedComments: (id: string, name: string, filter: SavedCommentFilter, page: number) =>
     invoke<SavedCommentPage>('read_saved_comments', { id, name, filter, page }),
   exportSavedComments: (id: string, name: string, filter: SavedCommentFilter) =>
@@ -865,11 +867,11 @@ export const api = {
   cancelHistoryOperation: (jobId: string) => invoke<void>('cancel_history_operation', { jobId }),
   revealHistoryVideo: (jobId: string, index?: number) => invoke<void>('reveal_history_video', { jobId, index }),
   exportHistoryClips: (id: string, name: string, ranges: ClipRange[], format: HistoryVideoFormat, subtitles: boolean,
-    jobId: string, update: (progress: BatchFileProgress) => void, transcription?: ClipTranscriptionSelection) =>
-    invoke<HistoryClipsReceipt | null>('export_history_clips', { request: { id, name, ranges, format, subtitles, jobId, ...transcription }, onProgress: new Channel(update) }),
+    jobId: string, update: (progress: BatchFileProgress) => void, subtitle?: ClipSubtitleSelection) =>
+    invoke<HistoryClipsReceipt | null>('export_history_clips', { request: { id, name, ranges, format, subtitles, jobId, ...subtitle }, onProgress: new Channel(update) }),
   exportHistoryAudioClips: (id: string, name: string, ranges: ClipRange[], audio: HistoryAudioClipOptions,
-    jobId: string, update: (progress: BatchFileProgress) => void, transcription?: ClipTranscriptionSelection) =>
-    invoke<HistoryClipsReceipt | null>('export_history_clips', { request: { id, name, ranges, audio, jobId, ...transcription }, onProgress: new Channel(update) }),
+    jobId: string, update: (progress: BatchFileProgress) => void, subtitle?: ClipSubtitleSelection) =>
+    invoke<HistoryClipsReceipt | null>('export_history_clips', { request: { id, name, ranges, audio, jobId, ...subtitle }, onProgress: new Channel(update) }),
   previewHistoryFrame: (id: string, name: string, track: number, time: number, jobId: string) =>
     invoke<ArrayBuffer>('preview_history_frame', { request: { id, name, track, time, jobId } }),
   exportHistoryFrames: (id: string, name: string, times: number[], options: HistoryFrameOptions, jobId: string,

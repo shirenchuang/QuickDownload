@@ -911,7 +911,7 @@ async fn preview_embedded_subtitle(
     id: String,
     name: String,
     track: usize,
-) -> Result<output_inventory::Review, String> {
+) -> Result<subtitle_export::Preview, String> {
     let task = queue.finished_task(&id)?;
     let (source, kind) =
         tauri::async_runtime::spawn_blocking(move || output_inventory::review_file(&task, &name))

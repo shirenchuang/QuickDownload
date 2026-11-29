@@ -1,20 +1,21 @@
 import { useState } from 'react'
 import { api, message } from './api'
-import type { OutputSubtitleReview, OutputTrack } from './api'
+import type { ClipRange, OutputSubtitleReview, OutputTrack, PreviewedSubtitleTrack } from './api'
 import { SubtitleOutputReview } from './SubtitleOutputReview'
 import { Icon } from './ui'
 import './embedded-track-export.css'
 
-export function EmbeddedSubtitlePreview({ taskId, name, tracks, locked, expanded }: {
+export function EmbeddedSubtitlePreview({ taskId, name, tracks, locked, expanded, onClip }: {
   taskId: string
   name: string
   tracks: OutputTrack[]
   locked: boolean
   expanded: boolean
+  onClip?: (range: ClipRange, track: PreviewedSubtitleTrack) => void
 }) {
   const [track, setTrack] = useState(() => (tracks.find(track => track.default) ?? tracks[0]).index)
   const [loading, setLoading] = useState(false)
-  const [review, setReview] = useState<OutputSubtitleReview>()
+  const [review, setReview] = useState<OutputSubtitleReview & { selection: PreviewedSubtitleTrack }>()
   const [error, setError] = useState('')
 
   async function preview() {
@@ -52,7 +53,8 @@ export function EmbeddedSubtitlePreview({ taskId, name, tracks, locked, expanded
       </div>
       {loading && <p className="field-hint" role="status">正在读取字幕…</p>}
       {error && <p className="dialog-error" role="alert">{error}</p>}
-      {review && <SubtitleOutputReview review={review} transcript={false} embedded />}
+      {review && <SubtitleOutputReview review={review} transcript={false} embedded
+        onClip={onClip && !locked && review.selection ? range => onClip(range, review.selection) : undefined} />}
     </div>
   </details>
 }
