@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ReactNode, Ref } from 'react'
 import { open } from '@tauri-apps/plugin-dialog'
-import type { BatchMergeRequest, ClipRange, DownloadOptions, DownloadStorage, EnqueuePreferences, HlsSection, LinkTime, MediaItem, QualityBasis, Settings, SourceCover, SubtitleChoice } from './api'
+import type { BatchMergeRequest, ClipRange, DownloadOptions, DownloadStorage, EnqueuePreferences, HlsSection, LinkTime, MediaItem, PlannedVideoAudio, QualityBasis, Settings, SourceCover, SubtitleChoice } from './api'
 import { api, mediaIdentity, message } from './api'
 import { AdvancedOptionsPanel } from './AdvancedOptions'
 import { advancedDefaults, advancedOptionsForTarget, chapterSidecarFormats, thumbnailFormats, thumbnailSelections, writesAdvancedSidecars } from './advanced'
@@ -56,7 +56,8 @@ import { folderGroupingLabel } from './FolderOrganization'
 import { formatSortPresets } from './format-sort'
 import { isLiveCandidate, isValidLiveLimit } from './live-recording'
 import { SourceCoverPicker } from './SourceCoverPicker'
-import { SourceSizeCheck } from './SourceSizeCheck'
+import { SourceDetailsCheck } from './SourceDetailsCheck'
+import { videoAudioSummary } from './plan-media'
 import { storageLabel, storageNeedsAttention } from './download-storage'
 import { DownloadTranscriptionOptions } from './DownloadTranscriptionOptions'
 
@@ -931,6 +932,19 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
     selected[0].liveStatus !== 'post_live' && !recordLive && advanced?.waitForVideo == null &&
     !advanced?.liveFromStart && !hasClip && !hasRemoval && !advanced?.chapterFilter && !hlsSections.length
     ? downloadOptions() : null
+  function videoSoundNote(states?: PlannedVideoAudio[]) {
+    const confirmed = videoAudioSummary(states)
+    const warning = confirmed ? states?.includes('silent') : videoSummary.warning
+    return <p className="output-note" role="status" data-warning={warning}>
+      <Icon name={warning ? 'alert' : 'audio'} tiny />
+      <span>{confirmed ?? videoSummary.sound}</span>
+      {manualVideo && <button type="button" ref={automaticTrackControl} className="media-link-button" onClick={restoreAutomaticTracks}>改用自动选轨</button>}
+      {higherSoundQuality !== undefined && <button type="button" ref={higherQualityControl} className="media-link-button" disabled={enqueueing}
+        onClick={() => useQuality(higherSoundQuality, options.qualityBasis)}>改用有声画质（{qualityLabel(higherSoundQuality, shortEdge ? undefined : items[0])}）</button>}
+      {videoSummary.audioOnly &&
+        <button type="button" className="media-link-button" onClick={() => assign('mode', 'audio')}>改为下载音频</button>}
+    </p>
+  }
   const subtitlePicker = choosingSubtitles && (hasSubtitles || options.subtitleLanguage || options.subtitlePreference || Boolean(options.subtitleTracks?.length))
     ? <SubtitlePicker items={selected} options={options} disabled={enqueueing}
       clip={selected.length === 1 && !hasKnownLive && selected[0].liveStatus !== 'post_live' && !recordLive ? {
@@ -1074,15 +1088,9 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
             {selected.length === 1 && <SourceCoverPicker key={coverTarget} item={selected[0]} disabled={enqueueing}
               selected={advanced?.thumbnailChoice} onSelect={cover => chooseSourceCover(selected[0], cover)} />}
           </>}
-          {choosingVideo && <p className="output-note" role="status" data-warning={videoSummary.warning}>
-            <Icon name={videoSummary.warning ? 'alert' : 'audio'} tiny />
-            <span>{videoSummary.sound}</span>
-            {manualVideo && <button type="button" ref={automaticTrackControl} className="media-link-button" onClick={restoreAutomaticTracks}>改用自动选轨</button>}
-            {higherSoundQuality !== undefined && <button type="button" ref={higherQualityControl} className="media-link-button" disabled={enqueueing}
-              onClick={() => useQuality(higherSoundQuality, options.qualityBasis)}>改用有声画质（{qualityLabel(higherSoundQuality, shortEdge ? undefined : items[0])}）</button>}
-            {videoSummary.audioOnly &&
-              <button type="button" className="media-link-button" onClick={() => assign('mode', 'audio')}>改为下载音频</button>}
-          </p>}
+          {sizeOptions ? <SourceDetailsCheck key={JSON.stringify([mediaIdentity(selected[0]), sizeOptions])}
+            item={selected[0]} options={sizeOptions} disabled={enqueueing || refreshingDetails}
+            soundNote={choosingVideo ? videoSoundNote : undefined} /> : choosingVideo && videoSoundNote()}
           {needsSilentFallback && silentFallbackToggle}
           {needsSilentFallback && !canAllowSilent && <p className="field-hint">当前下载设置需要音频。</p>}
           {exceedsQualityCap && <p className="output-note" role="status" data-warning="true">
@@ -1090,8 +1098,6 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
             <button type="button" className="media-link-button" disabled={enqueueing}
               onClick={() => useQuality(null)}>改用最高可用</button>
           </p>}
-          {sizeOptions && <SourceSizeCheck key={JSON.stringify([mediaIdentity(selected[0]), sizeOptions])}
-            item={selected[0]} options={sizeOptions} disabled={enqueueing || refreshingDetails} />}
         </section>
 
         <details className="download-more" open={moreSettingsOpen} onToggle={event => setMoreSettingsOpen(event.currentTarget.open)}>
