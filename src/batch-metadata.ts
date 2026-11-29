@@ -7,6 +7,28 @@ export type MediaMatch = 'match' | 'outside' | 'unknown'
 export const emptyMediaFilters: MediaFilters = { quality: '', captions: '', live: '' }
 
 const shortEdge = ([width, height]: [number, number]) => Math.min(width, height)
+const normalizeKeyword = (value: string) => value.normalize('NFKC').toLocaleLowerCase()
+
+export function sourcePosition(item: Pick<MediaItem, 'sourceIndex' | 'playlistIndex'>) {
+  return item.sourceIndex || item.playlistIndex || undefined
+}
+
+export function mediaKeywordMatcher(query: string) {
+  const text = normalizeKeyword(query).trim()
+  if (!text) return undefined
+  const numbered = /^(?:#\s*(\d+)|第\s*(\d+)\s*项)$/.exec(text)
+  if (numbered) {
+    const position = Number(numbered[1] ?? numbered[2])
+    return (item: MediaItem) => sourcePosition(item) === position
+  }
+  const terms = text.split(/\s+/)
+  return (item: MediaItem) => {
+    const title = normalizeKeyword(item.title)
+    const author = normalizeKeyword(item.author ?? '')
+    const position = String(sourcePosition(item) ?? '')
+    return terms.every(term => title.includes(term) || author.includes(term) || term === position)
+  }
+}
 
 export function sourceResolution(item: MediaItem): SourceResolution {
   if (item.sourceResolution) return item.sourceResolution

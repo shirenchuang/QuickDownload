@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from 'react'
 import type { FormEvent } from 'react'
 import type { LibraryMatch, LibraryMediaKind, MediaDetailsReport, MediaItem } from './api'
 import { api, mediaIdentity, message } from './api'
-import { emptyMediaFilters, mediaFilterMatch, sourceResolution } from './batch-metadata'
+import { emptyMediaFilters, mediaFilterMatch, mediaKeywordMatcher, sourcePosition, sourceResolution } from './batch-metadata'
 import type { MediaFilters } from './batch-metadata'
 import { compareMedia, knownDuration, mediaSorts } from './batch-order'
 import type { MediaSort } from './batch-order'
@@ -16,7 +16,6 @@ import './batch-selection.css'
 
 type Ranges = MediaMetadataRules & { minDuration: string; maxDuration: string; after: string; before: string }
 const emptyRanges: Ranges = { minDuration: '', maxDuration: '', after: '', before: '' }
-const normalText = (value: string) => value.normalize('NFKC').toLocaleLowerCase()
 const hasRangeValues = (range: Ranges) => Object.values(range).some(value => value != null && value !== '')
 const sortFields: Partial<Record<MediaSort, 'viewCount' | 'likeCount' | 'commentCount'>> = {
   mostViewed: 'viewCount', leastViewed: 'viewCount', mostLiked: 'likeCount', leastLiked: 'likeCount',
@@ -97,7 +96,7 @@ export function BatchSelection({ items, unchecked, sort, mediaFilters, libraryKi
   }, [items, libraryKind, libraryRequest])
   const now = useRetryClock(rateLimits.values())
   const platforms = [...new Set(items.map(item => item.source))]
-  const terms = normalText(keyword).trim().split(/\s+/).filter(Boolean)
+  const matchKeyword = mediaKeywordMatcher(keyword)
   const hasMediaFilters = Object.values(mediaFilters).some(Boolean)
   const hasRanges = hasRangeValues(ranges)
   const sortField = sortFields[sort]
@@ -108,19 +107,13 @@ export function BatchSelection({ items, unchecked, sort, mediaFilters, libraryKi
   let checkedCount = 0
   const visible = items.flatMap(item => {
     const key = mediaIdentity(item)
-    const position = item.sourceIndex || item.playlistIndex || undefined
-    const number = position === undefined ? '' : String(position)
     const checked = !unchecked.has(key)
     if (checked) checkedCount += 1
     const record = records?.get(key)
     if ((platform && item.source !== platform) ||
       (selection === 'selected' && !checked) || (selection === 'unselected' && checked) ||
       (records && ((recordFilter === 'new' && record) || (recordFilter === 'known' && !record)))) return []
-    if (terms.length) {
-      const title = normalText(item.title)
-      const author = normalText(item.author ?? '')
-      if (!terms.every(term => title.includes(term) || author.includes(term) || term === number)) return []
-    }
+    if (matchKeyword && !matchKeyword(item)) return []
     const range = rangeMatch(item, ranges)
     const media = mediaFilterMatch(item, mediaFilters)
     const metadata = matchMetadata(item)
@@ -133,7 +126,7 @@ export function BatchSelection({ items, unchecked, sort, mediaFilters, libraryKi
       unknownCount += 1
       if (!includeUnknown) return []
     }
-    return [{ item, key, checked, record, position }]
+    return [{ item, key, checked, record, position: sourcePosition(item) }]
   })
   if (sort !== 'original') visible.sort((a, b) => compareMedia(a.item, b.item, sort))
   const visibleChecked = visible.filter(row => row.checked).length
@@ -290,7 +283,7 @@ export function BatchSelection({ items, unchecked, sort, mediaFilters, libraryKi
         {hasMediaFilters && <button className="secondary-button" type="button" onClick={() => onMediaFiltersChange(emptyMediaFilters)}>清除媒体筛选</button>}
       </div>
     </details>
-    {(visible.length !== items.length || hasRanges || hasMediaFilters || terms.length > 0) && <div className="batch-match-count">
+    {(visible.length !== items.length || hasRanges || hasMediaFilters || matchKeyword) && <div className="batch-match-count">
       <span role="status">当前结果 {visible.length} 项 · 已勾选 {visibleChecked} 项
         {hiddenChecked > 0 ? ` · 另有 ${hiddenChecked} 项已勾选` : ''}</span>
       {hiddenChecked > 0 && visible.length > 0 && <button className="secondary-button" type="button"
