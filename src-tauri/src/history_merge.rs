@@ -1258,23 +1258,50 @@ pub(super) struct ToolOutput {
 }
 
 pub(super) async fn run(
+    command: Command,
+    cancel: &mut watch::Receiver<bool>,
+    error: &str,
+) -> Result<ToolOutput, String> {
+    run_child(command, cancel, error, true).await
+}
+
+pub(super) async fn run_render(
+    command: Command,
+    cancel: &mut watch::Receiver<bool>,
+    error: &str,
+) -> Result<(), String> {
+    // Rendering uses the exit status. Repeated font warnings can exceed the diagnostic limit.
+    run_child(command, cancel, error, false).await.map(|_| ())
+}
+
+async fn run_child(
     mut command: Command,
     cancel: &mut watch::Receiver<bool>,
     error: &str,
+    capture_stderr: bool,
 ) -> Result<ToolOutput, String> {
     check_cancel(cancel)?;
     let mut child = command
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(if capture_stderr {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .spawn()
         .map_err(|_| "无法启动媒体组件")?;
     let stdout = child.stdout.take().expect("piped stdout");
-    let stderr = child.stderr.take().expect("piped stderr");
+    let stderr = child.stderr.take();
     let execute = async {
         tokio::try_join!(
             async { child.wait().await.map_err(|_| "无法读取媒体组件运行结果") },
             bounded(stdout, PROBE_LIMIT),
-            bounded(stderr, LOG_LIMIT),
+            async {
+                match stderr {
+                    Some(stderr) => bounded(stderr, LOG_LIMIT).await,
+                    None => Ok(Vec::new()),
+                }
+            },
         )
     };
     let result = tokio::select! {
@@ -1338,6 +1365,49 @@ mod tests {
         PathBuf::from(std::env::var_os("QD_TEST_RESOURCES").expect("bundled media resources"))
             .join("tools")
             .join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
+    }
+
+    #[test]
+    #[ignore = "requires bundled FFmpeg and tests/run_media_smoke.py"]
+    fn file_render_survives_verbose_ffmpeg_diagnostics() {
+        tauri::async_runtime::block_on(async {
+            let work = tempfile::tempdir().unwrap();
+            let output = work.path().join("render.mp4");
+            let ffmpeg = executable("ffmpeg");
+            let render = || {
+                let mut command = ffmpeg_command(&ffmpeg, true);
+                command
+                    .args([
+                        "-loglevel",
+                        "info",
+                        "-f",
+                        "lavfi",
+                        "-i",
+                        "color=black:size=32x32:rate=120:duration=4",
+                        "-vf",
+                        "showinfo",
+                        "-c:v",
+                        "libx264",
+                    ])
+                    .arg(&output);
+                command
+            };
+            let (_stop, mut cancel) = watch::channel(false);
+            assert_eq!(
+                run(render(), &mut cancel, "render failed")
+                    .await
+                    .err()
+                    .as_deref(),
+                Some("媒体组件返回的合并信息超出限制"),
+            );
+            run_render(render(), &mut cancel, "render failed")
+                .await
+                .unwrap();
+            let media = inspect_output(&output, &executable("ffprobe"))
+                .await
+                .unwrap();
+            assert!(media.tracks.iter().any(|track| track.kind == "video"));
+        });
     }
 
     fn command_output(tool: &Path, command: impl FnOnce(&mut process::Command)) -> Vec<u8> {
