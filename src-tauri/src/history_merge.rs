@@ -895,6 +895,23 @@ pub(crate) async fn inspect_output_cancellable(
     inspect_output_fields(path, ffprobe, cancel, false).await
 }
 
+pub(crate) async fn has_readable_audio(
+    path: &Path,
+    ffprobe: &Path,
+    cancel: &mut watch::Receiver<bool>,
+) -> Result<bool, String> {
+    let media = probe_output(path, ffprobe, cancel, false).await?;
+    Ok(media.streams.iter().any(|stream| {
+        stream.codec_type == "audio"
+            && stream.codec_name.is_some()
+            && stream
+                .parameters
+                .get("channels")
+                .and_then(Value::as_u64)
+                .is_some_and(|count| count > 0)
+    }))
+}
+
 async fn inspect_output_fields(
     path: &Path,
     ffprobe: &Path,

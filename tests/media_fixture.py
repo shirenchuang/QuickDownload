@@ -90,6 +90,7 @@ def smoke_media_files(root: Path, port: int, ffmpeg_program="ffmpeg") -> None:
                         f'<Representation id="geometry-{name}" bandwidth="800000" width="{width}" height="{height}" '
                         f'codecs="avc1.64001f"><BaseURL>{file}</BaseURL></Representation></AdaptationSet>')
     ffmpeg("-i", "fixture.mp4", "-t", "1", "-vn", "-c:a", "copy", "geometry-audio.m4a")
+    ffmpeg("-i", "fixture.mp4", "-t", "1", "-vn", "-c:a", "aac", "-f", "adts", "audio-adts.aac")
     for name, tracks in (("choices", geometry[:-1]), ("over", geometry[-2:])):
         (root / f"geometry-{name}.mpd").write_text(
             '<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" '

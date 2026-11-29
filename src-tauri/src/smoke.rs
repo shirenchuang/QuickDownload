@@ -5628,6 +5628,10 @@ fn selects_source_audio_channels_in_preview_and_download() {
         let mut audio_only = stereo.clone();
         audio_only.mode = Mode::Audio;
         audio_only.audio_format = "mp3".into();
+        let mut m4a = audio_only.clone();
+        m4a.audio_format = "m4a".into();
+        let mut best = audio_only.clone();
+        best.audio_format = "best".into();
         let queue = Queue::open(
             &root.path().join("queue.sqlite3"),
             settings.clone(),
@@ -5643,6 +5647,8 @@ fn selects_source_audio_channels_in_preview_and_download() {
             (labelled, automatic, None),
             (labelled, manual, Some((2, "en"))),
             (labelled, audio_only, Some((2, "en"))),
+            (labelled, m4a, Some((2, "en"))),
+            (labelled, best, Some((2, "en"))),
         ];
         let mut expected_outputs = Vec::new();
         for (item, recipe, expected) in cases {
@@ -5702,6 +5708,11 @@ fn selects_source_audio_channels_in_preview_and_download() {
             };
             assert_eq!(task.status, Status::Done, "{:?}", task.error);
             let path = queue.output_path(&task.id).unwrap();
+            if matches!(task.options.audio_format.as_str(), "m4a" | "best")
+                && task.options.mode == Mode::Audio
+            {
+                assert_eq!(path.extension().and_then(|ext| ext.to_str()), Some("m4a"));
+            }
             let probe = Command::new(ffprobe)
                 .args([
                     "-v",
@@ -5726,6 +5737,81 @@ fn selects_source_audio_channels_in_preview_and_download() {
                 channels.to_string(),
                 "{path:?} ({:?})",
                 task.options.mode
+            );
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires yt-dlp, FFmpeg, and a running tests/media_fixture.py"]
+fn copies_aac_into_m4a_without_changing_the_audio() {
+    tauri::async_runtime::block_on(async {
+        let root = tempfile::tempdir().unwrap();
+        let resources = PathBuf::from(std::env::var_os("QD_TEST_RESOURCES").unwrap());
+        let tools = Tools::discover(&resources, root.path().join("cache"));
+        let (ffmpeg, ffprobe) = tools.ffmpeg_tools().unwrap();
+        let base = std::env::var("QD_TEST_BASE_URL").unwrap();
+        let settings = Settings {
+            destination: root.path().join("Downloads").to_string_lossy().into_owned(),
+            concurrency: 2,
+            connection: Default::default(),
+            transcription: Default::default(),
+            folder_by: Default::default(),
+        };
+        let sources = ["audio-adts.aac", "geometry-audio.m4a", "fixture.mp4"];
+        let links: Vec<_> = sources
+            .iter()
+            .map(|name| format!("{base}/{name}"))
+            .collect();
+        let analysis = tools
+            .analyze(links.clone(), &settings.connection)
+            .await
+            .unwrap();
+        assert_eq!(
+            analysis.items.len(),
+            sources.len(),
+            "{:?}",
+            analysis.warnings
+        );
+        let queue =
+            Queue::open(&root.path().join("queue.sqlite3"), settings, tools.clone()).unwrap();
+        let mut recipe = options(Mode::Audio);
+        recipe.audio_format = "m4a".into();
+        assert_eq!(
+            queue.enqueue(analysis.items, recipe).unwrap().added,
+            sources.len()
+        );
+        let tasks = wait_for_finished(&queue).await;
+        let decoded_hash = |source: &str| {
+            let output = Command::new(ffmpeg)
+                .args([
+                    "-v", "error", "-xerror", "-i", source, "-map", "0:a:0", "-f", "hash", "-hash",
+                    "SHA256", "-",
+                ])
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            output.stdout
+        };
+        for task in &tasks {
+            assert_eq!(task.status, Status::Done, "{:?}", task.error);
+            let path = queue.output_path(&task.id).unwrap();
+            assert_eq!(path.extension().and_then(|ext| ext.to_str()), Some("m4a"));
+            let media = crate::history_merge::inspect_output(&path, ffprobe)
+                .await
+                .unwrap();
+            assert_eq!(media.tracks.len(), 1);
+            assert_eq!(media.tracks[0].kind, "audio");
+            assert_eq!(media.tracks[0].codec.as_deref(), Some("aac"));
+            assert_eq!(
+                decoded_hash(path.to_str().unwrap()),
+                decoded_hash(&task.item.url),
+                "{}",
+                task.item.url
             );
         }
     });
