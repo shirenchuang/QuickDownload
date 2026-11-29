@@ -20,6 +20,7 @@ SMOKE_TESTS = (
     'smoke::real_media_queue_and_reopen',
     'smoke::automatic_video_selection_keeps_quality_when_remuxing_to_mp4',
     'smoke::named_quality_caps_select_portrait_video_and_merge_its_audio',
+    'smoke::filters_source_orientation_consistently_in_preview_and_queue',
     'smoke::selects_source_audio_channels_in_preview_and_download',
     'smoke::copies_aac_into_m4a_without_changing_the_audio',
     'engine::rejects_and_removes_header_only_m4a_before_publication',

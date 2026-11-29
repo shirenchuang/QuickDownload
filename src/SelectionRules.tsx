@@ -1,7 +1,9 @@
 import { PublicationDateFields, publicationDatesError } from './PublicationDateFields'
 import type { PublicationDates } from './PublicationDateFields'
-import { metadataCounts, metadataRuleError, MetadataCountFields, MetadataLicenseField, normalizeMetadataRules, optionalNumber, trimMetadataKeyword } from './MediaMetadataFields'
+import { metadataCounts, metadataRuleError, MetadataCountFields, MetadataLicenseField, normalizeMetadataRules, optionalNumber, trimMetadataKeyword, VideoOrientationField } from './MediaMetadataFields'
 import type { MediaMetadataRules } from './MediaMetadataFields'
+import type { VideoOrientation } from './api'
+import { orientationLabels } from './video-orientation'
 
 type LiveFilter = 'onDemand' | 'replay' | 'live'
 
@@ -15,6 +17,8 @@ export type SelectionRules = PublicationDates & MediaMetadataRules & {
   descriptionContains?: string
   descriptionExcludes?: string
   liveFilter?: LiveFilter
+  orientation?: VideoOrientation
+  allowUnknownOrientation?: boolean
   missingMetadata?: 'allow' | 'skip'
   filters?: string[]
 }
@@ -69,6 +73,13 @@ function selectionError(value: SelectionRules) {
     (typeof value.liveFilter !== 'string' || !Object.prototype.hasOwnProperty.call(liveLabels, value.liveFilter))) {
     return '请选择一种直播筛选方式。'
   }
+  if (value.orientation !== undefined &&
+    (typeof value.orientation !== 'string' || !Object.hasOwn(orientationLabels, value.orientation))) {
+    return '请选择一种画面方向。'
+  }
+  if (value.allowUnknownOrientation !== undefined && typeof value.allowUnknownOrientation !== 'boolean') {
+    return '请选择画面方向未知时的处理方式。'
+  }
   for (const { label, min, max } of metadataFields.slice(0, 1)) {
     const lower = value[min]
     const upper = value[max]
@@ -97,7 +108,7 @@ export function isValidSelectionRules(value: unknown) {
 
 export function normalizedSelectionRules(value?: SelectionRules): SelectionRules | undefined {
   if (!value) return undefined
-  const { dateFrom, dateThrough, recentDays, maxAge, minDurationSeconds, maxDurationSeconds, liveFilter } = value
+  const { dateFrom, dateThrough, recentDays, maxAge, minDurationSeconds, maxDurationSeconds, liveFilter, orientation } = value
   const metadata = normalizeMetadataRules(value)
   const titleContains = trimKeyword(value.titleContains)
   const titleExcludes = trimKeyword(value.titleExcludes)
@@ -108,10 +119,11 @@ export function normalizedSelectionRules(value?: SelectionRules): SelectionRules
   const hasBounds = hasMetadataBounds(value)
   if (!dateFrom && !dateThrough && recentDays === undefined && maxAge === undefined && !hasBounds && !filters.length &&
     !titleContains && !titleExcludes && !publisherContains && !descriptionContains && !descriptionExcludes &&
-    !liveFilter && !metadata.licenseContains) return undefined
+    !liveFilter && !orientation && !metadata.licenseContains) return undefined
   return {
     dateFrom, dateThrough, recentDays, maxAge, minDurationSeconds, maxDurationSeconds, ...metadata,
     titleContains, titleExcludes, publisherContains, descriptionContains, descriptionExcludes, liveFilter,
+    orientation, allowUnknownOrientation: orientation && value.allowUnknownOrientation === true ? true : undefined,
     missingMetadata: hasBounds && value.missingMetadata === 'skip' ? 'skip' : undefined,
     filters: filters.length ? filters : undefined,
   }
@@ -131,6 +143,7 @@ export function describeSelectionRules(value?: SelectionRules) {
     if (term) labels.push(`${label}「${term}」`)
   }
   if (value.liveFilter) labels.push(liveLabels[value.liveFilter])
+  if (value.orientation) labels.push(`${orientationLabels[value.orientation]} · 方向未知时${value.allowUnknownOrientation ? '保留' : '跳过'}`)
   const license = trimKeyword(value.licenseContains)
   if (license) labels.push(`来源标注许可包含「${license}」`)
   for (const { label, unit, min, max } of metadataFields) {
@@ -183,6 +196,15 @@ export function SelectionRulesPanel({ value = {}, onChange, disabled }: {
         <p className="field-hint">按字面匹配，忽略大小写。填写「简介包含」时，缺少简介的作品会跳过。</p>
       </details>
       {value.liveFilter === 'onDemand' && <p className="field-hint">来源未标注直播状态时保留该条目。</p>}
+      <VideoOrientationField value={value.orientation} onChange={orientation =>
+        onChange({ ...value, orientation, allowUnknownOrientation: orientation ? value.allowUnknownOrientation : undefined })} />
+      {value.orientation && <>
+        <label className="checkline"><input type="checkbox" checked={value.allowUnknownOrientation === true}
+          onChange={event => onChange({ ...value, allowUnknownOrientation: event.currentTarget.checked || undefined })} />
+          也保留画面方向未知的条目
+        </label>
+        <p className="field-hint">按来源的画面尺寸筛选，纯音频作品会跳过。</p>
+      </>}
       <PublicationDateFields value={value} rangeClass="fields" onChange={({ dateFrom, dateThrough, recentDays }) =>
         onChange({ ...value, dateFrom, dateThrough, recentDays })} />
       <label>最高年龄分级

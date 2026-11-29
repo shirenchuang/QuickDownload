@@ -2,7 +2,7 @@ use crate::{
     media_metadata::{
         bound_conditions, invalid_keyword, literal_pattern, validate_range, MediaMetadataRules,
     },
-    model::valid_iso_date,
+    model::{valid_iso_date, video_picture::Orientation},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -42,6 +42,10 @@ pub struct SelectionRules {
     pub description_excludes: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub live_filter: Option<LiveFilter>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub orientation: Option<Orientation>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub allow_unknown_orientation: bool,
     #[serde(skip_serializing_if = "MissingMetadata::is_allow")]
     pub missing_metadata: MissingMetadata,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -90,6 +94,8 @@ pub enum Rejection {
     Content,
     ContentAndRules,
     SourceMetadata,
+    Orientation,
+    OrientationAndRules,
     SubtitleLanguage,
 }
 
@@ -104,6 +110,8 @@ impl Rejection {
             Self::Content => "标题、简介、发布者或直播状态不符合下载筛选条件。",
             Self::ContentAndRules => "媒体信息不符合内容筛选、数值范围或自定义表达式的组合条件。",
             Self::SourceMetadata => "互动量、来源标注许可或其他下载条件未通过筛选。",
+            Self::Orientation => "来源画面方向不符，或无法确认尺寸。",
+            Self::OrientationAndRules => "作品未通过画面方向或其他下载筛选条件。",
             Self::SubtitleLanguage => "来源没有符合字幕语种优先级的可用字幕。",
         }
     }
@@ -116,6 +124,7 @@ impl SelectionRules {
             && !self.has_metadata_bounds()
             && !self.metadata.has_extended_filters()
             && !self.has_content_filters()
+            && self.orientation.is_none()
             && self.filters.is_empty()
     }
 
@@ -232,6 +241,15 @@ impl SelectionRules {
         if let Some(live_filter) = self.live_filter {
             metadata.push(live_filter.condition().into());
         }
+        if let Some(orientation) = self.orientation {
+            let value = match orientation {
+                Orientation::Landscape => "landscape",
+                Orientation::Portrait => "portrait",
+                Orientation::Square => "square",
+            };
+            let unknown = if self.allow_unknown_orientation { "?" } else { "" };
+            metadata.push(format!("__quickdownload_orientation={unknown}'{value}'"));
+        }
         let common = metadata.join(" & ");
         let filters: BTreeSet<_> = self.filters.iter().map(|filter| filter.trim()).collect();
         // The uploader and channel can differ. Either one may match, with all
@@ -298,6 +316,17 @@ impl SelectionRules {
             return Some(Rejection::Age);
         }
         if message.contains(" does not pass filter (") && message.ends_with("), skipping ..") {
+            if self.orientation.is_some() {
+                return Some(if self.has_content_filters()
+                    || self.has_metadata_bounds()
+                    || self.metadata.has_extended_filters()
+                    || !self.filters.is_empty()
+                {
+                    Rejection::OrientationAndRules
+                } else {
+                    Rejection::Orientation
+                });
+            }
             if self.metadata.has_extended_filters() {
                 return Some(Rejection::SourceMetadata);
             }

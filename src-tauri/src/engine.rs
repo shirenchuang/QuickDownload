@@ -2618,6 +2618,15 @@ fn download_media_arguments(
     transcribe_fallback: bool,
 ) -> Result<Vec<tempfile::TempDir>, String> {
     let mut resources = Vec::new();
+    let quality_cap = options
+        .quality
+        .filter(|_| options.advanced.format_selector().is_none());
+    let short_edge = options.quality_basis == QualityBasis::ShortEdge;
+    if options.selection.orientation.is_some()
+        || (options.wants_video() && short_edge && quality_cap.is_some())
+    {
+        resources.push(video_quality::configure(command)?);
+    }
     if options.mode == Mode::Chat {
         command.args([
             "--skip-download",
@@ -2632,13 +2641,8 @@ fn download_media_arguments(
     } else if options.mode == Mode::Cover {
         command.args(["--skip-download", "--ignore-no-formats-error"]);
     } else if options.wants_video() {
-        let short_edge = options.quality_basis == QualityBasis::ShortEdge;
-        let cap = if let Some(quality) = options
-            .quality
-            .filter(|_| options.advanced.format_selector().is_none())
-        {
+        let cap = if let Some(quality) = quality_cap {
             if short_edge {
-                resources.push(video_quality::configure(command)?);
                 format!("[__quickdownload_short_edge<={quality}]")
             } else {
                 format!("[height<=?{quality}]")
