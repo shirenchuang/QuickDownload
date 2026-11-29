@@ -316,11 +316,12 @@ export type GuidedRetrySkipped = GuidedRetryTask & { kind: 'skipped'; reason: st
 export type GuidedRetryPreview = { rows: (GuidedRetryReady | GuidedRetrySkipped)[] }
 export type GuidedRetryRequest = Pick<GuidedRetryReady, 'id' | 'changes'>
 export type GuidedRetryResult = { applied: number; skipped: GuidedRetrySkipped[] }
-export type EnqueueResult = { added: number; skipped: MediaItem[]; mergeId?: string; reused?: number }
+export type SkippedDownload = MediaItem & { existingTaskId: string }
+export type EnqueueResult = { added: number; skipped: SkippedDownload[]; mergeId?: string; reused?: number }
 export type DownloadStorage = { kind: 'available'; freeBytes: number; volume?: string } |
   { kind: 'disconnected' | 'missing' | 'notDirectory' | 'readOnly' | 'inaccessible' | 'unknown' }
 export type EnqueuePreview = {
-  rows: { key: string; title: string; source: string; destination: string; folderName?: string; mediaTags?: MediaTags; duplicate: boolean; archived?: boolean }[]
+  rows: { key: string; title: string; source: string; destination: string; folderName?: string; mediaTags?: MediaTags; duplicate: boolean; existingTaskId?: string; archived?: boolean }[]
   storage: (DownloadStorage & { path: string })[]
   checksArchive: boolean
   batchMerge?: { title: string; destination: string; folderName?: string; mode: HistoryMergeMode; reused: number }

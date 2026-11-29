@@ -19,6 +19,7 @@ type Props = {
   editorContext: DownloadEditorContext
   onAdded: (result: TaskFileResult) => void
   onPlanAdded: (result: EnqueueResult, planned: boolean) => void
+  onOpenLibraryTask: (id: string) => void
   onExported: (count: number) => void
 }
 
@@ -38,7 +39,7 @@ function detail(options: DownloadOptions, index?: number | null) {
     clips ? clips + ' 个片段' : ''].filter(Boolean).join(' · ')
 }
 
-function TaskFileDialog({ tasks, editorContext, onAdded, onPlanAdded, onExported, onClose }: Props & { onClose: () => void }) {
+function TaskFileDialog({ tasks, editorContext, onAdded, onPlanAdded, onOpenLibraryTask, onExported, onClose }: Props & { onClose: () => void }) {
   const available = tasks.filter(task => !task.batchMerge)
   const [screen, setScreen] = useState<'menu' | 'export' | 'import'>('menu')
   const [busy, setBusy] = useState(false)
@@ -95,6 +96,7 @@ function TaskFileDialog({ tasks, editorContext, onAdded, onPlanAdded, onExported
       <p className="detail-text" role="status">正在打开下载计划…</p>
     </Modal>}>
       <DownloadPreview key={revision} draft={draft} defaultDestination={editorContext.defaultDestination}
+        onOpenLibraryTask={onOpenLibraryTask}
         restored={{ filename, transcription: editorContext.transcription, editing: Boolean(editing), onEdit: startEditing }}
         onAdjustAudio={excluded => startEditing(excluded, 'audio')}
         onPreferencesChange={preferences => setRestored({ ...restored, draft: { ...draft, preferences } })}

@@ -91,11 +91,19 @@ enum RetryMedia {
 #[derive(Debug, Default, Serialize)]
 pub struct EnqueueResult {
     pub added: usize,
-    pub skipped: Vec<MediaItem>,
+    pub skipped: Vec<SkippedDownload>,
     #[serde(skip_serializing_if = "is_zero")]
     pub reused: usize,
     #[serde(rename = "mergeId", skip_serializing_if = "Option::is_none")]
     pub merge_id: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkippedDownload {
+    #[serde(flatten)]
+    item: MediaItem,
+    existing_task_id: String,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -275,6 +283,8 @@ struct EnqueuePreviewRow {
     #[serde(rename = "mediaTags", skip_serializing_if = "Option::is_none")]
     media_tags: Option<crate::media_tags::MediaTags>,
     duplicate: bool,
+    #[serde(rename = "existingTaskId", skip_serializing_if = "Option::is_none")]
+    existing_task_id: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     archived: bool,
 }
@@ -847,7 +857,10 @@ impl Queue {
                     merge_input_ids.push(id);
                     report.reused += 1;
                 } else {
-                    report.skipped.push(item);
+                    report.skipped.push(SkippedDownload {
+                        item,
+                        existing_task_id: id,
+                    });
                 }
                 continue;
             }
@@ -1032,6 +1045,7 @@ impl Queue {
                     destination: entry.destination.to_string_lossy().into_owned(),
                     folder_name,
                     duplicate,
+                    existing_task_id: entry.duplicate_id.filter(|_| duplicate),
                     archived,
                 })
             })
@@ -4387,6 +4401,7 @@ mod tests {
         queue
             .enqueue(vec![duplicate.clone()], recipe.clone())
             .unwrap();
+        let existing_task_id = queue.snapshot().tasks[0].id.clone();
         queue.set_archive_skipping(true).unwrap();
         let input = vec![ready.clone(), duplicate.clone(), ready.clone()];
         let when = now_seconds() + 200;
@@ -4403,6 +4418,8 @@ mod tests {
         assert!(Path::new(&preview.rows[1].destination).ends_with("A_B"));
         assert!(!Path::new(&preview.rows[0].destination).exists());
         let receipts = serde_json::to_value(&preview).unwrap();
+        assert!(receipts["rows"][0].get("existingTaskId").is_none());
+        assert_eq!(receipts["rows"][1]["existingTaskId"], existing_task_id);
         assert_eq!(receipts["storage"][0]["path"], preview.rows[0].destination);
         assert_eq!(receipts["storage"][0]["kind"], "available");
         assert_eq!(
@@ -4442,7 +4459,10 @@ mod tests {
             .enqueue_scheduled(input.clone(), recipe.clone(), None, when, false)
             .unwrap();
         assert_eq!(enqueue.added, 1);
-        assert_eq!(enqueue.skipped[0].title, preview.rows[1].title);
+        assert_eq!(enqueue.skipped[0].item.title, preview.rows[1].title);
+        let report = serde_json::to_value(&enqueue).unwrap();
+        assert_eq!(report["skipped"][0]["title"], preview.rows[1].title);
+        assert_eq!(report["skipped"][0]["existingTaskId"], existing_task_id);
         let added = queue.snapshot().tasks.pop().unwrap();
         assert_eq!(added.scheduled_at, Some(when));
         assert_eq!(added.destination, preview.rows[0].destination);
@@ -7031,7 +7051,12 @@ mod tests {
         assert_eq!(repeated.added, 0);
         assert_eq!(repeated.skipped.len(), 1);
         let again = queue
-            .enqueue_to(repeated.skipped, recipe.clone(), &destination, true)
+            .enqueue_to(
+                repeated.skipped.into_iter().map(|row| row.item).collect(),
+                recipe.clone(),
+                &destination,
+                true,
+            )
             .unwrap();
         assert_eq!(again.added, 1);
 
@@ -7082,7 +7107,7 @@ mod tests {
             .enqueue(vec![source.clone(), media(2)], equivalent)
             .unwrap();
         assert_eq!(mixed.added, 1);
-        assert_eq!(mixed.skipped[0].identity(), source.identity());
+        assert_eq!(mixed.skipped[0].item.identity(), source.identity());
 
         let mut clip = recipe.clone();
         clip.start = Some(0.0);
@@ -7180,8 +7205,14 @@ mod tests {
         assert_eq!(repeated.added, 0);
         assert_eq!(repeated.skipped.len(), 1);
         assert_eq!(
+            repeated.skipped[0].existing_task_id,
+            queue.snapshot().tasks[0].id
+        );
+        let repeat_items =
+            serde_json::from_value(serde_json::to_value(repeated.skipped).unwrap()).unwrap();
+        assert_eq!(
             queue
-                .enqueue_again(repeated.skipped, recipe.clone())
+                .enqueue_again(repeat_items, recipe.clone())
                 .unwrap()
                 .added,
             1
@@ -7193,6 +7224,10 @@ mod tests {
 
         fs::remove_file(original).unwrap();
         fs::remove_file(duplicate).unwrap();
+        let preview = queue
+            .preview_enqueue(vec![item.clone()], recipe.clone(), None, None)
+            .unwrap();
+        assert!(preview.rows[0].existing_task_id.is_none());
         assert_eq!(queue.enqueue(vec![item], recipe).unwrap().added, 1);
     }
 
