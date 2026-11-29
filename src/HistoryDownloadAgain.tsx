@@ -29,7 +29,7 @@ export default function HistoryDownloadAgain({ task, editorContext, onPlanAdded,
       }} />
   }
 
-  return <DownloadPreview draft={draft} defaultDestination={editorContext.defaultDestination} saveCopy
+  return <DownloadPreview draft={draft} context={editorContext} saveCopy
     onClose={() => setPreview(false)}
     onReorder={items => setDraft(current => ({ ...current, items }))}
     onPreferencesChange={preferences => setDraft(current => ({ ...current, preferences }))}

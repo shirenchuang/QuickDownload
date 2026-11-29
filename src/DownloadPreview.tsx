@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { open } from '@tauri-apps/plugin-dialog'
 import { api, mediaIdentity, message } from './api'
 import { fileTimeChoices, mediaFixupModes } from './advanced'
@@ -26,6 +26,11 @@ import { automaticTranscriptionOutputs, transcriptionOutputLanguage, transcripti
 import type { TranscriptionSettingsValue } from './transcription'
 import { automaticTranscriptionReady, useDeepSeekReadiness, useTranscriptionReadiness } from './useTranscriptionReadiness'
 import { TaskPages } from './TaskPages'
+import { SavedDownloadVersionsDialog } from './TaskDownloadVersions'
+import { TaskOutputs } from './TaskOutputs'
+import { taskDownloadSpec } from './task-download-summary'
+import { indexCompletedDownloads } from './task-origin'
+import type { DownloadEditorContext } from './Inspector'
 import { trackDimensions, videoAudioLabels, videoAudioSummary } from './plan-media'
 import './download-preview.css'
 
@@ -140,9 +145,9 @@ function PlannedFiles({ row }: { row: SimulatedPlanRow }) {
   </div>
 }
 
-export default function DownloadPreview({ draft, defaultDestination, onClose, onConfirm, onReorder, onPreferencesChange, onAdjustAudio, onOpenLibraryTask, restored, saveCopy }: {
+export default function DownloadPreview({ draft, context, onClose, onConfirm, onReorder, onPreferencesChange, onAdjustAudio, onOpenLibraryTask, restored, saveCopy }: {
   draft: EnqueueDraft
-  defaultDestination: string
+  context: Pick<DownloadEditorContext, 'defaultDestination' | 'libraryTasks' | 'transcription' | 'onTranscriptionInstalled'>
   onClose: () => void
   onConfirm: (allowDuplicate?: true, excluded?: ReadonlySet<string>) => Promise<boolean>
   onReorder: (items: MediaItem[]) => void
@@ -157,6 +162,7 @@ export default function DownloadPreview({ draft, defaultDestination, onClose, on
     onEdit: (excluded?: ReadonlySet<string>, focus?: 'transcription') => void
   }
 }) {
+  const { defaultDestination, libraryTasks, transcription, onTranscriptionInstalled } = context
   const [plan, setPlan] = useState<EnqueuePreview | null>(null)
   const [revision, setRevision] = useState(0)
   const [loading, setLoading] = useState(true)
@@ -176,6 +182,10 @@ export default function DownloadPreview({ draft, defaultDestination, onClose, on
   const [exportError, setExportError] = useState('')
   const [pickingFolder, setPickingFolder] = useState(false)
   const [editingSchedule, setEditingSchedule] = useState(false)
+  const [savedSourceKey, setSavedSourceKey] = useState<string>()
+  const [savedVersionId, setSavedVersionId] = useState<string>()
+  const findSavedVersions = useMemo(() => indexCompletedDownloads(libraryTasks ?? []), [libraryTasks])
+  const savedVersion = savedVersionId ? libraryTasks?.find(task => task.id === savedVersionId && task.status === 'done') : undefined
   const restoredTranscription = restored ? draft.options.afterDownloadTranscription : undefined
   const checkingTranscription = Boolean(restoredTranscription && !restored?.editing)
   const { state: transcriptionModel } = useTranscriptionReadiness(restored?.transcription, checkingTranscription)
@@ -203,6 +213,7 @@ export default function DownloadPreview({ draft, defaultDestination, onClose, on
   }, [draft, revision, saveCopy])
 
   const positions = new Map(draft.items.map((item, index) => [mediaIdentity(item), index]))
+  const savedSource = savedSourceKey ? draft.items[positions.get(savedSourceKey) ?? -1] : undefined
   const rows = plan?.rows ? (loading ? plan.rows.slice().sort((left, right) =>
     (positions.get(left.key) ?? Infinity) - (positions.get(right.key) ?? Infinity)) : plan.rows) : []
   const busy = committing || exporting !== undefined || pickingFolder
@@ -644,7 +655,8 @@ export default function DownloadPreview({ draft, defaultDestination, onClose, on
           const item = draft.items[positions.get(row.key) ?? -1]
           const sourceDuration = item?.duration
           const canCheck = rows.length > 1 && item && reviewKeys.has(row.key) && (!detail || retryKeys.has(row.key))
-          const existingTask = row.existingTaskId
+          const saved = item ? findSavedVersions({ item }) : []
+          const existingTask = saved.some(task => task.id === row.existingTaskId) ? undefined : row.existingTaskId
           return <li key={row.key} value={index + 1}>
             {rows.length > 1 && <span className="download-plan-position" aria-hidden="true">{index + 1}</span>}
             <div className="download-plan-entry">
@@ -655,6 +667,15 @@ export default function DownloadPreview({ draft, defaultDestination, onClose, on
               {!commonFolder && <p className="download-plan-path" title={row.destination}>{row.destination}</p>}
               {row.folderName && <p className="download-plan-path" title={row.folderName}>预计文件夹 · {row.folderName}</p>}
               {tagByCollection && <p className="download-plan-path">{(row.mediaTags && mediaTagSummary(row.mediaTags)) || '沿用来源标签'}</p>}
+              {saved.length > 0 && <button className="media-link-button download-plan-saved-version" type="button"
+                aria-haspopup="dialog" aria-label={'查看已下载版本 ' + row.title} disabled={busy || loading}
+                onClick={() => {
+                  if (saved.length === 1) setSavedVersionId(saved[0].id)
+                  else setSavedSourceKey(row.key)
+                }}>
+                <Icon name="history" tiny />
+                <span>{saved.length === 1 ? '已下载 · ' + taskDownloadSpec(saved[0]) : `已下载版本 · ${saved.length} 项`}</span>
+              </button>}
               {detail && <PlannedFiles row={detail} />}
             </div>
             {(editingOrder || badge || canCheck || (existingTask && onOpenLibraryTask)) && <div className="download-plan-item-controls">
@@ -716,5 +737,14 @@ export default function DownloadPreview({ draft, defaultDestination, onClose, on
   </Modal>
   {editingSchedule && <EditSchedule timestamp={scheduledAt} onClose={() => setEditingSchedule(false)}
     onSave={async at => changePreferences({ scheduledAt: at })} />}
+  {savedSourceKey && <SavedDownloadVersionsDialog title={savedSource?.title}
+    versions={savedSource ? findSavedVersions({ item: savedSource }) : []}
+    onClose={() => setSavedSourceKey(undefined)} onOpen={setSavedVersionId} />}
+  {savedVersionId && (savedVersion
+    ? <TaskOutputs key={savedVersion.id} task={savedVersion} transcription={transcription}
+      onTranscriptionConfigured={onTranscriptionInstalled} onClose={() => setSavedVersionId(undefined)} />
+    : <Modal title="成品文件" className="task-output-dialog" onClose={() => setSavedVersionId(undefined)}>
+      <p className="field-hint" role="status">成品记录已不可用。可返回下载计划继续。</p>
+    </Modal>)}
   </>
 }

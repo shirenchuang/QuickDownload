@@ -31,7 +31,9 @@ function hasDownloadRecord(task: Task) {
   return !task.batchMerge && task.status !== 'archived' && task.status !== 'filtered'
 }
 
-export function otherDownloads(task: Task, tasks: Task[]) {
+type DownloadSubject = Pick<Task, 'item'> & Partial<Pick<Task, 'id' | 'batchMerge'>>
+
+export function otherDownloads(task: DownloadSubject, tasks: Task[]) {
   if (task.batchMerge) return []
   const key = mediaIdentity(task.item)
   const extractor = extractorIdentity(task.item)
@@ -73,7 +75,7 @@ export function indexCompletedDownloads(tasks: Task[]) {
       else sources.set(key, [task])
     }
   }
-  return (task: Task) => otherDownloads(task, [...new Set(
+  return (task: DownloadSubject) => otherDownloads(task, [...new Set(
     downloadSourceKeys(task.item).flatMap(key => sources.get(key) ?? []),
   )]).filter(candidate => candidate.status === 'done')
 }

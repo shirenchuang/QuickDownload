@@ -1288,6 +1288,7 @@ export function App() {
   } : undefined
   const downloadEditorContext = {
     defaultDestination: destination,
+    libraryTasks: tasks,
     folderBy: snapshot?.settings.folderBy,
     presets: availablePresets,
     onPresetsChanged: refreshPresets,

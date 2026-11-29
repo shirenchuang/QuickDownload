@@ -8,7 +8,7 @@ import { HistoryExport } from './HistoryExport'
 import { displaySchedule, EditSchedule } from './SchedulePicker'
 import { TaskOutputs } from './TaskOutputs'
 import type { DownloadHistoryContext } from './TaskOutputs'
-import { TaskDownloadVersionList, TaskDownloadVersions } from './TaskDownloadVersions'
+import { SavedDownloadVersionsDialog, TaskDownloadVersions } from './TaskDownloadVersions'
 import { taskDownloadSpec, taskStatuses } from './task-download-summary'
 import { PlaybackCompatibilityDialog } from './ConvertHistoryVideo'
 import { RelinkOutputs } from './RelinkOutputs'
@@ -696,11 +696,8 @@ export function Queue({ filter, onFilter, query, onQuery, searchRef, onReschedul
       empty={query.trim() ? '没有符合搜索条件的任务。' : filter === 'recovery' ? '当前范围没有等待恢复的任务。' : filter === 'all' ? scopedBatch ? '这批任务已处理完毕。' :
         subscriptionId ? '此订阅暂无排队任务。' : <TaskEmpty view="queue" intakeActive={intakeActive} /> : '这个筛选下没有任务。'}
       renderTask={task => renderQueuedTask(task)} />}
-    {savedSourceId && <Modal title="已下载版本" className="task-output-dialog" onClose={() => setSavedSourceId(undefined)}>
-      {savedSource && <p className="detail-name">{savedSource.item.title}</p>}
-      <TaskDownloadVersionList versions={savedSource ? lookupCompleted(savedSource) : []} label="已下载版本"
-        onOpen={id => { setSavedSourceId(undefined); downloadHistory?.onOpenTask(id) }} />
-    </Modal>}
+    {savedSourceId && <SavedDownloadVersionsDialog title={savedSource?.item.title} versions={savedSource ? lookupCompleted(savedSource) : []}
+      onClose={() => setSavedSourceId(undefined)} onOpen={id => { setSavedSourceId(undefined); downloadHistory?.onOpenTask(id) }} />}
     {libraryTaskId && <LibraryTaskDialog task={matchedTask} transcription={transcription}
       onTranscriptionConfigured={onTranscriptionConfigured} onClose={onCloseLibraryTask} downloadHistory={downloadHistory}>
         {matchedTask && matchedTask.status !== 'done' && <div className="task-list" data-populated="true">

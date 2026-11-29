@@ -103,6 +103,15 @@
 .download-plan-merge > p { color: var(--muted); font-size: 11px; }
 .download-plan-position { flex: 0 0 auto; min-width: 18px; padding: 2px 4px; border-radius: 4px; background: var(--mint); color: var(--accent); text-align: center; font: 11px var(--mono-font); }
 .download-plan-entry { flex: 1; }
+.download-plan-entry .download-plan-saved-version {
+  justify-content: flex-start;
+  max-width: calc(100% - 6px);
+  margin-inline-start: 6px;
+  padding: 2px 0;
+  text-align: start;
+}
+.download-plan-saved-version .icon { flex: none; }
+.download-plan-saved-version span { min-width: 0; overflow-wrap: anywhere; }
 .download-plan-item-controls { display: grid; justify-items: end; gap: 4px; }
 .download-plan-item-controls .media-link-button { white-space: nowrap; }
 .download-plan-move { display: flex; gap: 3px; }
