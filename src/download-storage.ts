@@ -62,8 +62,13 @@ export function storageGroups(
   }
   return [...groups.values()].map(group => ({
     ...group,
-    mayRunOut: group.storage.kind === 'available' && group.sourceBytes > group.storage.freeBytes,
+    shortfall: group.storage.kind === 'available' ? Math.max(0, group.sourceBytes - group.storage.freeBytes) : 0,
   }))
+}
+
+export function storageWarning(group: ReturnType<typeof storageGroups>[number]): string | undefined {
+  if (storageNeedsAttention(group.storage)) return storageLabel(group.storage)
+  if (group.shortfall > 0) return `空间可能不足，已知源文件比可用空间多约 ${formatSize(group.shortfall)}。`
 }
 
 export function storageCoverage(group: ReturnType<typeof storageGroups>[number]): string {
