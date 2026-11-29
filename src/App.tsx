@@ -1103,8 +1103,10 @@ export function App() {
 
   async function openLocation(id?: string) {
     try {
-      if (id) await api.revealTask(id)
-      else await api.openFolder()
+      if (id) {
+        const outcome = await api.revealTask(id)
+        if (outcome === 'showFiles') openLibraryTask(id)
+      } else await api.openFolder()
     } catch (error) {
       notify(message(error), true)
     }

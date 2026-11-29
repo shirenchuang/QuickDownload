@@ -1713,6 +1713,14 @@ impl Queue {
             .ok_or_else(|| "成品已移动、删除或尚未生成".into())
     }
 
+    pub(crate) fn revealable_output_path(&self, id: &str) -> Result<Option<PathBuf>, String> {
+        let task = self.finished_task(id)?;
+        Ok(self
+            .output_path(id)
+            .ok()
+            .filter(|path| !path.is_dir() || !crate::output_inventory::needs_relink(&task)))
+    }
+
     pub fn finished_task(&self, id: &str) -> Result<Task, String> {
         self.state
             .lock()
@@ -4099,6 +4107,38 @@ mod tests {
         fs::write(&output, b"different media").unwrap();
         assert!(queue.output_path(&task.id).is_err());
         assert!(crate::output_inventory::inventory(&done).is_err());
+    }
+
+    #[test]
+    fn revealing_an_existing_task_folder_detects_the_missing_main_file() {
+        let root = tempfile::tempdir().unwrap();
+        let queue = paused_queue(root.path());
+        queue.enqueue(vec![media(1)], options(Mode::Video)).unwrap();
+        let (id, directory) = {
+            let mut runtime = queue.state.lock().unwrap();
+            let mut next = runtime.snapshot.clone();
+            let task = &mut next.tasks[0];
+            let directory = published_dir(task);
+            fs::create_dir_all(&directory).unwrap();
+            fs::write(directory.join("成品.mp4"), b"media").unwrap();
+            task.media_files = vec!["成品.mp4".into()];
+            mark_completed(task, directory.clone(), &mut next.download_batches);
+            let id = task.id.clone();
+            runtime.commit(next).unwrap();
+            (id, directory)
+        };
+
+        assert_eq!(
+            queue.revealable_output_path(&id).unwrap(),
+            Some(directory.clone())
+        );
+        fs::rename(
+            directory.join("成品.mp4"),
+            root.path().join("移动后的成品.mp4"),
+        )
+        .unwrap();
+        assert!(directory.is_dir());
+        assert_eq!(queue.revealable_output_path(&id).unwrap(), None);
     }
 
     #[test]
