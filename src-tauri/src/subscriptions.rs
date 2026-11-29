@@ -1,4 +1,4 @@
-use crate::media_metadata::{MediaMetadataRules, MetadataMatch};
+use crate::media_metadata::{invalid_keyword, MediaMetadataRules, MetadataMatch};
 use crate::model::video_picture::Orientation;
 use crate::model::{web_url, Analysis, DownloadOptions, MediaItem};
 use chrono::{Days, NaiveDate};
@@ -38,6 +38,10 @@ pub struct SubscriptionRules {
     pub stop_after_known: Option<u32>,
     pub include_titles: String,
     pub exclude_titles: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description_contains: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description_excludes: Option<String>,
     pub min_duration: Option<u32>,
     pub max_duration: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -60,6 +64,8 @@ impl Default for SubscriptionRules {
             stop_after_known: None,
             include_titles: String::new(),
             exclude_titles: String::new(),
+            description_contains: None,
+            description_excludes: None,
             min_duration: None,
             max_duration: None,
             orientation: None,
@@ -86,6 +92,13 @@ impl SubscriptionRules {
         }
         if self.include_titles.chars().count() > 200 || self.exclude_titles.chars().count() > 200 {
             return Err("标题关键词最多 200 个字符".into());
+        }
+        if [&self.description_contains, &self.description_excludes]
+            .into_iter()
+            .filter_map(|keyword| keyword.as_deref())
+            .any(invalid_keyword)
+        {
+            return Err("简介关键词须为 80 字符以内的单行文字。".into());
         }
         if [self.min_duration, self.max_duration]
             .into_iter()
@@ -116,6 +129,31 @@ impl SubscriptionRules {
         title_terms(&self.exclude_titles)
             .find(|term| matches(term))
             .map(RuleIssue::ExcludedTitleKeyword)
+    }
+
+    fn description_terms(&self) -> [Option<&str>; 2] {
+        [&self.description_contains, &self.description_excludes].map(|term| {
+            term.as_deref()
+                .map(str::trim)
+                .filter(|term| !term.is_empty())
+        })
+    }
+
+    fn description_issue(&self, description: Option<&str>) -> Option<RuleIssue<'_>> {
+        let [include, exclude] = self.description_terms();
+        if include.is_none() && exclude.is_none() {
+            return None;
+        }
+        let Some(description) = description else {
+            return include.map(|_| RuleIssue::UnknownDescription);
+        };
+        let text = description.to_lowercase();
+        if let Some(term) = exclude.filter(|term| text.contains(&term.to_lowercase())) {
+            return Some(RuleIssue::ExcludedDescriptionKeyword(term));
+        }
+        include
+            .filter(|term| !text.contains(&term.to_lowercase()))
+            .map(|_| RuleIssue::MissingDescriptionKeyword)
     }
 
     pub(crate) fn matcher(&self, today: NaiveDate) -> SubscriptionMatcher<'_> {
@@ -151,6 +189,9 @@ pub(crate) struct SubscriptionMatcher<'a> {
 enum RuleIssue<'a> {
     MissingTitleKeyword,
     ExcludedTitleKeyword(&'a str),
+    MissingDescriptionKeyword,
+    ExcludedDescriptionKeyword(&'a str),
+    UnknownDescription,
     TooShort(u32),
     TooLong(u32),
     PublishedBefore(&'a str),
@@ -167,6 +208,9 @@ impl RuleIssue<'_> {
         match self {
             Self::MissingTitleKeyword => "标题未包含要求的关键词".into(),
             Self::ExcludedTitleKeyword(term) => format!("标题含有排除词「{term}」"),
+            Self::MissingDescriptionKeyword => "简介未包含要求的关键词".into(),
+            Self::ExcludedDescriptionKeyword(term) => format!("简介含有排除词「{term}」"),
+            Self::UnknownDescription => "来源未提供筛选所需的简介".into(),
             Self::TooShort(limit) => format!("时长少于 {limit} 秒"),
             Self::TooLong(limit) => format!("时长超过 {limit} 秒"),
             Self::PublishedBefore(limit) => format!("发布日期早于 {limit}"),
@@ -245,30 +289,44 @@ impl SubscriptionMatcher<'_> {
     }
 
     pub(crate) fn needs_metadata(&self, media: &MediaItem) -> bool {
+        let description = media.source_description.as_deref();
         if !media.is_flat
             || self.rules.title_issue(&media.title).is_some()
             || self.known_bound_issue(media).is_some()
+            || description.is_some_and(|text| self.rules.description_issue(Some(text)).is_some())
         {
             return false;
         }
+        let needs_description = description.is_none()
+            && self
+                .rules
+                .description_terms()
+                .into_iter()
+                .any(|term| term.is_some());
         let assessment = self.rules.metadata.evaluate(media);
-        !matches!(
-            assessment,
-            MetadataMatch::BelowMinimum { .. }
-                | MetadataMatch::AboveMaximum { .. }
-                | MetadataMatch::LicenseMismatch
-        ) && (self.missing_bound(media).is_some()
-            || matches!(
-                assessment,
-                MetadataMatch::UnknownCount(_) | MetadataMatch::UnknownLicense
-            ))
+        match assessment {
+            MetadataMatch::AboveMaximum { .. } | MetadataMatch::LicenseMismatch => false,
+            MetadataMatch::BelowMinimum { .. } => needs_description,
+            _ => {
+                needs_description
+                    || self.missing_bound(media).is_some()
+                    || matches!(
+                        assessment,
+                        MetadataMatch::UnknownCount(_) | MetadataMatch::UnknownLicense
+                    )
+            }
+        }
     }
 
     pub(crate) fn evaluate(&self, media: &MediaItem) -> RuleDecision {
         let issue = self
             .rules
             .title_issue(&media.title)
-            .or_else(|| self.known_bound_issue(media));
+            .or_else(|| self.known_bound_issue(media))
+            .or_else(|| {
+                self.rules
+                    .description_issue(media.source_description.as_deref())
+            });
         let issue = if self.rules.include_unknown {
             issue
         } else {
@@ -619,6 +677,66 @@ pub fn now_seconds() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn description_rules_check_missing_metadata_and_keep_source_text_out_of_records() {
+        let mut item: MediaItem = serde_json::from_value(serde_json::json!({
+            "url": "https://example.test/work",
+            "title": "主题访谈",
+            "source": "测试来源",
+            "heights": [],
+            "subtitles": [],
+            "isFlat": true
+        }))
+        .unwrap();
+        let mut rules = SubscriptionRules {
+            description_contains: Some(" [a&b] '课程' + ".into()),
+            description_excludes: Some("预告".into()),
+            include_unknown: true,
+            ..Default::default()
+        };
+        let today = NaiveDate::from_ymd_opt(2026, 11, 29).unwrap();
+        let matcher = rules.matcher(today);
+        assert!(matcher.needs_metadata(&item));
+        assert!(
+            matches!(matcher.evaluate(&item), RuleDecision::Exclude(reason)
+            if reason == "来源未提供筛选所需的简介")
+        );
+        item.source_description = Some("主题 [A&B] '课程' + 正片\n可直接观看".into());
+        assert!(!matcher.needs_metadata(&item));
+        assert!(matches!(matcher.evaluate(&item), RuleDecision::Accept));
+        assert!(!serde_json::to_string(&item).unwrap().contains("可直接观看"));
+        item.source_description = Some("主题 [A&B] '课程' + 预告".into());
+        assert!(
+            matches!(matcher.evaluate(&item), RuleDecision::Exclude(reason)
+            if reason == "简介含有排除词「预告」")
+        );
+        item.source_description = Some("其他专题".into());
+        assert!(
+            matches!(matcher.evaluate(&item), RuleDecision::Exclude(reason)
+            if reason == "简介未包含要求的关键词")
+        );
+        item.source_description = None;
+        rules.description_contains = None;
+        assert!(rules.matcher(today).needs_metadata(&item));
+        item.is_flat = false;
+        assert!(!rules.matcher(today).needs_metadata(&item));
+        assert!(matches!(
+            rules.matcher(today).evaluate(&item),
+            RuleDecision::Accept
+        ));
+        rules.metadata.min_likes = Some(10);
+        item.like_count = Some(1);
+        item.is_flat = true;
+        assert!(rules.matcher(today).needs_metadata(&item));
+        item.source_description = Some("正片".into());
+        assert!(matches!(
+            rules.matcher(today).evaluate(&item),
+            RuleDecision::WaitEngagement(_)
+        ));
+        rules.description_excludes = Some("行\n内".into());
+        assert!(rules.validate().is_err());
+    }
 
     #[test]
     fn legacy_rules_default_to_no_early_stop_and_new_thresholds_respect_the_cap() {

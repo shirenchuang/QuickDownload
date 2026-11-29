@@ -95,6 +95,9 @@ pub struct MediaItem {
     pub title: String,
     pub source: String,
     pub author: Option<String>,
+    // Source text is needed for subscription matching only during a scan.
+    #[serde(skip)]
+    pub(crate) source_description: Option<Box<str>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub creator: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

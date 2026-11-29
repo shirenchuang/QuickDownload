@@ -3,9 +3,8 @@ import type { FormEvent, ReactNode } from 'react'
 import { api, message, safeWebUrl } from './api'
 import type { AudioPreference, DownloadOptions, NewSubscription, PlaylistPageInfo, Subscription, SubscriptionDestination, SubscriptionOrigin, SubscriptionPreviewRequest, SubscriptionSubtitleSettings, SubscriptionSubtitleView, Task } from './api'
 import { LanguagePreferencePicker } from './LanguagePreferencePicker'
-import { metadataRuleError } from './MediaMetadataFields'
 import { normalizedAudioPreference } from './audio-preference'
-import { defaultRules, EditSubscriptionRules, SubscriptionRulesPicker } from './SubscriptionRules'
+import { defaultRules, EditSubscriptionRules, subscriptionRuleError, SubscriptionRulesPicker } from './SubscriptionRules'
 import { SubscriptionFiles } from './SubscriptionFiles'
 import { SubscriptionHistory } from './SubscriptionHistory'
 import { scanReason, SubscriptionPreview } from './SubscriptionPreview'
@@ -54,7 +53,7 @@ export function Subscriptions({ options, defaultDestination, tasks, initialSourc
   const subtitleView = subscriptionSubtitleView(options)
   const subtitleKey = JSON.stringify([options.mode, subtitleView, options.subtitleTracks, options.subtitleLanguage])
   const subtitleSettings = subtitleDraft?.key === subtitleKey ? subtitleDraft.value : subtitleView?.settings
-  const ready = (!subtitleSettings || subtitleSettingsReady(subtitleSettings)) && subscriptionDestinationReady(destination) && !metadataRuleError(rules)
+  const ready = (!subtitleSettings || subtitleSettingsReady(subtitleSettings)) && subscriptionDestinationReady(destination) && !subscriptionRuleError(rules)
   const taskCounts = useMemo(() => {
     const counts = new Map<string, Record<SubscriptionTaskView, number>>()
     for (const task of tasks) {

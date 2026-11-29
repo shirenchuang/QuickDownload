@@ -212,6 +212,8 @@ mod tests {
             options: options(Mode::Audio),
             rules: SubscriptionRules {
                 include_titles: "访谈".into(),
+                description_contains: Some("完整课程".into()),
+                description_excludes: Some("预告".into()),
                 ..Default::default()
             },
         })
@@ -241,6 +243,14 @@ mod tests {
         assert!(!imported[0].download_existing);
         assert!(imported[0].last_checked_at.is_none());
         assert_eq!(imported[0].rules.include_titles, "访谈");
+        assert_eq!(
+            imported[0].rules.description_contains.as_deref(),
+            Some("完整课程")
+        );
+        assert_eq!(
+            imported[0].rules.description_excludes.as_deref(),
+            Some("预告")
+        );
         assert_eq!(imported[0].interval_minutes, 180);
         assert_eq!(imported[0].options.mode, Mode::Audio);
 

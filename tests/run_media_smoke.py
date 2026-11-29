@@ -38,6 +38,7 @@ SMOKE_TESTS = (
     'smoke::restores_a_failed_link_through_the_updated_site_connection',
     'smoke::batch_details_preserve_source_positions_and_keep_results_after_individual_failure',
     'smoke::download_selection_matches_preview_and_allows_a_corrected_retry',
+    'queue::subscription_check::tests::preview_matches_the_real_subscription_scan_without_advancing_it',
 )
 if os.name != 'nt':
     SMOKE_TESTS += ('smoke::selected_source_cover_is_previewed_and_downloaded_through_the_queue',)

@@ -82,6 +82,7 @@ impl Policy {
 }
 
 pub(crate) fn keep_for_recheck(mut item: MediaItem) -> MediaItem {
+    item.source_description = None;
     item.orientation = item.video_orientation();
     item.formats.clear();
     item.chapters.clear();
