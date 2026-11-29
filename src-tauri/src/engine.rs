@@ -8,7 +8,7 @@ use crate::{
     model::{
         audio_preference::{Fallback as AudioFallback, UNAVAILABLE as AUDIO_PREFERENCE_UNAVAILABLE},
         iso_date_from_timestamp, valid_iso_date, video_picture, web_url, Analysis, DownloadOptions,
-        DownloadStep, Format, MediaItem, Mode, QualityBasis, Settings, Subtitle, SubtitleChoice,
+        DownloadStep, Format, MediaAvailability, MediaItem, Mode, QualityBasis, Settings, Subtitle, SubtitleChoice,
         SubtitleSelection, Task, MAX_SAFE_JSON_INTEGER, VIDEO_AND_AUDIO_UNAVAILABLE,
         VIDEO_CODEC_UNAVAILABLE,
     },
@@ -1207,6 +1207,7 @@ impl Tools {
         full.like_count = full.like_count.or(item.like_count);
         full.comment_count = full.comment_count.or(item.comment_count);
         full.license = full.license.or(item.license);
+        full.availability = full.availability.or(item.availability);
         full.published_on = full.published_on.or(item.published_on);
         full.source_index = item.source_index.or(full.source_index);
         full.playlist_title = item.playlist_title.or(full.playlist_title);
@@ -1547,6 +1548,9 @@ impl Tools {
             );
         }
         let options = &task.options;
+        if let Some(reason) = options.selection.known_rejection(&task.item) {
+            return Ok(DownloadOutcome::Filtered(reason));
+        }
         live_recording::validate_source(options, &task.item)?;
         let file_time = options.advanced.file_time;
         let preserve_server_time = file_time == Some(crate::file_times::Policy::Server);
@@ -3708,6 +3712,7 @@ fn media_with_url(
         like_count: count("like_count"),
         comment_count: count("comment_count"),
         license: field(document, "license").and_then(|license| format_label(license, 240)),
+        availability: field(document, "availability").and_then(MediaAvailability::from_source),
         published_on: media_published_on(document),
         thumbnail: thumbnails.next(),
         thumbnail_alternatives: thumbnails.collect(),
@@ -4366,6 +4371,71 @@ fn select_output_for_files(
 #[cfg(test)]
 mod probe_error_tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires bundled yt-dlp"]
+    fn native_filter_checks_latest_source_access_metadata() {
+        tauri::async_runtime::block_on(async {
+            use crate::selection::{Rejection, SelectionRules, ACCEPTED_PREFIX, ACCEPTED_TEMPLATE};
+            let root = tempfile::tempdir().unwrap();
+            let resources = PathBuf::from(std::env::var_os("QD_TEST_RESOURCES").unwrap());
+            let tools = Tools::discover(&resources, root.path().join("cache"));
+            let base = std::env::var("QD_TEST_BASE_URL").unwrap();
+            let url = format!("{base}/fixture.mp4");
+            let connection = Connection::default().prepare(None).unwrap();
+            let mut rules = SelectionRules::default();
+            rules.metadata.skip_restricted = true;
+            for (value, restricted) in [
+                (Some("private"), true),
+                (Some("needs_auth"), true),
+                (Some("subscriber_only"), true),
+                (Some("premium_only"), true),
+                (Some("unlisted"), false),
+                (Some("public"), false),
+                (None, false),
+            ] {
+                let mut document = serde_json::json!({
+                    "id": "fixture", "title": "访问状态样本", "webpage_url": url,
+                    "extractor": "generic", "extractor_key": "Generic",
+                    "formats": [{"format_id": "main", "url": url, "ext": "mp4",
+                                 "vcodec": "h264", "acodec": "aac", "height": 360}]
+                });
+                if let Some(value) = value {
+                    document["availability"] = serde_json::json!(value);
+                }
+                let item = media_with_url(&document, url.clone(), None, false, None);
+                assert_eq!(item.availability.is_some(), value.is_some());
+                assert_eq!(rules.known_rejection(&item).is_some(), restricted);
+                let (mut command, _cache) = tools.command(&connection).await.unwrap();
+                command.args(rules.arguments()).args([
+                    "--simulate",
+                    "--no-quiet",
+                    "--print",
+                    ACCEPTED_TEMPLATE,
+                ]);
+                let _input = load_media_document(&mut command, &document, "本地测试").unwrap();
+                let output = command.output().await.unwrap();
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                assert!(
+                    output.status.success(),
+                    "{stdout} {}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                assert_eq!(
+                    stdout.lines().any(|line| line.starts_with(ACCEPTED_PREFIX)),
+                    !restricted,
+                    "{stdout}"
+                );
+                if restricted {
+                    assert_eq!(
+                        stdout.lines().find_map(|line| rules.rejection(line)),
+                        Some(Rejection::RestrictedSource),
+                        "{stdout}"
+                    );
+                }
+            }
+        });
+    }
 
     const YOUTUBE: &str = "https://www.youtube.com/watch?v=5eON_8rgKzk";
     const YOUTUBE_WARNING: &str =

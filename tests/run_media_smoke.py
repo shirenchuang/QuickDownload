@@ -21,6 +21,8 @@ SMOKE_TESTS = (
     'smoke::automatic_video_selection_keeps_quality_when_remuxing_to_mp4',
     'smoke::named_quality_caps_select_portrait_video_and_merge_its_audio',
     'smoke::filters_source_orientation_consistently_in_preview_and_queue',
+    'smoke::known_source_access_is_filtered_in_plan_and_queue_only_when_enabled',
+    'engine::probe_error_tests::native_filter_checks_latest_source_access_metadata',
     'smoke::selects_source_audio_channels_in_preview_and_download',
     'smoke::copies_aac_into_m4a_without_changing_the_audio',
     'engine::rejects_and_removes_header_only_m4a_before_publication',

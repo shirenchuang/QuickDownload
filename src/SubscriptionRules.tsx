@@ -3,7 +3,7 @@ import type { FormEvent } from 'react'
 import { message } from './api'
 import type { SubscriptionPreviewRequest, SubscriptionRules as Rules } from './api'
 import { PublicationDateFields } from './PublicationDateFields'
-import { metadataCounts, metadataRuleError, MetadataCountFields, MetadataLicenseField, VideoOrientationField } from './MediaMetadataFields'
+import { metadataCounts, metadataRuleError, MetadataAccessField, MetadataCountFields, MetadataLicenseField, VideoOrientationField } from './MediaMetadataFields'
 import { SubscriptionPreview } from './SubscriptionPreview'
 import { Modal } from './ui'
 
@@ -78,6 +78,8 @@ function RulesFields({ rules, onChange, disabled }: { rules: Rules; onChange: (r
     </label>
     <p className="field-hint">{livePolicies[livePolicy][1]}</p>
     <VideoOrientationField value={rules.orientation} onChange={value => set('orientation', value)} />
+    <MetadataAccessField checked={rules.skipRestricted} onChange={checked => set('skipRestricted', checked || undefined)} />
+    {rules.skipRestricted && <p className="field-hint">使用来源的访问权限标注。未标注的条目会保留。</p>}
     <div className="subscription-fields">
       <label>标题包含
         <input type="text" maxLength={200} value={rules.includeTitles} onChange={event => set('includeTitles', event.target.value)} placeholder="例如 访谈，播客" />

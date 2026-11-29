@@ -380,6 +380,12 @@ impl Tools {
         if item.playlist_index == Some(0) {
             return Err("下载条目包含无效的播放列表编号。".into());
         }
+        if let Some(reason) = options.selection.known_rejection(item) {
+            return Ok(PlanRow {
+                filtered: true,
+                ..PlanRow::warning(item.identity(), reason.message())
+            });
+        }
         if options.mode == Mode::Chat {
             crate::replay_chat::validate_source(item)?;
         }

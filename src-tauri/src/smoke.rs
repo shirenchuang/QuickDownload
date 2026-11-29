@@ -5803,6 +5803,103 @@ fn copies_aac_into_m4a_without_changing_the_audio() {
 
 #[test]
 #[ignore = "requires yt-dlp, FFmpeg, and a running tests/media_fixture.py"]
+fn known_source_access_is_filtered_in_plan_and_queue_only_when_enabled() {
+    use crate::{model::MediaAvailability, selection::Rejection};
+
+    tauri::async_runtime::block_on(async {
+        let root = tempfile::tempdir().unwrap();
+        let resources = PathBuf::from(std::env::var_os("QD_TEST_RESOURCES").unwrap());
+        let tools = Tools::discover(&resources, root.path().join("cache"));
+        let base = std::env::var("QD_TEST_BASE_URL").unwrap();
+        let settings = Settings {
+            destination: root.path().join("Downloads").to_string_lossy().into_owned(),
+            concurrency: 2,
+            connection: Default::default(),
+            transcription: Default::default(),
+            folder_by: Default::default(),
+        };
+        let mut original = tools
+            .analyze(vec![format!("{base}/fixture.mp4")], &settings.connection)
+            .await
+            .unwrap()
+            .items
+            .remove(0);
+        original.availability = Some(MediaAvailability::NeedsAuth);
+        let mut hidden = original.clone();
+        hidden.url = format!("{base}/missing-access-fixture.mp4");
+        let mut unlisted = original.clone();
+        unlisted.url = format!("{base}/fixture.mp4?access=unlisted");
+        unlisted.availability = Some(MediaAvailability::Unlisted);
+        let mut unknown = original.clone();
+        unknown.url = format!("{base}/fixture.mp4?access=unknown");
+        unknown.availability = None;
+        let mut skip = options(Mode::Video);
+        skip.selection.metadata.skip_restricted = true;
+        let ordinary = options(Mode::Video);
+        let queue = Queue::open(
+            &root.path().join("queue.sqlite3"),
+            settings.clone(),
+            tools.clone(),
+        )
+        .unwrap();
+        queue.set_paused(true).unwrap();
+        for (recipe, items, expected) in [
+            (
+                skip,
+                vec![hidden, unlisted, unknown],
+                vec![true, false, false],
+            ),
+            (ordinary, vec![original], vec![false]),
+        ] {
+            let plan = tools
+                .simulate_download_plan(
+                    items.clone(),
+                    recipe.clone(),
+                    settings.connection.clone(),
+                    None,
+                )
+                .await
+                .unwrap();
+            let plan = serde_json::to_value(plan).unwrap();
+            let rows = plan["rows"].as_array().unwrap();
+            assert_eq!(rows.len(), expected.len());
+            for (row, filtered) in rows.iter().zip(expected) {
+                assert_eq!(
+                    row["filtered"].as_bool().unwrap_or_default(),
+                    filtered,
+                    "{row}"
+                );
+                if filtered {
+                    assert_eq!(
+                        row["warning"],
+                        Rejection::RestrictedSource.message(),
+                        "{row}"
+                    );
+                } else {
+                    assert_eq!(row["files"].as_array().unwrap().len(), 1, "{row}");
+                }
+            }
+            let count = items.len();
+            assert_eq!(queue.enqueue(items, recipe).unwrap().added, count);
+        }
+        queue.set_paused(false).unwrap();
+        let tasks = wait_for_finished(&queue).await;
+        assert_eq!(tasks.len(), 4);
+        assert_eq!(tasks[0].status, Status::Filtered, "{:?}", tasks[0].error);
+        assert_eq!(
+            tasks[0].error.as_deref(),
+            Some(Rejection::RestrictedSource.message())
+        );
+        assert!(!crate::engine::published_dir(&tasks[0]).exists());
+        for task in &tasks[1..] {
+            assert_eq!(task.status, Status::Done, "{:?}", task.error);
+            assert!(queue.output_path(&task.id).unwrap().is_file());
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires yt-dlp, FFmpeg, and a running tests/media_fixture.py"]
 fn filters_source_orientation_consistently_in_preview_and_queue() {
     use crate::model::{video_picture::Orientation, QualityBasis};
     use crate::selection::Rejection;

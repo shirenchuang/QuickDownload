@@ -1,7 +1,8 @@
 use crate::{
     history_export::csv_row,
     model::{
-        web_url, BatchMergeRequest, DownloadOptions, MediaItem, Subtitle, SubtitleChoice, Task,
+        web_url, BatchMergeRequest, DownloadOptions, MediaAvailability, MediaItem, Subtitle,
+        SubtitleChoice, Task,
     },
     output_inventory::source_page,
     portable_file,
@@ -34,6 +35,8 @@ pub struct TaskRecipe {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub published_on: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub availability: Option<MediaAvailability>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub playlist_index: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub live_status: Option<String>,
@@ -61,6 +64,7 @@ impl TaskRecipe {
             source_index: item.source_index,
             playlist_title: item.playlist_title.clone(),
             published_on: item.published_on.clone(),
+            availability: item.availability,
             playlist_index: item.playlist_index,
             live_status: item.live_status.clone().filter(|_| {
                 options.live_limit_seconds.is_some()
@@ -89,6 +93,7 @@ impl TaskRecipe {
             source_index,
             playlist_title,
             published_on,
+            availability,
             playlist_index,
             live_status,
             douyin_guest_playback,
@@ -112,6 +117,7 @@ impl TaskRecipe {
             like_count: None,
             comment_count: None,
             license: None,
+            availability,
             thumbnail: None,
             thumbnail_alternatives: Vec::new(),
             heights: Vec::new(),
@@ -531,6 +537,7 @@ mod tests {
             "thumbnailAlternatives": ["https://example.com/backup?private=backup-thumbnail-token"],
             "archiveKeys": ["fake archive-key"], "subtitles": [{"id":"zh", "label":"中文", "automatic":false}],
             "isFlat": false, "license": "CC BY 4.0", "publishedOn": "2026-11-20", "likeCount": 42,
+            "availability": "unlisted",
         })).unwrap()
     }
 
@@ -546,6 +553,7 @@ mod tests {
             download.audio_preference.channels = Some(2);
             download.selection.orientation = Some(crate::model::video_picture::Orientation::Portrait);
             download.selection.allow_unknown_orientation = true;
+            download.selection.metadata.skip_restricted = true;
             let preferences = PlanPreferences {
                 scheduled_at: Some(now_seconds() + 3600),
                 batch_merge: Some(BatchMergeRequest {
@@ -573,10 +581,12 @@ mod tests {
                 Some(crate::model::video_picture::Orientation::Portrait)
             );
             assert!(restored.options.selection.allow_unknown_orientation);
+            assert!(restored.options.selection.metadata.skip_restricted);
             assert_eq!(restored.items[0].playlist_index, Some(2));
             assert_eq!(restored.items[1].playlist_index, Some(1));
             assert_eq!(restored.items[0].url, url);
             assert_eq!(restored.items[0].license.as_deref(), Some("CC BY 4.0"));
+            assert_eq!(restored.items[0].availability, Some(MediaAvailability::Unlisted));
 
             let destination = directory.path().join("当前设备");
             let settings = Settings {
@@ -708,6 +718,7 @@ mod tests {
             source_index: Some(5),
             playlist_title: Some("课程合集".into()),
             published_on: Some("2026-10-26".into()),
+            availability: Some(MediaAvailability::Unlisted),
             playlist_index: Some(8),
             live_status: None,
             douyin_guest_playback: false,
@@ -728,6 +739,7 @@ mod tests {
         assert_eq!(media.source_index, Some(5));
         assert_eq!(media.playlist_title.as_deref(), Some("课程合集"));
         assert_eq!(media.published_on.as_deref(), Some("2026-10-26"));
+        assert_eq!(media.availability, Some(MediaAvailability::Unlisted));
         assert!(media.thumbnail.is_none());
         assert!(media.is_flat);
         assert_eq!(options.hls_sections, [0, 2]);

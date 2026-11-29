@@ -44,7 +44,7 @@ import { filenameReplacementsError, parseFilenameTemplate } from './filename-tem
 import { isSubtitleFormat, normalizedSourceSubtitleFormats, originalClipSubtitleHint, subtitleExtension, subtitleFormats, supportsEmbeddedSubtitles } from './subtitle-formats'
 import { SubtitleSourceFormats } from './SubtitleSourceFormats'
 import { formatDuration, Icon, Modal, Platform, qualityLabel, SourceImage } from './ui'
-import { mediaCountLabels } from './MediaMetadataFields'
+import { mediaCountLabels, sourceAvailabilityLabel } from './MediaMetadataFields'
 import { TranscriptionSettings } from './TranscriptionSettings'
 import { transcriptionConfigured } from './transcription'
 import type { TranscriptionSettingsValue } from './transcription'
@@ -1148,6 +1148,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
                   {items[0].publishedOn && <time dateTime={items[0].publishedOn}>{items[0].publishedOn}</time>}
                   {mediaCountLabels(items[0]).map(label => <span key={label}>{label}</span>)}
                   {items[0].license && <span title={items[0].license}>来源标注许可 · {items[0].license}</span>}
+                  {items[0].availability === 'public' && <span>来源标注 · 公开</span>}
                 </div>
               </details>
               {!replayOnly && !coverOnly && <SourceCoverPicker key={mediaIdentity(items[0])} item={items[0]} disabled={enqueueing}
@@ -1510,6 +1511,7 @@ function SinglePreview({ item, compact = false }: { item: MediaItem; compact?: b
   const [failure, setFailure] = useState<{ text: string; retryAt?: number }>()
   const now = useRetryClock([failure?.retryAt])
   const waiting = failure?.retryAt !== undefined && failure.retryAt > now
+  const access = item.availability !== 'public' && sourceAvailabilityLabel(item.availability)
 
   async function refresh() {
     setWorking(true)
@@ -1542,6 +1544,7 @@ function SinglePreview({ item, compact = false }: { item: MediaItem; compact?: b
       <div className="preview-source"><Platform source={item.source} />{item.author && <><span aria-hidden="true">·</span>
         <span className="download-media-author" dir="auto" title={item.author}>{item.author}</span></>}
         <LiveBadge status={item.liveStatus} />
+        {access && <span>来源标注 · {access}</span>}
       </div>
       {!compact && failure && <p className="field-hint" role="status">
         {waiting && failure.retryAt !== undefined ? <RetryTime until={failure.retryAt} /> : failure.text}
