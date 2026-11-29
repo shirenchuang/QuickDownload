@@ -206,6 +206,30 @@ async fn import_external_links(
 }
 
 #[tauri::command]
+async fn export_external_links(
+    app: AppHandle,
+    window: WebviewWindow,
+    ids: Vec<i64>,
+) -> Result<Option<usize>, String> {
+    let worker = app.clone();
+    let (count, content) = tauri::async_runtime::spawn_blocking(move || {
+        worker.state::<external_links::Inbox>().export_csv(ids)
+    })
+    .await
+    .map_err(|_| "生成链接清单时中断")??;
+    save_transfer_file(
+        app,
+        window,
+        "导出链接清单",
+        "QuickDownload-inbox.csv",
+        task_file::PlanFormat::Csv,
+        content,
+    )
+    .await
+    .map(|saved| saved.then_some(count))
+}
+
+#[tauri::command]
 fn task_diagnostics(
     queue: State<'_, Queue>,
     id: String,
@@ -2067,6 +2091,7 @@ fn main() {
             dismiss_external_links,
             store_external_link_batch,
             import_external_links,
+            export_external_links,
             task_diagnostics,
             get_tools,
             check_wechat_channels_service,
