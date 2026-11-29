@@ -31,6 +31,7 @@ type Background = {
   translate: (sources: HistorySubtitle[], skipExisting: boolean, bilingual: boolean, embeddedTrack?: number) => void
   show: () => void
   showAutomatic: (id: string) => void
+  showManual: (id: string) => void
   jobs: Job[]
   hasError: boolean
   automatic: Task[]
@@ -75,7 +76,7 @@ export function BackgroundTranscriptionProvider({ children, tasks, onOpenOutput 
   const [saved, setSaved] = useState<ManualTranscriptionJob[]>([])
   const [attempt, setAttempt] = useState<Job>()
   const [open, setOpen] = useState(false)
-  const [focusedAutomatic, setFocusedAutomatic] = useState<string>()
+  const [focus, setFocus] = useState<{ kind: 'automatic' | 'manual'; id: string }>()
   const [updatingAutomatic, setUpdatingAutomatic] = useState<string>()
   const [automaticError, setAutomaticError] = useState('')
   const [jobError, setJobError] = useState<{ text: string; historyId?: string }>()
@@ -84,7 +85,7 @@ export function BackgroundTranscriptionProvider({ children, tasks, onOpenOutput 
   const refreshNumber = useRef(0)
   const automatic = tasks.filter(task => task.options.afterDownloadTranscription)
   const runningAutomatic = automatic.find(task => task.automaticTranscription?.kind === 'running')
-  const automaticList = focusedAutomatic ? automatic.filter(task => task.id === focusedAutomatic) :
+  const automaticList = focus?.kind === 'manual' ? [] : focus ? automatic.filter(task => task.id === focus.id) :
     [...automatic].reverse().sort((left, right) => Number(right === runningAutomatic) - Number(left === runningAutomatic)).slice(0, 12)
   const jobs = useMemo<Job[]>(() => {
     const records = saved.map<Job>(job => ({ ...job, state: job.phase }))
@@ -92,6 +93,7 @@ export function BackgroundTranscriptionProvider({ children, tasks, onOpenOutput 
     const record = records.find(job => job.id === attempt.id)
     return [{ ...attempt, sources: record?.sources ?? attempt.sources }, ...records.filter(job => job.id !== attempt.id)]
   }, [saved, attempt])
+  const manualList = focus?.kind === 'automatic' ? [] : focus ? jobs.filter(job => job.id === focus.id) : jobs
   const savedRunning = saved.some(job => job.phase === 'running')
 
   const refresh = useCallback(async () => {
@@ -229,22 +231,30 @@ export function BackgroundTranscriptionProvider({ children, tasks, onOpenOutput 
     onOpenOutput({ id, versionsOnly })
   }
   function showAutomatic(id: string) {
-    setFocusedAutomatic(id)
+    setFocus({ kind: 'automatic', id })
     setAutomaticError('')
     setOpen(true)
   }
+  function showManual(id: string) {
+    setFocus({ kind: 'manual', id })
+    setAutomaticError('')
+    setJobError(undefined)
+    setOpen(true)
+    void refresh()
+  }
   function show() {
-    setFocusedAutomatic(undefined)
+    setFocus(undefined)
     setAutomaticError('')
     setOpen(true)
     void refresh()
   }
-  return <BackgroundContext.Provider value={{ active, start, translate, show, showAutomatic, jobs, automatic, hasError: !!jobError }}>
+  return <BackgroundContext.Provider value={{ active, start, translate, show, showAutomatic, showManual, jobs, automatic, hasError: !!jobError }}>
     {children}
     {open && <Modal title="转写与翻译任务" className="batch-media-dialog" onClose={() => setOpen(false)} closeDisabled={Boolean(choosingLocal)}>
       <div className="batch-media-body transcription-jobs">
-        {jobs.length === 0 && automaticList.length === 0 && <p className="field-hint">提交转写或翻译后，可以在这里查看进度和文件。</p>}
-        {focusedAutomatic && <button type="button" className="media-link-button" onClick={show}>查看所有转写任务</button>}
+        {focus && <button type="button" className="media-link-button" onClick={show}>查看全部转写与翻译任务</button>}
+        {manualList.length === 0 && automaticList.length === 0 &&
+          <p className="field-hint">{focus ? '找不到这项任务记录。' : '提交转写或翻译后，可以在这里查看进度和文件。'}</p>}
         {automaticList.map(task => {
           const state = task.automaticTranscription
           const progress = task.automaticTranscriptionProgress
@@ -269,12 +279,12 @@ export function BackgroundTranscriptionProvider({ children, tasks, onOpenOutput 
           </article>
         })}
         {automaticError && <p className="dialog-error" role="alert">{automaticError}</p>}
-        {!focusedAutomatic && jobError && <div className="transcription-job-result">
+        {focus?.kind !== 'automatic' && jobError && <div className="transcription-job-result">
           <p className="dialog-error" role="alert">{jobError.text}</p>
           {jobError.historyId && historyIds?.has(jobError.historyId) && <button type="button" className="secondary-button"
             onClick={() => openOutput(jobError.historyId!, false)}>查看原成品</button>}
         </div>}
-        {!focusedAutomatic && jobs.map(job => {
+        {manualList.map(job => {
           const translating = job.kind === 'translation'
           const outputs = job.sources.flatMap((source, sourceIndex) => {
             const taskId = job.versionsInHistory && 'taskId' in source && historyIds?.has(source.taskId) ? source.taskId : undefined
@@ -311,7 +321,7 @@ export function BackgroundTranscriptionProvider({ children, tasks, onOpenOutput 
                   aria-label={'查看转写版本 ' + file.name} onClick={() => openOutput(file.taskId!, true)}>查看转写版本</button>}
               </li>)}</ul>
             </details>}
-            {!working && remaining > 0 && <details>
+            {!working && remaining > 0 && <details open={focus?.kind === 'manual' || undefined}>
               <summary>查看待处理文件{failures.length > 0 && ` · ${failures.length} 项失败`}</summary>
               <ul>{job.sources.map((source, index) => source.files.length ? null :
                 <li key={index}>

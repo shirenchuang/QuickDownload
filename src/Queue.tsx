@@ -415,6 +415,16 @@ function useCompletionActions(props: Props, options: CompletionProps, media: Tas
   const job = background.jobs.find(isActiveTranscriptionJob)
   const activeTask = job?.progress?.source ?? job?.sources.find(source => !source.files.length)
   const affected = new Set(job?.sources.flatMap(source => 'taskId' in source && !source.files.length ? [source.taskId] : []))
+  const resumable = useMemo(() => {
+    const byTask = new Map<string, (typeof background.jobs)[number]>()
+    for (const saved of background.jobs) {
+      if (isActiveTranscriptionJob(saved) || saved.state === 'finished') continue
+      for (const source of saved.sources) {
+        if ('taskId' in source && !source.files.length && !byTask.has(source.taskId)) byTask.set(source.taskId, saved)
+      }
+    }
+    return byTask
+  }, [background.jobs])
   const inspectedTask = inspecting && (props.tasks.find(task => task.id === inspecting.task.id) ?? inspecting.task)
 
   async function play(task: Task) {
@@ -432,17 +442,29 @@ function useCompletionActions(props: Props, options: CompletionProps, media: Tas
     }
   }
 
-  const renderTask = (task: Task) => <TaskCard key={task.id} task={task} busy={props.busy.has(task.id)}
-    onAction={props.onAction} onError={props.onError} onReveal={props.onReveal} onOutputs={() => setInspecting({ task })}
-    onPlay={task.batchMerge || task.options.mode === 'video' || task.options.mode === 'audio' ||
-      (task.options.mode === 'pack' && task.options.packVideo) ? () => void play(task) : undefined}
-    onTranscribe={transcriptionAvailable && isTranscribableTask(task) ? () => setTranscribing({ task }) : undefined}
-    transcriptionStatus={affected.has(task.id) ? activeTask && 'taskId' in activeTask && activeTask.taskId === task.id ?
-      (job?.kind === 'translation' ? '正在翻译字幕' : hardCaptionProgressLabel(job?.progress) ?? '正在转写') :
-      (job?.kind === 'translation' ? '本批翻译中' : '本批转写中') : automaticTranscriptionLabel(task)}
-    onTranscriptionProgress={affected.has(task.id) ? background.show : () => background.showAutomatic(task.id)}
-    onVersions={task.transcriptionFiles?.length ? () => setInspecting({ task, transcriptionOnly: true }) : undefined}
-    opening={opening === task.id} playDisabled={opening !== null} />
+  const renderTask = (task: Task) => {
+    const activeManual = affected.has(task.id) ? job : undefined
+    const pendingManual = task.automaticTranscription?.kind === 'running' ? undefined : resumable.get(task.id)
+    const manual = activeManual ?? pendingManual
+    let transcriptionStatus = automaticTranscriptionLabel(task)
+    if (activeManual) {
+      const current = activeTask && 'taskId' in activeTask && activeTask.taskId === task.id
+      transcriptionStatus = activeManual.kind === 'translation' ?
+        (current ? '正在翻译字幕' : '本批翻译中') :
+        (current ? hardCaptionProgressLabel(activeManual.progress) ?? '正在转写' : '本批转写中')
+    } else if (pendingManual) {
+      transcriptionStatus = pendingManual.kind === 'translation' ? '字幕翻译待继续' : '转写待继续'
+    }
+    return <TaskCard key={task.id} task={task} busy={props.busy.has(task.id)}
+      onAction={props.onAction} onError={props.onError} onReveal={props.onReveal} onOutputs={() => setInspecting({ task })}
+      onPlay={task.batchMerge || task.options.mode === 'video' || task.options.mode === 'audio' ||
+        (task.options.mode === 'pack' && task.options.packVideo) ? () => void play(task) : undefined}
+      onTranscribe={transcriptionAvailable && isTranscribableTask(task) ? () => setTranscribing({ task }) : undefined}
+      transcriptionStatus={transcriptionStatus}
+      onTranscriptionProgress={manual ? () => background.showManual(manual.id) : () => background.showAutomatic(task.id)}
+      onVersions={task.transcriptionFiles?.length ? () => setInspecting({ task, transcriptionOnly: true }) : undefined}
+      opening={opening === task.id} playDisabled={opening !== null} />
+  }
 
   const dialogs = <>
     {compatibility && <PlaybackCompatibilityDialog {...compatibility} onClose={() => setCompatibility(undefined)} />}
