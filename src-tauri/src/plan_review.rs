@@ -17,6 +17,7 @@ enum Action {
     Archived,
     Filtered,
     Excluded,
+    ExcludedNoAudio,
     PauseOnArchive,
     PauseOnFilter,
     AfterPause,
@@ -32,6 +33,7 @@ impl Action {
             Self::Archived => "归档命中",
             Self::Filtered => "预计筛选跳过",
             Self::Excluded => "已排除",
+            Self::ExcludedNoAudio => "已排除 · 预计无音轨",
             Self::PauseOnArchive => "预计暂停 · 归档命中",
             Self::PauseOnFilter => "预计暂停 · 筛选未通过",
             Self::AfterPause => "预计暂停后处理",
@@ -209,10 +211,13 @@ mod tests {
             }, {
                 "title": "分轨估算", "source": "测试来源", "action": "queue", "status": "reviewed",
                 "sourceBytes": 2048, "approximate": true, "sourceSizeIncomplete": true,
+            }, {
+                "title": "无音轨素材", "source": "测试来源", "action": "excludedNoAudio", "status": "reviewed",
+                "tracks": ["预计无音轨"],
             }]
         })).unwrap();
         let (count, bytes) = request.encode().unwrap();
-        assert_eq!(count, 6);
+        assert_eq!(count, 7);
         assert!(bytes.starts_with(b"\xef\xbb\xbf"));
         assert!(bytes.ends_with(b"\r\n"));
         let mut reader = csv::Reader::from_reader(bytes.as_slice());
@@ -226,7 +231,7 @@ mod tests {
                 .unwrap();
             &rows[row][column]
         };
-        assert_eq!(rows.len(), 6);
+        assert_eq!(rows.len(), 7);
         assert_eq!(cell(0, "标题"), "'＝1+1, \"标题\"");
         assert_eq!(cell(0, "选集编号"), "7");
         assert_eq!(cell(0, "预计子目录"), "实验课");
@@ -251,6 +256,9 @@ mod tests {
         assert_eq!(cell(4, "大小类型"), "未知");
         assert_eq!(cell(5, "源媒体字节数"), "2048");
         assert_eq!(cell(5, "大小类型"), "部分轨道 · 估算");
+        assert_eq!(cell(6, "计划处理"), "已排除 · 预计无音轨");
+        assert_eq!(cell(6, "核对状态"), "已取得详情");
+        assert_eq!(cell(6, "所选轨道"), "预计无音轨");
     }
 
     #[test]

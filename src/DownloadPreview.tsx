@@ -84,7 +84,7 @@ const processingLabels: Record<SimulatedProcessingStep, string> = {
 
 const encodingSteps = new Set<SimulatedProcessingStep>(['videoEncode', 'audioEncode', 'normalizeAudio', 'preciseClip', 'transcribe'])
 const actionsWithNotice = new Set<PlanReviewRow['action']>([
-  'pauseOnArchive', 'pauseOnFilter', 'excluded', 'archived', 'duplicate', 'saveAgain', 'filtered',
+  'pauseOnArchive', 'pauseOnFilter', 'excluded', 'excludedNoAudio', 'archived', 'duplicate', 'saveAgain', 'filtered',
 ])
 
 function normalizeSearch(text: string) {
@@ -172,6 +172,7 @@ export default function DownloadPreview({ draft, defaultDestination, onClose, on
   const [loading, setLoading] = useState(true)
   const [simulatedRows, setSimulatedRows] = useState(() => new Map<string, SimulatedPlanRow>())
   const [omitFiltered, setOmitFiltered] = useState(false)
+  const [omitSilent, setOmitSilent] = useState(false)
   const [simulationRun, setSimulationRun] = useState<{ continuous: boolean; stopping: boolean; singleKey?: string }>()
   const activeSimulation = useRef<AbortController | null>(null)
   const [simulationError, setSimulationError] = useState('')
@@ -263,17 +264,19 @@ export default function DownloadPreview({ draft, defaultDestination, onClose, on
   const tagByCollection = draft.options.advanced?.tagByCollection
   const reviewedMedia = checkedRows.filter(row => !row.filtered && !missingPlanDetails(row))
   const processingCount = reviewedMedia.filter(row => row.processing?.some(step => encodingSteps.has(step))).length
-  const silentCount = reviewedMedia.filter(row => row.videoAudio?.includes('silent')).length
+  const silentRows = reviewedMedia.filter(row => row.videoAudio?.includes('silent'))
+  const canOmitSilent = !mergeRequested && rows.length > 1 && silentRows.length > 0
   const filteredKeys = new Set(checkedRows.filter(row => row.filtered).map(row => row.key))
-  const excluded = omitFiltered && !mergeRequested ? filteredKeys : undefined
-  const exportItems = excluded?.size ? draft.items.filter(item => !excluded.has(mediaIdentity(item))) : draft.items
-  const toEnqueue = (duplicateOnly ? duplicates : ready) - (excluded?.size ?? 0)
+  const excludedNoAudio = new Set(omitSilent && canOmitSilent ? silentRows.map(row => row.key) : [])
+  const excluded = new Set([...excludedNoAudio, ...(omitFiltered && !mergeRequested ? filteredKeys : [])])
+  const exportItems = excluded.size ? draft.items.filter(item => !excluded.has(mediaIdentity(item))) : draft.items
+  const toEnqueue = (duplicateOnly ? duplicates : ready) - excluded.size
   const stopOnFiltered = draft.preferences.batchStopOnFiltered === true && toEnqueue > 1
   const firstBoundary = rows.findIndex((row, index) => index === firstArchive ||
-    (stopOnFiltered && filteredKeys.has(row.key) && !excluded?.has(row.key)))
+    (stopOnFiltered && filteredKeys.has(row.key) && !excluded.has(row.key)))
   const targets = rows
     .filter((row, index) => (firstBoundary < 0 || index < firstBoundary) &&
-      (duplicateOnly || (!row.duplicate && !row.archived)) && !filteredKeys.has(row.key))
+      (duplicateOnly || (!row.duplicate && !row.archived)) && !filteredKeys.has(row.key) && !excludedNoAudio.has(row.key))
     .map(row => ({ directory: row.destination, includesMedia, detail: simulatedRows.get(row.key) }))
   if (merge) targets.push({ directory: merge.destination, includesMedia: false, detail: undefined })
   const storage = loading ? [] : storageGroups(plan?.storage ?? [], targets)
@@ -324,6 +327,7 @@ export default function DownloadPreview({ draft, defaultDestination, onClose, on
     if (restart) {
       setSimulatedRows(new Map())
       setOmitFiltered(false)
+      setOmitSilent(false)
     }
     try {
       for (let start = 0; start < items.length && !controller.signal.aborted; start += simulationPageSize) {
@@ -348,6 +352,7 @@ export default function DownloadPreview({ draft, defaultDestination, onClose, on
   function resetPreview() {
     setSimulatedRows(new Map())
     setOmitFiltered(false)
+    setOmitSilent(false)
     setSimulationError('')
     setLoading(true)
     setError('')
@@ -385,7 +390,8 @@ export default function DownloadPreview({ draft, defaultDestination, onClose, on
 
   function actionForRow(row: EnqueuePreviewRow, index: number, detail?: SimulatedPlanRow): PlanReviewRow['action'] {
     if (index === firstBoundary) return index === firstArchive ? 'pauseOnArchive' : 'pauseOnFilter'
-    if (excluded?.has(row.key)) return 'excluded'
+    if (excludedNoAudio.has(row.key)) return 'excludedNoAudio'
+    if (excluded.has(row.key)) return 'excluded'
     if (row.archived && !duplicateOnly) return 'archived'
     if (row.duplicate) return mergeRequested ? 'reuse' : duplicateOnly ? 'saveAgain' : 'duplicate'
     if (firstBoundary >= 0 && index > firstBoundary) return 'afterPause'
@@ -443,7 +449,7 @@ export default function DownloadPreview({ draft, defaultDestination, onClose, on
     setCommitting(true)
     setError('')
     try {
-      if (await onConfirm(duplicateOnly ? true : undefined, excluded?.size ? excluded : undefined)) onClose()
+      if (await onConfirm(duplicateOnly ? true : undefined, excluded.size ? excluded : undefined)) onClose()
       else setError('入队失败。请重新预览以检查当前保存位置和设置。')
     } catch (failure) {
       setError(message(failure))
@@ -592,11 +598,16 @@ export default function DownloadPreview({ draft, defaultDestination, onClose, on
           {rows.length > 1 && processingCount > 0 && `${processingCount} 项涉及转码、精确截取或转写。`}
           {includesMedia && '成品大小在处理后确定。合并、转码及临时文件可能需要额外空间。'}
         </p>
-        {silentCount > 0 && <div className="download-plan-audio-action">
-          <p role="status">{rows.length === 1 ? '这项下载包含预计无音轨的视频。' : `${silentCount} 项包含预计无音轨的视频。`}</p>
+        {silentRows.length > 0 && <div className="download-plan-audio-action">
+          <p role="status">{rows.length === 1 ? '这项下载包含预计无音轨的视频。' : `${silentRows.length} 项包含预计无音轨的视频。`}</p>
           <button className="media-link-button" type="button" disabled={!canReorder}
             onClick={() => onAdjustAudio(excluded)}>调整声音设置</button>
         </div>}
+        {canOmitSilent && <label className="checkline download-plan-filter">
+          <input type="checkbox" checked={omitSilent} disabled={!canReorder}
+            onChange={event => { setOmitSilent(event.currentTarget.checked); setExportNotice('') }} />
+          <span>本次跳过这 {silentRows.length} 项{silentRows.some(row => row.files.length > 1 || row.sidecars?.length) && '，包括它们的片段和附属文件'}</span>
+        </label>}
         {incomplete.length > 0 && <button className="media-link-button" type="button" disabled={!canReorder || !readyToRetry.length}
           onClick={() => void simulate(readyToRetry, readyToRetry.length > simulationPageSize)}>
           {readyToRetry.length ? `重试未取得详情的 ${readyToRetry.length} 项` : '等待限流结束后可重试'}
@@ -622,7 +633,8 @@ export default function DownloadPreview({ draft, defaultDestination, onClose, on
         empty={onlyNotices && !terms.length ? '当前没有提示。' : '找不到匹配的计划条目。'}
         renderTask={({ row, index, detail }) => {
           const badge = index === firstBoundary ? { color: 'amber', label: '预计暂停点' } :
-            excluded?.has(row.key) ? { color: 'neutral', label: '已排除' } :
+            excludedNoAudio.has(row.key) ? { color: 'neutral', label: '已排除 · 预计无音轨' } :
+            excluded.has(row.key) ? { color: 'neutral', label: '已排除' } :
             row.archived && !duplicateOnly ? { color: 'neutral', label: '归档命中' } :
             detail?.filtered ? { color: 'amber', label: '筛选未通过' } :
               row.duplicate ? { color: mergeRequested ? 'green' : 'amber', label: mergeRequested ? '复用' : '重复' } : null
