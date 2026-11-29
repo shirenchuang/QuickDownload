@@ -96,6 +96,8 @@ pub(crate) struct OutputFile {
 struct TranscriptionOrigin {
     name: String,
     verified: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    video: bool,
 }
 
 #[derive(Serialize)]
@@ -547,9 +549,15 @@ pub fn inventory(task: &Task) -> Result<Inventory, String> {
             let transcription_origin = transcription
                 .then(|| transcription_origin(task, &name))
                 .flatten()
-                .map(|(name, stamp)| TranscriptionOrigin {
-                    name: name.to_owned(),
-                    verified: verified_transcription_origin(&location, name, stamp).is_some(),
+                .map(|(name, stamp)| {
+                    let verified = verified_transcription_origin(&location, name, stamp).is_some();
+                    let primary = location.primary.as_deref() == Some(name)
+                        || task.media_files.iter().any(|file| file == name);
+                    TranscriptionOrigin {
+                        name: name.to_owned(),
+                        verified,
+                        video: verified && classify(task, name, primary) == FileKind::Video,
+                    }
                 });
             let primary = !transcription
                 && translation_source.is_none()

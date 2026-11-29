@@ -6550,7 +6550,7 @@ mod tests {
                     && file["primary"] == false
                     && file["review"] == "media"
                     && file["transcriptionOrigin"]
-                        == json!({"name": "课程.mp4", "verified": true})));
+                        == json!({"name": "课程.mp4", "verified": true, "video": true})));
             assert_eq!(
                 crate::output_inventory::playback_file(&task)
                     .unwrap()

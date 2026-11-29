@@ -2040,6 +2040,7 @@ fn main() {
             merge_history_command::reveal_history_video,
             merge_history_command::pick_history_subtitle_files,
             merge_history_command::attach_history_subtitles,
+            merge_history_command::save_transcription_subtitle_video,
             merge_history_command::convert_history_video,
             merge_history_command::export_history_tags,
             merge_history_command::export_batch_media_tags,

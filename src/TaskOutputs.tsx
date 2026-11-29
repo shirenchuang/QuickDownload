@@ -9,6 +9,7 @@ import { Icon, Modal } from './ui'
 import { EmbeddedTrackExport } from './EmbeddedTrackExport'
 import { EmbeddedSubtitlePreview } from './EmbeddedSubtitlePreview'
 import { AddSubtitles } from './AddSubtitles'
+import { SavedSubtitleVideo } from './SavedSubtitleVideo'
 import { ChapterExport } from './ChapterExport'
 import { SourceOutputReview } from './SourceOutputReview'
 import { SubtitleOutputReview } from './SubtitleOutputReview'
@@ -276,6 +277,9 @@ function ReviewContents({ taskId, item, file, onBack, locked, transcription, onT
       </p>}
       <SubtitleOutputReview review={result} transcript={extensionOf(file.name) === 'TXT'}
         onClip={origin?.verified && !locked ? setClipRange : undefined} />
+      {origin?.video && ['SRT', 'VTT', 'ASS', 'SSA'].includes(extensionOf(file.name) ?? '') &&
+        <SavedSubtitleVideo taskId={taskId} original={origin.name} subtitle={file.name} locked={locked}
+          onBusyChange={onExporting} onPlay={onPlay} />}
       {!file.translationSource && ['SRT', 'VTT', 'ASS', 'SSA'].includes(extensionOf(file.name) ?? '') &&
         <SubtitleTranslation taskId={taskId} name={file.name} locked={locked} />}
       {origin?.verified && clipRange && <SubtitleClipDialog taskId={taskId} name={origin.name} source={{ subtitle: file.name }}
