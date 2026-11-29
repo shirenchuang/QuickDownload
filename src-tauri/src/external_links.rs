@@ -1,6 +1,6 @@
 use crate::{batch_import, engine::INPUT_LIMIT, model::web_url};
 use rusqlite::{Connection, TransactionBehavior};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -13,7 +13,8 @@ const MAX_REQUEST_BYTES: usize = 96 * 1024;
 const CAPACITY: usize = 2_000;
 const INSERT_LINK: &str = "INSERT INTO external_links (url, received_at, title) VALUES (?1, unixepoch(), ?2) ON CONFLICT(url) DO NOTHING";
 
-struct IncomingLink {
+#[derive(Deserialize)]
+pub(crate) struct IncomingLink {
     url: String,
     title: Option<String>,
 }
@@ -157,7 +158,36 @@ impl Inbox {
         let mut file = batch_import::read_imports(paths)?;
         let found = file.links.urls.len();
         file.links.urls.retain(|url| url.len() <= MAX_URL_BYTES);
-        let eligible = file.links.urls.len();
+        file.links.ignored += found - file.links.urls.len();
+        self.save_import(file.file_name, file.links)
+    }
+
+    pub(crate) fn store_batch(&self, incoming: Vec<IncomingLink>) -> Result<ImportReceipt, String> {
+        if incoming.is_empty() || incoming.len() > CAPACITY {
+            return Err(format!("一次可向收件箱保存 1 到 {CAPACITY} 条链接。"));
+        }
+        let mut links = batch_import::Links::default();
+        for (index, IncomingLink { url, title }) in incoming.into_iter().enumerate() {
+            let url = (url.len() <= MAX_URL_BYTES)
+                .then(|| web_url(&url))
+                .flatten()
+                .filter(|url| url.as_str().len() <= MAX_URL_BYTES)
+                .ok_or_else(|| format!("第 {} 条链接无效或过长。", index + 1))?
+                .to_string();
+            if let Some(title) = title.as_deref().and_then(batch_import::link_title) {
+                links.titles.entry(url.clone()).or_insert(title);
+            }
+            links.urls.push(url);
+        }
+        self.save_import("批量添加的链接".into(), links)
+    }
+
+    fn save_import(
+        &self,
+        file_name: String,
+        links: batch_import::Links,
+    ) -> Result<ImportReceipt, String> {
+        let eligible = links.urls.len();
         if eligible > CAPACITY {
             return Err(format!(
                 "此清单有 {eligible} 条链接。请拆成最多 {CAPACITY} 条一份再导入。"
@@ -174,8 +204,8 @@ impl Inbox {
         let mut updated_titles = 0;
         {
             let mut insert = tx.prepare_cached(INSERT_LINK).map_err(storage_error)?;
-            for url in file.links.urls {
-                let title = file.links.titles.get(&url).map(String::as_str);
+            for url in links.urls {
+                let title = links.titles.get(&url).map(String::as_str);
                 if insert
                     .execute(rusqlite::params![url, title])
                     .map_err(storage_error)?
@@ -192,11 +222,11 @@ impl Inbox {
         }
         tx.commit().map_err(storage_error)?;
         Ok(ImportReceipt {
-            file_name: file.file_name,
+            file_name,
             added,
-            duplicates: file.links.duplicates + eligible - added,
+            duplicates: links.duplicates + eligible - added,
             updated_titles,
-            skipped: file.links.invalid + file.links.ignored + found - eligible,
+            skipped: links.invalid + links.ignored,
         })
     }
 
@@ -413,6 +443,50 @@ mod tests {
             .receive([add(["https://example.test/additional".into()])])
             .unwrap();
         assert_eq!(inbox.status().unwrap().count, INPUT_LIMIT + 1);
+        assert!(!inbox.status().unwrap().rejected);
+    }
+
+    #[test]
+    fn stores_large_manual_batches_in_order_and_rejects_invalid_or_excess_input_atomically() {
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("external-links.sqlite3");
+        let inbox = Inbox::open(&database).unwrap();
+        let entry = |number: usize| IncomingLink {
+            url: format!("https://example.test/work/{number}"),
+            title: Some(format!("课程 {number}")),
+        };
+        inbox.receive([add([entry(0).url])]).unwrap();
+        let mut batch: Vec<_> = (0..=INPUT_LIMIT).map(entry).collect();
+        batch.push(IncomingLink {
+            url: "https://EXAMPLE.test/work/0".into(),
+            title: Some("第二个标题".into()),
+        });
+        let receipt = inbox.store_batch(batch).unwrap();
+        assert_eq!(
+            (receipt.added, receipt.duplicates, receipt.updated_titles),
+            (INPUT_LIMIT, 2, 1)
+        );
+        let malformed = IncomingLink {
+            url: "file:///local.mp4".into(),
+            title: None,
+        };
+        assert!(inbox.store_batch(vec![entry(INPUT_LIMIT + 1), malformed]).is_err());
+        assert_eq!(inbox.status().unwrap().count, INPUT_LIMIT + 1);
+
+        drop(inbox);
+        let inbox = Inbox::open(&database).unwrap();
+        let saved = inbox.links().unwrap();
+        assert_eq!(saved.len(), INPUT_LIMIT + 1);
+        for (number, link) in saved.iter().enumerate() {
+            let expected = entry(number);
+            assert_eq!(link.url, expected.url);
+            assert_eq!(link.title, expected.title);
+        }
+        inbox
+            .store_batch((INPUT_LIMIT + 1..CAPACITY).map(entry).collect())
+            .unwrap();
+        assert!(inbox.store_batch(vec![entry(CAPACITY)]).is_err());
+        assert_eq!(inbox.status().unwrap().count, CAPACITY);
         assert!(!inbox.status().unwrap().rejected);
     }
 

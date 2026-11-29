@@ -1,10 +1,10 @@
-import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import type { DragEvent, FormEvent } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
-import { api, batchLinkLimit, mediaIdentity, message, rateLimitedUntil, safeWebUrl } from './api'
+import { api, batchLinkLimit, inboxLinkLimit, mediaIdentity, message, rateLimitedUntil, safeWebUrl } from './api'
 import { FailureDiagnostics } from './FailureDiagnostics'
 import { RestartDownloadDialog } from './RestartDownloadDialog'
-import type { Aria2InstallProgress, GuidedRetryRequest } from './api'
+import type { Aria2InstallProgress, GuidedRetryRequest, InboxImportReceipt } from './api'
 import type { BatchImport, DownloadOptions, EnqueuePreferences, EnqueueResult, ExternalLink, LinkAnalysis, LinkFailure, MediaItem, PlaylistPageInfo, QueueSelectionAction, Settings as SettingsValue, Snapshot, SourceInfoImport, SubscriptionOrigin, Task, TaskAction, TaskFileResult, TaskProgress, Tools, WorkbookPreview } from './api'
 import { AnalysisFailures } from './AnalysisFailures'
 import { VideoPasswordDialog } from './VideoPasswordDialog'
@@ -141,7 +141,7 @@ export function App() {
   }) | null>(null)
   const [duplicateError, setDuplicateError] = useState('')
   const [sourceSearchOpen, setSourceSearchOpen] = useState(false)
-  const [batchDraft, setBatchDraft] = useState<string | null>(null)
+  const [batchDraft, setBatchDraft] = useState<BatchDraft | null>(null)
   const [inboxDialog, setInboxDialog] = useState<ExternalLink[] | null>(null)
   const [openingExternal, setOpeningExternal] = useState(false)
   const [taskError, setTaskError] = useState<Task | null>(null)
@@ -175,7 +175,7 @@ export function App() {
   const activeLinkRetry = useRef<number>(undefined)
   const itemOrigins = useRef(new Map<string, number>())
   const playlistOrigins = useRef(new Map<string, number>())
-  const retainedBatchText = useRef('')
+  const retainedBatchDraft = useRef<BatchDraft>({ text: '' })
   const playlistEditor = useRef<{ analyzed: MediaItem[]; items: MediaItem[]; unchecked: string[] }>(undefined)
   const inboxOrigins = useRef<(number | undefined)[]>([])
   const submittedItems = useRef(new Set<string>())
@@ -362,8 +362,8 @@ export function App() {
   }, [cancelScheduledRetries])
 
   const openBatch = useCallback((text?: string) => {
-    setBatchDraft(text ?? retainedBatchText.current)
-    if (text === undefined) retainedBatchText.current = ''
+    setBatchDraft(text === undefined ? retainedBatchDraft.current : { text })
+    if (text === undefined) retainedBatchDraft.current = { text: '' }
   }, [])
 
   const receiveText = useCallback((text: string) => {
@@ -803,7 +803,7 @@ export function App() {
     submittedItems.current.clear()
   }
 
-  function prepareRestoredPlaylist(run: SavedPlaylistRun, remainingText: string) {
+  function prepareRestoredPlaylist(run: SavedPlaylistRun, remaining: BatchDraft) {
     const byIdentity = new Map<string, MediaItem>()
     const verified = new Set<string>()
     const members: [number, string][] = []
@@ -817,7 +817,7 @@ export function App() {
     const unchecked = new Set([...byIdentity.keys()].filter(identity => !verified.has(identity)))
     const warnings = [...run.warnings]
     if (unchecked.size) warnings.push(`${unchecked.size} 项需核对作品身份，已取消勾选。`)
-    retainedBatchText.current = remainingText
+    retainedBatchDraft.current = remaining
     setBatchDraft(null)
     prepareSearchResults([...byIdentity.values()], warnings)
     setLink(run.playlist.url)
@@ -1652,11 +1652,20 @@ export function App() {
           void analyze(urls, false, entries)
         }} />
     </Suspense>}
-    {batchDraft !== null && <BatchDialog initial={batchDraft} onClose={() => setBatchDraft(null)}
-      onRestored={prepareRestoredPlaylist} onSubmit={urls => {
+    {batchDraft !== null && <BatchDialog initial={batchDraft} onClose={draft => {
+      if (draft) retainedBatchDraft.current = draft
+      setBatchDraft(null)
+    }} onRestored={prepareRestoredPlaylist} onSubmit={urls => {
       setBatchDraft(null)
       setLink(urls.length === 1 ? urls[0] : '')
       void analyze(urls)
+    }} onStored={(receipt, inbox) => {
+      setBatchDraft(null)
+      if (inbox) setInboxDialog(inbox)
+      void refresh()
+      const added = receipt.added ? `已存入 ${receipt.added} 条链接` : '这些链接已在收件箱'
+      const duplicates = receipt.added && receipt.duplicates ? `，已有 ${receipt.duplicates} 条` : ''
+      notify(added + duplicates + (inbox ? '' : '，可从「链接收件箱」继续处理。'))
     }} />}
     {sourceSearchOpen && <SourceSearch onResults={prepareSearchResults} onClose={() => setSourceSearchOpen(false)} />}
     {playlistCatalog && <PlaylistCatalog catalog={playlistCatalog} onClose={() => setPlaylistCatalog(null)}
@@ -1761,21 +1770,28 @@ function readBatchDraft(text: string) {
   return { urls, invalidLine }
 }
 
-function BatchDialog({ initial, onClose, onSubmit, onRestored }: {
-  initial: string
-  onClose: () => void
+type BatchDraft = { text: string; titles?: ReadonlyMap<string, string> }
+
+function BatchDialog({ initial, onClose, onSubmit, onStored, onRestored }: {
+  initial: BatchDraft
+  onClose: (draft?: BatchDraft) => void
   onSubmit: (urls: string[]) => void
-  onRestored: (run: SavedPlaylistRun, remainingText: string) => void
+  onStored: (receipt: InboxImportReceipt, inbox?: ExternalLink[]) => void
+  onRestored: (run: SavedPlaylistRun, remaining: BatchDraft) => void
 }) {
-  const [text, setText] = useState(initial)
+  const [text, setText] = useState(initial.text)
+  const [titles, setTitles] = useState(initial.titles)
   const [error, setError] = useState('')
   const [importing, setImporting] = useState<'links' | 'sourceInfo' | null>(null)
   const [checkingWorkbook, setCheckingWorkbook] = useState(false)
   const [workbook, setWorkbook] = useState<WorkbookPreview>()
   const [sourceInfo, setSourceInfo] = useState<SourceInfoImport>()
   const [restoring, setRestoring] = useState(false)
+  const [storing, setStoring] = useState(false)
   const [importSummary, setImportSummary] = useState('')
-  const busy = importing !== null || checkingWorkbook
+  const busy = importing !== null || checkingWorkbook || storing
+  const { urls, invalidLine } = useMemo(() => readBatchDraft(text), [text])
+  const needsInbox = urls.size > batchLinkLimit
 
   function closeWorkbook() {
     if (workbook) void api.closeBatchWorkbook(workbook.importId).catch(() => undefined)
@@ -1783,19 +1799,22 @@ function BatchDialog({ initial, onClose, onSubmit, onRestored }: {
   }
 
   function addFile(file: BatchImport) {
-    const { urls } = readBatchDraft(text)
     const additions = file.urls.filter(url => !urls.has(url))
     const duplicates = file.duplicates + file.urls.length - additions.length
     const count = urls.size + additions.length
-    const overLimit = count > file.limit
+    const overLimit = count > inboxLinkLimit
     const added = overLimit ? 0 : additions.length
     setImportSummary(`${file.fileName} · 新增 ${added} 条，重复 ${duplicates} 条，无效 ${file.invalid} 项，忽略 ${file.ignored} 项。`)
     if (overLimit) {
-      setError(`合计 ${count} 条链接，超过每批 ${file.limit} 条的上限。请减少要加入的链接。`)
+      setError(`合计 ${count} 条链接。链接收件箱最多可存 ${inboxLinkLimit} 条，请减少要加入的链接。`)
     } else if (!file.urls.length) {
       setError('该文件没有可导入的 HTTP 或 HTTPS 链接。')
     } else if (added) {
       setText(previous => previous + (previous && !previous.endsWith('\n') ? '\n' : '') + additions.join('\n'))
+    }
+    if (!overLimit && file.titles) {
+      const imported = Object.entries(file.titles)
+      setTitles(previous => new Map([...imported, ...(previous ?? [])]))
     }
   }
 
@@ -1827,10 +1846,9 @@ function BatchDialog({ initial, onClose, onSubmit, onRestored }: {
     }
   }
 
-  function submit(event: FormEvent) {
+  async function submit(event: FormEvent) {
     event.preventDefault()
     if (busy || workbook || sourceInfo) return
-    const { urls, invalidLine } = readBatchDraft(text)
     if (invalidLine !== null) {
       setError('第 ' + invalidLine + ' 行的链接格式有误。')
       return
@@ -1839,23 +1857,37 @@ function BatchDialog({ initial, onClose, onSubmit, onRestored }: {
       setError('请粘贴或导入至少一条链接。')
       return
     }
-    if (urls.size > batchLinkLimit) {
-      setError(`当前有 ${urls.size} 条链接，每批最多解析 ${batchLinkLimit} 条。`)
+    if (urls.size > inboxLinkLimit) {
+      setError(`当前有 ${urls.size} 条链接。链接收件箱最多可存 ${inboxLinkLimit} 条。`)
       return
     }
-    onSubmit([...urls])
+    if (!needsInbox) {
+      onSubmit([...urls])
+      return
+    }
+    setError('')
+    setStoring(true)
+    try {
+      const receipt = await api.storeExternalLinkBatch([...urls].map(url => ({ url, title: titles?.get(url) })))
+      const inbox = await api.getExternalLinks().catch(() => undefined)
+      onStored(receipt, inbox)
+    } catch (failure) {
+      setError(message(failure))
+    } finally {
+      setStoring(false)
+    }
   }
 
   function close() {
     closeWorkbook()
-    onClose()
+    onClose(needsInbox ? { text, titles } : undefined)
   }
 
   return <Modal title="批量添加链接" onClose={close} closeDisabled={busy || restoring}>
     <form onSubmit={submit}>
       {sourceInfo ? <SourceInfoPicker source={sourceInfo}
-        existing={readBatchDraft(text).urls} disabled={busy} onClose={() => setSourceInfo(undefined)}
-        onRestoring={setRestoring} onRestored={run => onRestored(run, text)} onAdd={file => {
+        existing={urls} disabled={busy} onClose={() => setSourceInfo(undefined)}
+        onRestoring={setRestoring} onRestored={run => onRestored(run, { text, titles })} onAdd={file => {
           setError('')
           addFile(file)
           setSourceInfo(undefined)
@@ -1874,17 +1906,22 @@ function BatchDialog({ initial, onClose, onSubmit, onRestored }: {
           </button>
           <span>视频或合集的 .info.json，可多选</span>
         </div>
-        {workbook && <BatchWorkbookPicker key={workbook.importId} initial={workbook} existing={readBatchDraft(text).urls}
+        {workbook && <BatchWorkbookPicker key={workbook.importId} initial={workbook} existing={urls}
           onBusyChange={setCheckingWorkbook} disabled={importing !== null} onClose={closeWorkbook} onAdd={file => {
             setError('')
             addFile(file)
             closeWorkbook()
           }} />}
         {importSummary && <p className="batch-import-summary" role="status">{importSummary}</p>}
+        {needsInbox && <p className="batch-import-summary" role="status">
+          共 {urls.size} 条唯一链接。保存到链接收件箱后，可每批解析 {batchLinkLimit} 条。
+        </p>}
         {error && <p className="dialog-error" role="alert">{error}</p>}
         <div className="dialog-actions">
-          <button className="secondary-button" type="button" disabled={busy} onClick={close}>取消</button>
-          <button className="primary-button" type="submit" disabled={busy || Boolean(workbook)}>解析链接</button>
+          <button className="secondary-button" type="button" disabled={busy} onClick={close}>{needsInbox ? '稍后继续' : '取消'}</button>
+          <button className="primary-button" type="submit" disabled={busy || Boolean(workbook)}>
+            {storing ? '正在保存…' : needsInbox ? '保存到链接收件箱' : '解析链接'}
+          </button>
         </div>
       </>}
     </form>
