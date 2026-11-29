@@ -500,9 +500,20 @@ impl Runtime {
     }
 
     fn commit_archive(&mut self, next: Snapshot, finalized: &[(&str, bool)]) -> Result<(), String> {
+        let finalized: Vec<_> = finalized
+            .iter()
+            .map(|&(id, published)| {
+                let record = published
+                    && next
+                        .tasks
+                        .iter()
+                        .any(|task| task.id == id && !task.skipped_fragments);
+                (id, record)
+            })
+            .collect();
         self.commit_with(next, |transaction| {
-            for (id, saved) in finalized {
-                archive::finish_pending(transaction, id, *saved)?;
+            for (id, record) in finalized {
+                archive::finish_pending(transaction, id, record)?;
             }
             Ok(())
         })
@@ -4668,30 +4679,38 @@ mod tests {
             container: "original".into(),
             ..options(Mode::Video)
         };
-        queue.enqueue(vec![media(1)], original).unwrap();
+        queue.enqueue(vec![media(1), media(2)], original).unwrap();
         let snapshot = queue.snapshot();
-        let task = &snapshot.tasks[0];
-        let output = published_dir(task);
+        let outputs: Vec<_> = snapshot.tasks.iter().map(published_dir).collect();
         {
             let mut runtime = queue.state.lock().unwrap();
-            archive::stage(&mut runtime.db, &task.id, &["example media-1".into()]).unwrap();
             let mut next = runtime.snapshot.clone();
-            next.tasks[0].status = Status::Processing;
-            next.tasks[0].media_files = vec!["episode.mkv".into()];
+            for (index, task) in next.tasks.iter_mut().enumerate() {
+                let entry = format!("example media-{}", index + 1);
+                archive::stage(&mut runtime.db, &task.id, &[entry]).unwrap();
+                task.status = Status::Processing;
+                task.media_files = vec!["episode.mkv".into()];
+                task.skipped_fragments = index == 1;
+            }
             runtime.commit(next).unwrap();
         }
         assert_eq!(queue.archive_info().unwrap().count, 0);
-        fs::create_dir_all(&output).unwrap();
-        fs::write(output.join("episode.mkv"), b"test media").unwrap();
+        for output in &outputs {
+            fs::create_dir_all(output).unwrap();
+            fs::write(output.join("episode.mkv"), b"test media").unwrap();
+        }
         drop(queue);
 
         let queue = paused_queue(temp.path());
-        assert_eq!(queue.snapshot().tasks[0].status, Status::Done);
         assert_eq!(queue.archive_entries().unwrap(), vec!["example media-1"]);
-        assert_eq!(
-            queue.output_path(&task.id).unwrap(),
-            output.join("episode.mkv")
-        );
+        for (index, (task, output)) in queue.snapshot().tasks.iter().zip(outputs).enumerate() {
+            assert_eq!(task.status, Status::Done);
+            assert_eq!(task.skipped_fragments, index == 1);
+            assert_eq!(
+                queue.output_path(&task.id).unwrap(),
+                output.join("episode.mkv")
+            );
+        }
     }
 
     #[test]
@@ -4739,6 +4758,13 @@ mod tests {
             let mut next = runtime.snapshot.clone();
             next.tasks[0].status = Status::Processing;
             next.tasks[1].status = Status::Limited;
+            next.tasks[1].skipped_fragments = true;
+            archive::stage(
+                &mut runtime.db,
+                &next.tasks[1].id,
+                &["example staged-with-missing-fragments".into()],
+            )
+            .unwrap();
             next.tasks[1].size_result = Some(SizeResult {
                 scope: SizeScope::Output,
                 direction: SizeDirection::Above,
@@ -4757,6 +4783,8 @@ mod tests {
         queue.resume_download_batch(batch).unwrap();
         queue.action(limited, "retry_limited").unwrap();
         assert_eq!(queue.snapshot().tasks[1].status, Status::Done);
+        assert!(queue.snapshot().tasks[1].skipped_fragments);
+        assert!(queue.archive_entries().unwrap().is_empty());
         assert_eq!(queue.snapshot().download_batches[batch].completed, 1);
         drop(queue);
         assert_eq!(

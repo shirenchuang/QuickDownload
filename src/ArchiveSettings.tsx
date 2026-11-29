@@ -49,7 +49,7 @@ export function ArchiveSettings() {
         }} />
       <span>跳过归档中已有的媒体</span>
     </label>
-    <p className="field-hint">整条视频和音频下载成功后会写入归档。启用跳过后，同一媒体即使换了格式也会匹配，仍可在队列里选择重新下载。</p>
+    <p className="field-hint">完整保存的整条视频或音频会写入归档。启用跳过后，同一媒体即使换了格式也会匹配，仍可在队列里选择重新下载。</p>
     <div className="tool-heading archive-actions">
       <button type="button" className="secondary-button" disabled={busy} onClick={() => void run(async () => {
         const result = await api.importArchive()
