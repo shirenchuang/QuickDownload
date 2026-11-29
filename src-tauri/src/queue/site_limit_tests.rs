@@ -47,6 +47,10 @@ fn exposes_retry_availability_without_diagnostics_and_schedules_only_selected_42
     assert!(rows.iter().all(|row| row.get("diagnostics").is_none()));
     assert_eq!(rows[0]["siteLimitRetryAvailable"], true);
     assert_eq!(rows[0]["rateLimitedUntil"], until);
+    assert_eq!(
+        rows[0]["failureSummary"]["reason"],
+        "网站限制请求频率（HTTP 429）"
+    );
     assert_eq!(rows[1]["networkRetryAvailable"], true);
     assert!(rows[2].get("siteLimitRetryAvailable").is_none());
     assert!(rows[2].get("networkRetryAvailable").is_none());
@@ -75,6 +79,31 @@ fn exposes_retry_availability_without_diagnostics_and_schedules_only_selected_42
     assert_eq!(network.applied, 1);
     assert_eq!(queue.snapshot().tasks[1].status, Status::Waiting);
     assert!(!queue.snapshot().tasks[1].rate_limit_retry_used);
+}
+
+#[test]
+fn snapshot_summarizes_legacy_storage_failures_for_queue_recovery() {
+    let root = tempfile::tempdir().unwrap();
+    let queue = tests::paused_queue(root.path());
+    queue
+        .enqueue(vec![tests::media(1), tests::media(2)], options(Mode::Video))
+        .unwrap();
+    let mut snapshot = queue.snapshot();
+    let task = &mut snapshot.tasks[0];
+    task.status = Status::Failed;
+    task.error = Some("No space left on device: /private/sentinel".into());
+    assert!(task.diagnostics.is_none());
+    crate::prepare_snapshot(&mut snapshot);
+    let payload = serde_json::to_value(&snapshot).unwrap();
+    let summary = &payload["tasks"][0]["failureSummary"];
+    assert_eq!(summary["storageRecovery"], true);
+    assert!(!summary["reason"]
+        .as_str()
+        .unwrap()
+        .contains("/private/sentinel"));
+    assert!(payload["tasks"][1].get("failureSummary").is_none());
+    let restored: Snapshot = serde_json::from_value(payload).unwrap();
+    assert!(restored.tasks[0].failure_summary.is_none());
 }
 
 #[test]

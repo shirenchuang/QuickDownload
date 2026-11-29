@@ -328,6 +328,7 @@ mod tests {
             relocated_directory: None,
             error: None,
             diagnostics: None,
+            failure_summary: None,
             progress: None,
             speed: None,
             eta: None,

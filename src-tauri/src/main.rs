@@ -132,6 +132,8 @@ fn prepare_snapshot(snapshot: &mut Snapshot) {
     for task in &mut snapshot.tasks {
         task.site_limit_retry_available = queue::can_retry_site_limit(task);
         task.network_retry_available = queue::can_retry_transient_network(task);
+        task.failure_summary = (task.status == model::Status::Failed)
+            .then(|| queue::retry_trace(task).failure_summary());
         task.diagnostics = None;
         task.automatic_transcription_checkpoints.clear();
         if matches!(

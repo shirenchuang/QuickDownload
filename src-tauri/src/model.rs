@@ -886,6 +886,8 @@ pub struct Task {
     pub error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diagnostics: Option<crate::diagnostics::DiagnosticTrace>,
+    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub(crate) failure_summary: Option<crate::diagnostics::FailureSummary>,
     pub progress: Option<f64>,
     pub speed: Option<f64>,
     pub eta: Option<f64>,

@@ -207,6 +207,7 @@ export type Task = {
   destination: string
   outputPath: string | null
   error: string | null
+  failureSummary?: { reason: string; storageRecovery?: boolean }
   progress: number | null
   speed: number | null
   eta: number | null
