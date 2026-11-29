@@ -19,6 +19,7 @@ import { isValidVideoCodecPreference, normalizedVideoCodecPreference } from './v
 import { isValidVideoPicturePreference, normalizedVideoPicturePreference } from './video-picture'
 import { isValidLiveLimit } from './live-recording'
 import { automaticTranscriptionOutputs } from './transcription'
+import { supportsSilentVideoFallback } from './download-content'
 
 export const defaultOptions: DownloadOptions = {
   mode: 'video',
@@ -78,6 +79,7 @@ export function portableOptions(options: DownloadOptions): DownloadOptions {
   return {
     ...options,
     qualityBasis: includesVideo && options.qualityBasis === 'shortEdge' ? 'shortEdge' : undefined,
+    allowSilentVideo: options.allowSilentVideo === true && supportsSilentVideoFallback(options) ? true : undefined,
     ...clipOptions(ranges, options.fastClip === true),
     removeRanges: includesVideo && options.removeRanges?.length ? normalizeRemoval(options.removeRanges) : undefined,
     hlsSections: undefined,
@@ -173,6 +175,7 @@ function readPresets(): Preset[] {
         !row.options || typeof row.options !== 'object') return false
       const opts = row.options
       if (opts.qualityBasis !== undefined && opts.qualityBasis !== 'height' && opts.qualityBasis !== 'shortEdge') return false
+      if (opts.allowSilentVideo !== undefined && typeof opts.allowSilentVideo !== 'boolean') return false
       if (opts.packAudio !== undefined && typeof opts.packAudio !== 'boolean') return false
       if (opts.audioLoudness !== undefined && (!isLoudnessTarget(opts.audioLoudness) || !activeAudioLoudness(opts))) return false
       if (opts.transcribeFallback !== undefined && typeof opts.transcribeFallback !== 'boolean') return false

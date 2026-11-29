@@ -117,7 +117,7 @@ export function videoDownloadSummary(item: MediaItem, { quality, qualityBasis, s
   if (complete && !hasAudio && hasSplitVideo) {
     const otherSound = video.flatMap(track => track.kind === 'muxed' && track.pixels ? [track.pixels] : [])
     if (otherSound.length) {
-      return { sound: '当前画质只有画面。请选择带声音的画质。', warning: true, higherSoundQuality: Math.min(...otherSound) }
+      return { sound: '当前画质只有画面。', warning: true, higherSoundQuality: Math.min(...otherSound) }
     }
     if (video.every(track => track.kind === 'video')) {
       return { sound: '来源只有无声视频', warning: true, silent: true }

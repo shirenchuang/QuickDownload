@@ -37,6 +37,7 @@ import { AudioEncodingSelect } from './AudioEncodingSelect'
 import { AudioLoudnessSelect } from './AudioLoudnessSelect'
 import { LanguagePreferencePicker } from './LanguagePreferencePicker'
 import { normalizedAudioPreference } from './audio-preference'
+import { supportsSilentVideoFallback } from './download-content'
 import { isValidSizeLimits } from './size-limits'
 import { isValidDownloadTransfer } from './connection'
 import { filenameReplacementsError, parseFilenameTemplate } from './filename-template'
@@ -489,6 +490,9 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
     ? videoDownloadSummary(items[0], { quality: cap, qualityBasis: options.qualityBasis, selector: advanced?.formatSelector?.trim(), multistreams: advanced?.audioMultistreams })
     : { sound: manualVideo ? '已指定下载格式' : '自动保留可用声音' }
   const higherSoundQuality = videoSummary.higherSoundQuality
+  const canAllowSilent = supportsSilentVideoFallback({ ...options, advanced, packAudio, transcribeFallback, audioPreference: mediaAudioPreference })
+  const allowSilentVideo = canAllowSilent && options.allowSilentVideo === true ? true : undefined
+  const needsSilentFallback = choosingVideo && !manualVideo && (videoSummary.silent || higherSoundQuality !== undefined)
   const exceedsQualityCap = exceedsHeightCap || (choosingVideo && videoSummary.unavailableQuality)
   const dynamicRange = options.videoPicturePreference?.dynamicRange
   const frameRate = useMemo(() => parseFrameRateDraft(frameRates), [frameRates])
@@ -547,13 +551,14 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
   const orderLabel = batchOrder === 'listed' ? mediaSorts.find(([key]) => key === mediaSort)?.[1] : batchOrderLabels[batchOrder]
   const canEnqueue = candidates.length > 0 && !enqueueing && !choosingDestination && !refreshingDetails &&
     (target.kind === 'sidecars' || !options.afterDownloadTranscription || transcriptionReady) &&
-    (!choosingVideo || (!videoSummary.audioOnly && higherSoundQuality === undefined)) &&
+    (!choosingVideo || (!videoSummary.audioOnly && (!needsSilentFallback || allowSilentVideo))) &&
     !packIsEmpty && !exceedsQualityCap && validTransfer && validFilename && validSizeLimits && validSelection && validMediaTags && !subtitleClipError && !removalError && !pictureError &&
     !selectedHlsInBatch && !hlsUnavailable && hlsConflicts.length === 0 && (!batchMerge || !batchMergeUnavailable) && !invalidBatchSuccess && !liveLimitError &&
     (!needsHlsRange || confirmedHlsRange)
 
   useEffect(() => {
     if (validClip && validTransfer && validFilename && validSizeLimits && validSelection && validMediaTags && !subtitleClipError && !removalError && !pictureError && !liveLimitError) onOptionsChange?.({ ...options, advanced, includeSubtitles, packSubtitles, transcribeFallback, packAudio, hlsSections: undefined, audioPreference: mediaAudioPreference,
+      allowSilentVideo,
       afterDownloadTranscription: target.kind === 'sidecars' ? undefined : options.afterDownloadTranscription,
       audioLoudness,
       videoCodecPreference: mediaVideoPreference,
@@ -562,7 +567,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
       sizeLimits: (replayOnly || coverOnly) && options.sizeLimits ? { ...options.sizeLimits, scope: 'output' } : options.sizeLimits,
       ...clipSettings, removeRanges: normalizedRemoval?.length ? normalizedRemoval : undefined, recordLive, liveLimitSeconds, editCompatibleMp4, keepEditingSource, keepAudioSource, keepSourceTracks,
     })
-  }, [options, advanced, includeSubtitles, packSubtitles, transcribeFallback, packAudio, audioLoudness, clipSettings, validClip, validTransfer, validFilename, validSizeLimits, validSelection, validMediaTags, subtitleClipError, removalError, normalizedRemoval, pictureError, recordLive, liveLimitSeconds, liveLimitError, editCompatibleMp4, keepEditingSource, keepAudioSource, keepSourceTracks, onOptionsChange, mediaAudioPreference, mediaVideoPreference, videoPicture, preferredSourceFormats, replayOnly, coverOnly])
+  }, [options, advanced, includeSubtitles, packSubtitles, transcribeFallback, packAudio, allowSilentVideo, audioLoudness, clipSettings, validClip, validTransfer, validFilename, validSizeLimits, validSelection, validMediaTags, subtitleClipError, removalError, normalizedRemoval, pictureError, recordLive, liveLimitSeconds, liveLimitError, editCompatibleMp4, keepEditingSource, keepAudioSource, keepSourceTracks, onOptionsChange, mediaAudioPreference, mediaVideoPreference, videoPicture, preferredSourceFormats, replayOnly, coverOnly])
 
   function assign<K extends keyof DownloadOptions>(key: K, value: DownloadOptions[K], patch?: Partial<DownloadOptions>) {
     const track = chosenTrack.current
@@ -624,6 +629,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
     if (!validClip || !validTransfer || !validFilename || !validSizeLimits || !validSelection || !validMediaTags || subtitleClipError || removalError || pictureError || liveLimitError) return null
     return {
       ...options, ...clipSettings, recordLive, liveLimitSeconds, editCompatibleMp4, keepEditingSource, keepAudioSource, keepSourceTracks, packAudio, hlsSections: undefined, audioPreference, selection: normalizedSelectionRules(options.selection),
+      allowSilentVideo,
       afterDownloadTranscription: target.kind === 'sidecars' ? undefined : options.afterDownloadTranscription,
       audioLoudness,
       removeRanges: normalizedRemoval?.length ? normalizedRemoval : undefined,
@@ -842,7 +848,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
     handledQuick.current = true
     onQuickHandled?.()
     const draft = prepareDraft()
-    if (draft && choosingVideo && videoSummary.silent) setError('此视频将以无声形式保存，请确认后下载。')
+    if (draft && choosingVideo && (videoSummary.silent || needsSilentFallback)) setError('此视频将以无声形式保存，请确认后下载。')
     else if (draft) void submit(draft)
     else if (!canEnqueue) setError('请核对下载内容和画质，或展开更多设置。')
   })
@@ -851,6 +857,8 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
     const draft = prepareDraft()
     if (draft) setPreview(draft)
   }}><Icon name="list" />预览下载计划</button>
+  const silentFallbackToggle = canAllowSilent && <Check label="无可用音轨时，仍保存画面"
+    checked={allowSilentVideo === true} disabled={enqueueing} onChange={checked => assign('allowSilentVideo', checked || undefined)} />
   const audioFormatField = (
     <SelectField label={packAudio ? '独立音频格式' : '音频格式'} value={options.audioFormat}
       onChange={value => {
@@ -1010,10 +1018,12 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
             <span>{videoSummary.sound}</span>
             {manualVideo && <button type="button" ref={automaticTrackControl} className="media-link-button" onClick={restoreAutomaticTracks}>改用自动选轨</button>}
             {higherSoundQuality !== undefined && <button type="button" ref={higherQualityControl} className="media-link-button" disabled={enqueueing}
-              onClick={() => useQuality(higherSoundQuality, options.qualityBasis)}>改用 {qualityLabel(higherSoundQuality, shortEdge ? undefined : items[0])}</button>}
+              onClick={() => useQuality(higherSoundQuality, options.qualityBasis)}>改用有声画质（{qualityLabel(higherSoundQuality, shortEdge ? undefined : items[0])}）</button>}
             {videoSummary.audioOnly &&
               <button type="button" className="media-link-button" onClick={() => assign('mode', 'audio')}>改为下载音频</button>}
           </p>}
+          {needsSilentFallback && silentFallbackToggle}
+          {needsSilentFallback && !canAllowSilent && <p className="field-hint">当前下载设置需要音频。</p>}
           {exceedsQualityCap && <p className="output-note" role="status" data-warning="true">
             <Icon name="alert" tiny />来源没有符合上限的画质。
             <button type="button" className="media-link-button" disabled={enqueueing}
@@ -1058,6 +1068,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
                 onPresetsChanged={onPresetsChanged}
                 onReset={() => applyPreset('', { ...defaultOptions, ...initialQuality(items) })} />
             </div>
+            {!needsSilentFallback && silentFallbackToggle}
             {choosingVideo && <div className="fields">
               <SelectField label="源视频编码" value={videoCodecPreference?.codec ?? ''}
                 disabled={enqueueing || Boolean(advanced?.formatSelector?.trim())}
@@ -1368,7 +1379,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
             ? enqueueing ? '正在重新排队…' : recovery.replacingSource ? '更换链接并重试' : '保存并重试'
             : analyzing ? '正在解析…' : enqueueing ? '正在加入…' : batchMerge ? '安排合并 · ' + candidates.length + ' 项' :
               schedule ? '预约下载' : candidates.length > 1 ? '下载 ' + candidates.length + (coverOnly ? ' 项封面' : ' 项') : allCandidatesLive && choosingVideo ? '录制直播' :
-                options.mode === 'video' && videoSummary.silent ? '下载无声视频' :
+                options.mode === 'video' && (videoSummary.silent || needsSilentFallback) ? '下载无声视频' :
                 '下载' + (modes.find(mode => mode.id === options.mode)?.label ?? '')}</button>
         </div>}
       </div>

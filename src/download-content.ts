@@ -1,13 +1,21 @@
 import type { DownloadOptions, MediaItem } from './api'
 import { audioFormats, audioRateLabel, includesPackAudio } from './audio-formats'
+import { normalizedAudioPreference } from './audio-preference'
 import { subtitleOutputLabel } from './subtitle-formats'
 import { qualityLabel } from './ui'
+
+export function supportsSilentVideoFallback(options: DownloadOptions) {
+  return (options.mode === 'video' || (options.mode === 'pack' && options.packVideo)) &&
+    !options.advanced?.formatSelector?.trim() && !includesPackAudio(options) &&
+    !options.afterDownloadTranscription && !options.transcribeFallback &&
+    normalizedAudioPreference(options.audioPreference)?.fallback !== 'required'
+}
 
 export function describeContent(options: DownloadOptions, item?: MediaItem) {
   const container = options.container === 'original' ? '随来源' : options.container.toUpperCase()
   const editing = options.container === 'mov' ? 'ProRes 422 LT / PCM' : options.editCompatibleMp4 ? 'H.264 / AAC' : ''
   const video = [options.advanced?.formatSelector ? '手动选轨' : qualityLabel(options.quality, options.qualityBasis === 'shortEdge' ? undefined : item),
-    container, editing].filter(Boolean).join(' · ')
+    container, editing, options.allowSilentVideo && supportsSilentVideoFallback(options) && '没有音轨时保存画面'].filter(Boolean).join(' · ')
   const subtitles = subtitleOutputLabel(options.subtitleFormat)
   const audio = [audioFormats[options.audioFormat].label, audioRateLabel(options)].filter(Boolean).join(' · ')
   const independentAudio = includesPackAudio(options) ? '独立音轨 · ' + audio : null

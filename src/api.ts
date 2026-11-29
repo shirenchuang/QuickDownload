@@ -152,6 +152,7 @@ export type DownloadOptions = {
   mode: 'video' | 'audio' | 'subs' | 'cover' | 'pack' | 'chat'
   quality: number | null
   qualityBasis?: QualityBasis
+  allowSilentVideo?: boolean
   container: VideoContainer
   audioFormat: AudioFormat
   audioPreference?: AudioPreference

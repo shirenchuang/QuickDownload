@@ -289,6 +289,8 @@ pub struct DownloadOptions {
     pub quality: Option<u32>,
     #[serde(default, skip_serializing_if = "QualityBasis::is_height")]
     pub quality_basis: QualityBasis,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allow_silent_video: bool,
     pub container: String,
     pub audio_format: String,
     pub bitrate: u32,
@@ -372,6 +374,7 @@ impl Default for DownloadOptions {
             mode: Mode::Video,
             quality: None,
             quality_basis: QualityBasis::Height,
+            allow_silent_video: false,
             container: "mp4".into(),
             audio_format: "mp3".into(),
             bitrate: 192,
@@ -700,6 +703,18 @@ impl DownloadOptions {
     pub fn active_audio_preference(&self) -> Option<&audio_preference::AudioPreference> {
         (self.supports_audio_preference() && !self.audio_preference.is_empty())
             .then_some(&self.audio_preference)
+    }
+
+    pub(crate) fn allows_silent_video(&self) -> bool {
+        self.allow_silent_video
+            && self.wants_video()
+            && self.advanced.format_selector().is_none()
+            && !self.wants_pack_audio()
+            && !self.transcribe_fallback
+            && self.after_download_transcription.is_none()
+            && self.active_audio_preference().is_none_or(|preference| {
+                preference.fallback != audio_preference::Fallback::Required
+            })
     }
 
     pub fn active_video_codec_preference(&self) -> Option<VideoCodecPreference> {

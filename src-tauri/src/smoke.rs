@@ -5457,6 +5457,94 @@ fn reports_real_split_stream_progress_and_merge() {
 
 #[test]
 #[ignore = "requires yt-dlp, FFmpeg, and a running tests/media_fixture.py"]
+fn keeps_silent_video_only_when_explicitly_allowed() {
+    use crate::model::{audio_preference::Fallback, QualityBasis};
+
+    tauri::async_runtime::block_on(async {
+        let root = tempfile::tempdir().unwrap();
+        let resources = PathBuf::from(std::env::var_os("QD_TEST_RESOURCES").unwrap());
+        let tools = Tools::discover(&resources, root.path().join("cache"));
+        let base = std::env::var("QD_TEST_BASE_URL").unwrap();
+        let settings = Settings {
+            destination: root.path().join("Downloads").to_string_lossy().into_owned(),
+            concurrency: 2,
+            connection: Default::default(),
+            transcription: Default::default(),
+            folder_by: Default::default(),
+        };
+        let item = tools
+            .analyze(
+                vec![format!("{base}/silent-fallback.m3u8")],
+                &settings.connection,
+            )
+            .await
+            .unwrap()
+            .items
+            .remove(0);
+        let default = DownloadOptions {
+            quality_basis: QualityBasis::ShortEdge,
+            ..options(Mode::Video)
+        };
+        let silent = DownloadOptions {
+            allow_silent_video: true,
+            ..default.clone()
+        };
+        let audible = DownloadOptions {
+            quality: Some(720),
+            ..silent.clone()
+        };
+        let mut requires_audio = silent.clone();
+        requires_audio.audio_preference.languages = vec!["en".into()];
+        requires_audio.audio_preference.fallback = Fallback::Required;
+        let queue = Queue::open(
+            &root.path().join("queue.sqlite3"),
+            settings.clone(),
+            tools.clone(),
+        )
+        .unwrap();
+        queue.set_paused(true).unwrap();
+        for (recipe, audio) in [
+            (default, None),
+            (silent, Some("silent")),
+            (audible, Some("source")),
+            (requires_audio, None),
+        ] {
+            let result = tools
+                .simulate_download_plan(
+                    vec![item.clone()],
+                    recipe.clone(),
+                    settings.connection.clone(),
+                    None,
+                )
+                .await
+                .unwrap();
+            let result = serde_json::to_value(result).unwrap();
+            let row = &result["rows"][0];
+            if let Some(audio) = audio {
+                assert_eq!(row["videoAudio"][0], audio, "{row}");
+                assert_eq!(row["files"][0]["videoAudio"], audio, "{row}");
+            } else {
+                assert!(row["files"].as_array().unwrap().is_empty(), "{row}");
+            }
+            assert_eq!(queue.enqueue(vec![item.clone()], recipe).unwrap().added, 1);
+        }
+        queue.set_paused(false).unwrap();
+        let tasks = wait_for_finished(&queue).await;
+        for (task, expected) in tasks.iter().zip([None, Some(0), Some(1), None]) {
+            if let Some(expected) = expected {
+                assert_eq!(task.status, Status::Done, "{:?}", task.error);
+                let check = task.video_audio.values().next().unwrap();
+                assert_eq!(check.tracks, expected);
+            } else {
+                assert_eq!(task.status, Status::Failed, "{:?}", task.error);
+            }
+        }
+    });
+}
+
+
+#[test]
+#[ignore = "requires yt-dlp, FFmpeg, and a running tests/media_fixture.py"]
 fn named_quality_caps_select_portrait_video_and_merge_its_audio() {
     use crate::model::QualityBasis;
 
