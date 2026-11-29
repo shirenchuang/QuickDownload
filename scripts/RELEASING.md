@@ -88,6 +88,8 @@ python3 scripts/verify-windows-installer.py /绝对路径/安装包.exe \
 
 可在 GitHub Actions 的 **Desktop installers** 手动运行时填写 `windows_smoke_run`，对该构建记录里的 Windows x64 安装包复测。工作流会在 Windows 运行器安装、下载本机测试视频并在重开后核对历史。运行日志包含安装包 SHA-256。
 
+同时填写旧版构建的 `windows_upgrade_from_run` 可测试覆盖升级。工作流先用旧版下载，在同一位置安装新版，再用原测试数据目录打开应用。检查历史和旧文件的 SHA-256 后，新版会再下载另一条音视频。本地可给 `scripts/verify-installed-windows.ps1` 传入新版的 `-InstallerPath` 和旧版的 `-PreviousInstallerPath` 执行同一流程。
+
 在 Windows x64 测试机或虚拟机上运行 NSIS 安装包。如果系统缺少 WebView2，安装包会联机下载安装。完成安装并确认 QuickDownload 窗口能正常打开，关闭应用，再从源码目录打开两个 Windows PowerShell 窗口。把下面的路径替换为实际安装路径。
 
 在第一个窗口用 Python 3 启动本地媒体测试服务。FFmpeg 路径只对这个 PowerShell 窗口生效。

@@ -4,29 +4,46 @@ param(
     [string]$InstallerPath,
 
     [ValidateRange(1024, 65535)]
-    [int]$FixturePort = 44581
+    [int]$FixturePort = 44581,
+
+    [string]$PreviousInstallerPath
 )
 
 $ErrorActionPreference = 'Stop'
-$installer = Get-Item -LiteralPath $InstallerPath
-if ($installer.PSIsContainer -or $installer.Name -notmatch '^QuickDownload_([0-9]+\.[0-9]+\.[0-9]+)_x64-setup\.exe$') {
-    throw 'Pass a QuickDownload Windows x64 setup executable.'
+
+function Read-TestPackage([string]$path) {
+    $file = Get-Item -LiteralPath $path
+    if ($file.PSIsContainer -or $file.Name -notmatch '^QuickDownload_([0-9]+\.[0-9]+\.[0-9]+)_x64-setup\.exe$') {
+        throw 'Pass a QuickDownload Windows x64 setup executable.'
+    }
+    [PSCustomObject]@{ File = $file; Version = [version]$Matches[1] }
 }
-$version = $Matches[1]
-$hash = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash
-Write-Host "Testing $($installer.Name), SHA-256 $hash"
+
+function Install-TestPackage($package, [string]$directory) {
+    $hash = (Get-FileHash -LiteralPath $package.File.FullName -Algorithm SHA256).Hash
+    Write-Host "Installing $($package.File.Name), SHA-256 $hash"
+    $setup = Start-Process -FilePath $package.File.FullName -ArgumentList '/S', "/D=$directory" -Wait -PassThru
+    if ($setup.ExitCode -ne 0) {
+        throw "QuickDownload setup returned $($setup.ExitCode)."
+    }
+    $installed = Join-Path $directory 'quickdownload.exe'
+    if (!(Test-Path -LiteralPath $installed -PathType Leaf)) {
+        throw 'QuickDownload setup did not create the application.'
+    }
+    if ((Get-Item -LiteralPath $installed).VersionInfo.ProductVersion -ne $package.Version.ToString()) {
+        throw "The installed application version does not match the $($package.Version) installer."
+    }
+}
+
+$installer = Read-TestPackage $InstallerPath
+$previousInstaller = if ($PreviousInstallerPath) { Read-TestPackage $PreviousInstallerPath }
+if ($previousInstaller -and $previousInstaller.Version -ge $installer.Version) {
+    throw 'The baseline installer must be older than the installer being tested.'
+}
 $directory = Join-Path ([IO.Path]::GetTempPath()) ('quickdownload-install-' + [guid]::NewGuid().ToString('N'))
-$setup = Start-Process -FilePath $installer.FullName -ArgumentList '/S', "/D=$directory" -Wait -PassThru
-if ($setup.ExitCode -ne 0) {
-    throw "QuickDownload setup returned $($setup.ExitCode)."
-}
+$initialPackage = if ($previousInstaller) { $previousInstaller } else { $installer }
+Install-TestPackage $initialPackage $directory
 $app = Join-Path $directory 'quickdownload.exe'
-if (!(Test-Path -LiteralPath $app -PathType Leaf)) {
-    throw 'QuickDownload setup did not create the application.'
-}
-if ((Get-Item -LiteralPath $app).VersionInfo.ProductVersion -ne $version) {
-    throw "The installed application version does not match the $version installer."
-}
 $stdout = Join-Path $directory 'fixture.log'
 $stderr = Join-Path $directory 'fixture-error.log'
 $python = Get-Command python.exe -ErrorAction Stop
@@ -49,7 +66,12 @@ try {
         }
     }
     if (!$ready) { throw 'Timed out starting the local media fixture.' }
-    & (Join-Path $PSScriptRoot 'smoke-windows.ps1') -AppPath $app -FixturePort $FixturePort -TimeoutSeconds 75
+    $smoke = @{ AppPath = $app; FixturePort = $FixturePort; TimeoutSeconds = 75 }
+    if ($previousInstaller) {
+        $install = (Get-Command Install-TestPackage -CommandType Function).ScriptBlock
+        $smoke.InstallUpgrade = { & $install $installer $directory }.GetNewClosure()
+    }
+    & (Join-Path $PSScriptRoot 'smoke-windows.ps1') @smoke
 } finally {
     if ($null -ne $server -and !$server.HasExited) { Stop-Process -Id $server.Id }
     if (Test-Path -LiteralPath $stdout -PathType Leaf) { Get-Content -LiteralPath $stdout -Tail 15 }
