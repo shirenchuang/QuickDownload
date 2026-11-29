@@ -57,6 +57,7 @@
 }
 .output-notice { margin-top: 9px; color: var(--amber); font-size: 12px; }
 .output-recovered { margin-top: 9px; font-size: 12px; font-weight: 650; }
+.recovered-output-list { max-height: min(240px, 32vh); }
 .attachment-recovery-link { margin-bottom: 6px; }
 .attachment-recovery-choices { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-block: 10px; }
 .attachment-recovery-actions { flex-wrap: wrap; }

@@ -38,7 +38,7 @@ pub(crate) fn output_subdirectory(directory: &Path, name: &str) -> Result<Option
     }
 }
 
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum FileKind {
     Video,
@@ -64,7 +64,7 @@ pub(crate) enum ReviewKind {
     ReplayChat,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct OutputFile {
     name: String,
@@ -93,7 +93,7 @@ pub(crate) struct OutputFile {
     review: Option<ReviewKind>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct TranscriptionOrigin {
     name: String,
     verified: bool,
@@ -139,32 +139,58 @@ pub struct Inventory {
 }
 
 impl Inventory {
-    pub(crate) fn has_saved_attachment(&self, task: &Task, attachment: MissingAttachment) -> bool {
-        if task.missing_attachments.contains(&attachment) {
-            return false;
-        }
-        self.files.iter().any(|file| file.bytes > 0 && match attachment {
-            MissingAttachment::Cover => task.options.wants_cover() && file.kind == FileKind::Cover
-                && task.options.advanced.matches_thumbnail(&file.name.to_ascii_lowercase()),
-            MissingAttachment::Description => task.options.wants_description()
-                && matches!(file.review, Some(ReviewKind::Description)),
-            _ => false,
+    pub(crate) fn saved_attachment_files<'a>(
+        &'a self,
+        task: &'a Task,
+        attachment: MissingAttachment,
+    ) -> impl Iterator<Item = &'a OutputFile> {
+        self.files.iter().filter(move |file| {
+            !task.missing_attachments.contains(&attachment)
+                && file.bytes > 0
+                && match attachment {
+                    MissingAttachment::Cover => {
+                        task.options.wants_cover()
+                            && file.kind == FileKind::Cover
+                            && task
+                                .options
+                                .advanced
+                                .matches_thumbnail(&file.name.to_ascii_lowercase())
+                    }
+                    MissingAttachment::Description => {
+                        task.options.wants_description()
+                            && matches!(file.review, Some(ReviewKind::Description))
+                    }
+                    _ => false,
+                }
         })
     }
 
-    pub(crate) fn saved_source_subtitles(&self, task: &Task) -> Vec<Subtitle> {
-        let selected = task.options.subtitle_selection().for_item(&task.item.subtitles);
-        self.files.iter().filter(|file| {
-            file.bytes > 0 && file.kind == FileKind::Subtitle && !file.transcription
-                && file.translation_source.is_none() && !file.editing_source && !file.source_track
-                && if task.options.saves_native_subtitles() {
-                    task.subtitle_files.contains(&file.name)
-                } else {
-                    file.name.rsplit_once('.').is_some_and(|(_, extension)| {
-                        extension.eq_ignore_ascii_case(&task.options.subtitle_format)
-                    })
-                }
-        }).filter_map(|file| subtitle_track_for_filename(&file.name, &selected).cloned())
+    pub(crate) fn saved_source_subtitles<'a>(
+        &'a self,
+        task: &'a Task,
+    ) -> Vec<(&'a Subtitle, &'a OutputFile)> {
+        let selected = task
+            .options
+            .subtitle_selection()
+            .for_item(&task.item.subtitles);
+        self.files
+            .iter()
+            .filter(|file| {
+                file.bytes > 0
+                    && file.kind == FileKind::Subtitle
+                    && !file.transcription
+                    && file.translation_source.is_none()
+                    && !file.editing_source
+                    && !file.source_track
+                    && if task.options.saves_native_subtitles() {
+                        task.subtitle_files.contains(&file.name)
+                    } else {
+                        file.name.rsplit_once('.').is_some_and(|(_, extension)| {
+                            extension.eq_ignore_ascii_case(&task.options.subtitle_format)
+                        })
+                    }
+            })
+            .filter_map(|file| Some((subtitle_track_for_filename(&file.name, &selected)?, file)))
             .collect()
     }
 }
@@ -752,6 +778,13 @@ pub fn file(task: &Task, name: &str) -> Result<PathBuf, String> {
         .file(name)
         .map(|(path, _)| path)
         .ok_or_else(|| "成品文件已移动、删除或无法访问，请刷新清单".into())
+}
+
+pub(crate) fn cover_file(task: &Task, name: &str) -> Result<PathBuf, String> {
+    if classify(task, name, false) != FileKind::Cover {
+        return Err("请选择封面图片。".into());
+    }
+    file(task, name)
 }
 
 pub(crate) fn playback_selection(task: &Task) -> Result<Option<(String, PathBuf)>, String> {

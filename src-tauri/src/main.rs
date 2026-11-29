@@ -1035,6 +1035,22 @@ async fn reveal_task_file(
 }
 
 #[tauri::command]
+async fn open_task_cover(
+    app: AppHandle,
+    queue: State<'_, Queue>,
+    id: String,
+    name: String,
+) -> Result<(), String> {
+    let task = queue.finished_task(&id)?;
+    let path = tauri::async_runtime::spawn_blocking(move || output_inventory::cover_file(&task, &name))
+        .await
+        .map_err(|_| "无法读取封面文件。")??;
+    app.opener()
+        .open_path(path.to_string_lossy(), None::<&str>)
+        .map_err(|error| format!("无法打开封面。{error}"))
+}
+
+#[tauri::command]
 async fn review_task_output(
     queue: State<'_, Queue>,
     id: String,
@@ -2184,6 +2200,7 @@ fn main() {
             history_relink::preview_history_relink,
             history_relink::confirm_history_relink,
             reveal_task_file,
+            open_task_cover,
             review_task_output,
             preview_embedded_subtitle,
             read_saved_comments,
