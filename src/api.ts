@@ -330,7 +330,7 @@ export type GuidedRetryPreview = { rows: (GuidedRetryReady | GuidedRetrySkipped)
 export type GuidedRetryRequest = Pick<GuidedRetryReady, 'id' | 'changes'>
 export type GuidedRetryResult = { applied: number; skipped: GuidedRetrySkipped[] }
 export type SkippedDownload = MediaItem & { existingTaskId: string }
-export type EnqueueResult = { added: number; skipped: SkippedDownload[]; mergeId?: string; reused?: number }
+export type EnqueueResult = { added: number; skipped: SkippedDownload[]; taskId?: string; batchId?: string; mergeId?: string; reused?: number }
 export type DownloadStorage = { kind: 'available'; freeBytes: number; volume?: string } |
   { kind: 'disconnected' | 'missing' | 'notDirectory' | 'readOnly' | 'inaccessible' | 'unknown' }
 export type EnqueuePreview = {
