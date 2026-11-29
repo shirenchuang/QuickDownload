@@ -53,6 +53,8 @@ pub struct AppRelease {
     version: String,
     prerelease: bool,
     newer: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    running_under_rosetta: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     changes: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -71,7 +73,7 @@ struct AppInstaller {
     bytes: u64,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum InstallerTarget {
     AppleSilicon,
     IntelMac,
@@ -79,9 +81,10 @@ enum InstallerTarget {
 }
 
 impl InstallerTarget {
-    fn for_platform(os: &str, architecture: &str) -> Option<Self> {
+    fn for_platform(os: &str, architecture: &str, running_under_rosetta: bool) -> Option<Self> {
         match (os, architecture) {
             ("macos", "aarch64") => Some(Self::AppleSilicon),
+            ("macos", "x86_64") if running_under_rosetta => Some(Self::AppleSilicon),
             ("macos", "x86_64") => Some(Self::IntelMac),
             ("windows", "x86_64") => Some(Self::WindowsX64),
             _ => None,
@@ -159,6 +162,28 @@ impl InstallerTarget {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn running_under_rosetta() -> bool {
+    let mut translated: libc::c_int = 0;
+    let mut size = std::mem::size_of_val(&translated);
+    // This read-only query writes into a C int and reports the number of bytes returned.
+    let result = unsafe {
+        libc::sysctlbyname(
+            c"sysctl.proc_translated".as_ptr(),
+            std::ptr::from_mut(&mut translated).cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    result == 0 && size == std::mem::size_of_val(&translated) && translated == 1
+}
+
+#[cfg(not(target_os = "macos"))]
+fn running_under_rosetta() -> bool {
+    false
+}
+
 fn preview_run(release: &GithubRelease) -> Option<u64> {
     if !release.prerelease
         || release.target_commitish.len() != 40
@@ -214,6 +239,7 @@ fn changes(body: Option<&str>) -> Vec<String> {
 fn select_release(
     releases: Vec<GithubRelease>,
     current: &str,
+    running_under_rosetta: bool,
 ) -> Result<(AppRelease, Vec<GithubRelease>), String> {
     let current = version_key(current).ok_or("无法读取当前应用版本。")?;
     let mut published = releases
@@ -230,13 +256,14 @@ fn select_release(
         version: latest.tag_name[1..].to_owned(),
         prerelease: latest.prerelease,
         newer: *key > current,
+        running_under_rosetta,
         changes: changes(latest.body.as_deref()),
         installer: None,
         newer_preview_archive: None,
     };
     let newer = published
         .into_iter()
-        .take_while(|(key, _)| *key > current)
+        .take_while(|(key, _)| *key > current || (running_under_rosetta && *key == current))
         .map(|(_, release)| release)
         .collect();
     Ok((update, newer))
@@ -330,14 +357,23 @@ pub async fn check_app_release(
     let releases = github_json(&client, "/releases?per_page=20", 12, 2 * 1024 * 1024)
         .await?
         .ok_or("找不到 QuickDownload 的发布记录。")?;
-    let (mut update, newer) = select_release(releases, &app.package_info().version.to_string())?;
-    let Some(target) = InstallerTarget::for_platform(std::env::consts::OS, std::env::consts::ARCH)
+    let translated = running_under_rosetta();
+    let (mut update, candidates) = select_release(
+        releases,
+        &app.package_info().version.to_string(),
+        translated,
+    )?;
+    let Some(target) =
+        InstallerTarget::for_platform(std::env::consts::OS, std::env::consts::ARCH, translated)
     else {
         return Ok(update);
     };
     let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
     (update.installer, update.newer_preview_archive) =
-        available_installers(&newer, target, |run| lookup_preview(&client, run, deadline)).await;
+        available_installers(&candidates, target, |run| {
+            lookup_preview(&client, run, deadline)
+        })
+        .await;
     Ok(update)
 }
 
@@ -362,19 +398,20 @@ mod tests {
     #[test]
     fn picks_the_highest_published_numeric_version_including_previews() {
         assert_eq!(
-            select_release(fixture(), "0.9.8").unwrap().0,
+            select_release(fixture(), "0.9.8", false).unwrap().0,
             AppRelease {
                 version: "0.12.0".into(),
                 prerelease: true,
                 newer: true,
+                running_under_rosetta: false,
                 changes: vec![],
                 installer: None,
                 newer_preview_archive: None,
             }
         );
-        assert!(!select_release(fixture(), "0.12.0").unwrap().0.newer);
-        assert!(!select_release(fixture(), "0.12.1").unwrap().0.newer);
-        assert!(select_release(Vec::new(), "0.12.0").is_err());
+        assert!(!select_release(fixture(), "0.12.0", false).unwrap().0.newer);
+        assert!(!select_release(fixture(), "0.12.1", false).unwrap().0.newer);
+        assert!(select_release(Vec::new(), "0.12.0", false).is_err());
     }
 
     #[test]
@@ -397,7 +434,7 @@ mod tests {
             ("macos", "x86_64", "QuickDownload-0.12.0-macOS-x64.dmg"),
             ("windows", "x86_64", "QuickDownload_0.12.0_x64-setup.exe"),
         ] {
-            let target = InstallerTarget::for_platform(os, architecture).unwrap();
+            let target = InstallerTarget::for_platform(os, architecture, false).unwrap();
             let installer = target.release_asset(&release, "0.12.0").unwrap();
             assert_eq!(
                 installer.url,
@@ -409,7 +446,7 @@ mod tests {
         }
         let target = InstallerTarget::WindowsX64;
         assert!(target.release_asset(&release, "0.13.0").is_none());
-        assert!(InstallerTarget::for_platform("linux", "x86_64").is_none());
+        assert!(InstallerTarget::for_platform("linux", "x86_64", false).is_none());
     }
 
     #[test]
@@ -483,6 +520,7 @@ mod tests {
                 preview_release(30, 2),
             ],
             "0.192.29",
+            false,
         )
         .unwrap();
         assert_eq!(update.version, "0.192.31");
@@ -527,7 +565,7 @@ mod tests {
                 size: 1024,
             });
             releases.push(stable);
-            let (_, candidates) = select_release(releases, "0.192.29").unwrap();
+            let (_, candidates) = select_release(releases, "0.192.29", false).unwrap();
             let mut calls = vec![];
             let (installer, newer_preview) =
                 available_installers(&candidates, InstallerTarget::AppleSilicon, |run| {
@@ -548,7 +586,7 @@ mod tests {
             assert_eq!(installer.version, "0.192.30");
             assert!(!installer.preview_archive);
         }
-        let (_, current) = select_release(vec![preview_release(30, 9)], "0.192.30").unwrap();
+        let (_, current) = select_release(vec![preview_release(30, 9)], "0.192.30", false).unwrap();
         assert!(current.is_empty());
     }
 
@@ -569,6 +607,7 @@ mod tests {
             let (_, mut candidates) = select_release(
                 vec![preview_release(31, 31), previous, preview_release(33, 33)],
                 "0.192.30",
+                false,
             )
             .unwrap();
             let (installer, archive) = available_installers(&candidates, target, |run| {
@@ -607,5 +646,50 @@ mod tests {
             assert_eq!(installer.unwrap().version, "0.192.33");
             assert!(archive.is_none());
         }
+    }
+
+    #[tokio::test]
+    async fn translated_mac_can_switch_to_the_same_version_of_the_native_app() {
+        assert_eq!(
+            InstallerTarget::for_platform("macos", "x86_64", false),
+            Some(InstallerTarget::IntelMac)
+        );
+        let target = InstallerTarget::for_platform("macos", "x86_64", true).unwrap();
+        assert_eq!(target, InstallerTarget::AppleSilicon);
+
+        let mut current = preview_release(32, 32);
+        for platform in [InstallerTarget::IntelMac, InstallerTarget::AppleSilicon] {
+            current.assets.push(ReleaseAsset {
+                name: platform.asset_name("0.192.32"),
+                state: "uploaded".into(),
+                size: 1024,
+            });
+        }
+        let (release, candidates) =
+            select_release(vec![preview_release(31, 31), current], "0.192.32", true).unwrap();
+        assert!(!release.newer);
+        assert!(release.running_under_rosetta);
+        assert_eq!(candidates.len(), 1);
+        let (installer, _) = available_installers(
+            &candidates,
+            target,
+            |_| -> std::future::Ready<Result<_, _>> {
+                panic!("same-version native installer is available")
+            },
+        )
+        .await;
+        assert!(installer
+            .unwrap()
+            .url
+            .ends_with("/QuickDownload-0.192.32-macOS-arm64.dmg"));
+        let (_, candidates) =
+            select_release(vec![preview_release(31, 31)], "0.192.32", true).unwrap();
+        assert!(candidates.is_empty());
+    }
+
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[test]
+    fn native_arm64_process_does_not_report_rosetta_translation() {
+        assert!(!running_under_rosetta());
     }
 }

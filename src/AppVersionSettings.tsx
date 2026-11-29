@@ -47,6 +47,7 @@ export function AppVersionSettings() {
   const installer = release?.installer
   const previewArchive = release?.newerPreviewArchive
   const fallback = installer && installer.version !== release?.version
+  const nativeInstaller = release?.runningUnderRosetta ? installer : undefined
   return <section className="tool-panel" aria-labelledby="app-version-heading">
     <div className="tool-heading">
       <h2 id="app-version-heading">QuickDownload {version || '版本'}</h2>
@@ -59,8 +60,9 @@ export function AppVersionSettings() {
     </div>
     {release && <p className="field-hint" role="status">{release.newer
       ? `发现${release.prerelease ? '预览版' : '新版本'} ${release.version}`
+      : nativeInstaller ? `当前运行的是 Intel 版，可换用 Apple Silicon 原生版 ${nativeInstaller.version}。`
       : '当前版本没有可用更新。'}</p>}
-    {release?.newer && <div className="app-update-download">
+    {release && (release.newer || nativeInstaller) && <div className="app-update-download">
       {(!installer || (fallback && previewArchive?.version !== release.version)) && <p className="field-hint" role="status">
         {release.version} 暂未确认这台电脑可用的安装包。
         {fallback && ` 可先获取 ${installer.version}。`}

@@ -8,6 +8,8 @@
 
 在客户端「设置」顶部可查看当前应用版本。「检查应用更新」显示最新发布版本和改动，优先提供这台电脑可直接下载的最新安装包。如果还有更新的试用 ZIP，应用会显示它的版本及登录、解压步骤。也可在这里打开对应的发布页。
 
+如果 Apple Silicon Mac 正通过 Rosetta 运行 Intel 版，更新检查会查找 Apple Silicon 原生安装包。同版本有原生包时也可以直接换用。 [Apple Rosetta 运行说明](https://developer.apple.com/documentation/apple-silicon/about-the-rosetta-translation-environment)
+
 ## 使用方式
 
 - 粘贴或拖入分享文本、链接和播放列表，也可以在 YouTube、哔哩哔哩和 SoundCloud 内搜索。长列表可继续加载后续段落，或按编号定位，每段最多 100 项。跨段勾选可以一起入队。
