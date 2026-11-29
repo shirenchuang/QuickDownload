@@ -917,6 +917,7 @@ export const api = {
     invoke<TrackExportReceipt | null>('export_history_tracks', { request: { id, name, indices, ...options, jobId } }),
   prepareHistoryMedia: (ids: string[]) => invoke<BatchMediaDiscovery>('prepare_history_transcription', { ids }),
   pickTranscriptionMedia: () => invoke<BatchMediaDiscovery | null>('pick_transcription_media'),
+  transcriptionAudioTracks: (source: BatchMediaSource) => invoke<OutputTrack[]>('transcription_audio_tracks', { source }),
   pickTrackBatchMedia: () => invoke<BatchMediaDiscovery | null>('pick_audio_batch_media'),
   prepareBatchMediaTags: (ids: string[]) => invoke<BatchMediaDiscovery>('prepare_batch_media_tags', { ids }),
   pickBatchTagMedia: () => invoke<BatchMediaDiscovery | null>('pick_batch_tag_media'),

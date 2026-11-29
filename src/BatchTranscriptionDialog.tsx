@@ -23,6 +23,7 @@ const outputKinds = [
 ] as const
 
 type OutputKind = typeof outputKinds[number]['id']
+type AudioCheck = { source: BatchMediaSource; tracks: OutputTrack[] | null }
 
 function toggleSelected(keys: ReadonlySet<string>, key: string, checked: boolean) {
   const next = new Set(keys)
@@ -55,7 +56,9 @@ export default function BatchTranscriptionDialog({ tasks, settings, onConfigured
   const [format, setFormat] = useState<TranscriptionFormat>('srt')
   const [outputKind, setOutputKind] = useState<OutputKind>('subtitles')
   const [softContainer, setSoftContainer] = useState<'softMp4' | 'soft'>('softMp4')
-  const [audioStream, setAudioStream] = useState<number>()
+  const [audioChoice, setAudioChoice] = useState<{ source: BatchMediaSource; index: number }>()
+  const [audioCheck, setAudioCheck] = useState<AudioCheck>()
+  const [audioRetry, setAudioRetry] = useState(0)
   const [includeTranscript, setIncludeTranscript] = useState(false)
   const [outputLanguage, setOutputLanguage] = useState<TranscriptionOutputLanguage>()
   const [editingKey, setEditingKey] = useState(false)
@@ -79,6 +82,15 @@ export default function BatchTranscriptionDialog({ tasks, settings, onConfigured
   const selectedLanguage = language ?? settings?.language ?? 'auto'
   const selectedTasks = tasks.filter(task => tasksChecked.has(task.id))
   const selectedFiles = plan?.files.filter(file => filesChecked.has(fileKey(file))) ?? []
+  const singleFile = selectedFiles.length === 1 ? selectedFiles[0] : undefined
+  const fileToCheck = reviewedFile ? undefined : singleFile
+  const checkedAudio = audioCheck?.source === singleFile ? audioCheck : undefined
+  const audioTracks = reviewedFile?.audio ?? checkedAudio?.tracks
+  const audioError = checkedAudio?.tracks === null
+  const defaultAudio = audioTracks?.find(track => track.default) ?? audioTracks?.[0]
+  const audioStream = audioChoice && audioChoice.source === singleFile && audioTracks?.some(track => track.index === audioChoice.index)
+    ? audioChoice.index : undefined
+  const noAudio = audioTracks?.length === 0
   const historyTaskId = historyTask?.id
 
   useEffect(() => {
@@ -99,6 +111,18 @@ export default function BatchTranscriptionDialog({ tasks, settings, onConfigured
     }).finally(() => { if (current) setPlanning(false) })
     return () => { current = false }
   }, [historyTaskId, historyLookup])
+
+  useEffect(() => {
+    if (!fileToCheck || !canTranscribe) return
+    let current = true
+    setAudioCheck(undefined)
+    void api.transcriptionAudioTracks(fileToCheck).then(tracks => {
+      if (current) setAudioCheck({ source: fileToCheck, tracks })
+    }, () => {
+      if (current) setAudioCheck({ source: fileToCheck, tracks: null })
+    })
+    return () => { current = false }
+  }, [fileToCheck, canTranscribe, audioRetry])
 
   useEffect(() => {
     if (focusAfterSetup.current && canTranscribe && !settingUp && deepSeekReady !== undefined) {
@@ -131,7 +155,7 @@ export default function BatchTranscriptionDialog({ tasks, settings, onConfigured
   }
 
   function start() {
-    if (busy || background.active || !canTranscribe || deepSeekReady === undefined || needsKey || !selectedFiles.length) return
+    if (busy || background.active || !canTranscribe || deepSeekReady === undefined || needsKey || noAudio || !selectedFiles.length) return
     setError('')
     try {
       const sources = selectedFiles.map(source => 'localId' in source ?
@@ -227,6 +251,23 @@ export default function BatchTranscriptionDialog({ tasks, settings, onConfigured
             {softContainer === 'softMp4' && <p className="field-hint">{softMp4Hint}</p>}
           </>}
           {video && <p className="field-hint">{video === 'hard' ? '硬字幕需要重新编码。' : ''}原视频会保留。{!reviewedFile && '纯音频会单独保存字幕文件。'}</p>}
+          {singleFile && audioTracks && audioTracks.length > 1 && <div className="batch-transcription-language">
+            <label>转写音轨
+              <select value={audioStream ?? defaultAudio?.index} disabled={busy} onChange={event => {
+                const index = Number(event.currentTarget.value)
+                setAudioChoice(index === defaultAudio?.index ? undefined : { source: singleFile, index })
+              }}>
+                {audioTracks.map((track, index) => <option key={track.index} value={track.index}>
+                  {[`音轨 ${index + 1}`, track.language || '未标注语言', track.title, track === defaultAudio ? '默认' : null].filter(Boolean).join(' · ')}
+                </option>)}
+              </select>
+            </label>
+          </div>}
+          {noAudio && <p className="field-hint" role="status">所选文件没有可转写的音轨。</p>}
+          {audioError && <p className="field-hint">
+            无法读取音轨。开始转写时会尝试使用默认音轨。 <button className="media-link-button" type="button"
+              disabled={busy} onClick={() => setAudioRetry(previous => previous + 1)}>重新检查音轨</button>
+          </p>}
           <div className="batch-transcription-language">
             <label>成品语言
               <select value={selectedOutputLanguage} disabled={busy || deepSeekReady === undefined}
@@ -275,19 +316,11 @@ export default function BatchTranscriptionDialog({ tasks, settings, onConfigured
           <details className="batch-transcription-options">
             <summary>更多转写选项{outputKind === 'subtitles' && format !== 'srt' && ` · ${format.toUpperCase()}`}</summary>
             <div className="batch-media-options">
-              {reviewedFile && reviewedFile.audio.length > 1 && <label>音轨
-                <select value={audioStream ?? reviewedFile.audio.find(track => track.default)?.index ?? reviewedFile.audio[0]?.index} disabled={busy}
-                  onChange={event => setAudioStream(Number(event.currentTarget.value))}>
-                  {reviewedFile.audio.map(track => <option key={track.index} value={track.index}>
-                    {[`#${track.index + 1}`, track.language || '未标注语言', track.title, track.default ? '默认' : null].filter(Boolean).join(' · ')}
-                  </option>)}
-                </select>
-              </label>}
               <TranscriptionOutputOptions language={selectedLanguage} format={outputFormat} includeTranscript={includeTranscript}
                 disabled={busy} onLanguage={setLanguage} onFormat={outputKind === 'subtitles' ? setFormat : undefined}
                 onIncludeTranscript={setIncludeTranscript} />
             </div>
-            {!reviewedFile && <p className="field-hint">每个文件使用默认音轨。未标记默认音轨时使用第一条音轨。</p>}
+            {selectedFiles.length > 1 && <p className="field-hint">每个文件使用默认音轨。未标记默认音轨时使用第一条音轨。</p>}
           </details>
           <p className="batch-transcription-destination"><Icon name="folder" tiny />成品保存到原文件所在的文件夹。</p>
         </>}
@@ -336,7 +369,7 @@ export default function BatchTranscriptionDialog({ tasks, settings, onConfigured
           }
         }}>{reviewedFile ? '返回成品详情' : historyTask ? '返回任务列表' : plan ? sourceMode === 'local' ? '重新选择文件' : '返回选择任务' : '取消'}</button>
       {plan && canTranscribe && !settingUp &&
-        <button type="button" className="primary-button" ref={startButton} disabled={busy || background.active || needsKey || deepSeekReady === undefined || !selectedFiles.length}
+        <button type="button" className="primary-button" ref={startButton} disabled={busy || background.active || needsKey || noAudio || deepSeekReady === undefined || !selectedFiles.length}
           onClick={start}><Icon name="subs" tiny />后台转写</button>}
       {historyTask && !planning && !hasFiles && <button type="button" className="primary-button" onClick={retryHistoryLookup}>重新查找成品</button>}
       {!historyTask && !plan && <button type="button" className="primary-button" disabled={busy || (sourceMode === 'history' && !selectedTasks.length)}

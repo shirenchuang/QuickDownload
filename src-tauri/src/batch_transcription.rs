@@ -241,7 +241,7 @@ async fn export_one(
             .tracks
             .iter()
             .find(|track| track.index == index && track.kind == "audio")
-            .ok_or("选中的音轨已变更，请重新查看成品。")?
+            .ok_or("选中的音轨已变更，请重新选择文件和音轨。")?
             .index
     } else {
         batch_media::default_audio(&media.tracks)
@@ -850,12 +850,28 @@ mod tests {
                     "lavfi",
                     "-i",
                     "anullsrc=r=44100:cl=mono",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "sine=frequency=440:sample_rate=44100",
+                    "-map",
+                    "0:v:0",
+                    "-map",
+                    "1:a:0",
+                    "-map",
+                    "2:a:0",
                     "-t",
                     "4",
                     "-c:v",
                     "libx264",
                     "-c:a",
                     "aac",
+                    "-disposition:a:0",
+                    "default",
+                    "-disposition:a:1",
+                    "0",
+                    "-metadata:s:a:1",
+                    "language=eng",
                 ])
                 .arg(&video)
                 .output()
@@ -882,8 +898,17 @@ mod tests {
             let endpoint = std::env::var("QD_TEST_BASE_URL").unwrap() + "/caption-fixture";
             let translator = Translator::for_test(endpoint).with_bilingual(true);
             let (_stop, cancel) = watch::channel(false);
-            let draft =
-                recovery::Draft::for_source(tools.data_dir(), &video, 1, &settings).unwrap();
+            let media = history_merge::inspect_output(&video, ffprobe).await.unwrap();
+            assert_eq!(batch_media::default_audio(&media.tracks).unwrap().index, 1);
+            let audio_stream = media
+                .tracks
+                .iter()
+                .find(|track| track.kind == "audio" && track.language.as_deref() == Some("eng"))
+                .unwrap()
+                .index;
+            assert_eq!(audio_stream, 2);
+            let draft = recovery::Draft::for_source(tools.data_dir(), &video, audio_stream, &settings)
+                .unwrap();
             for (format, video_mode, suffix) in [
                 (transcription::Format::Srt, None, ".srt"),
                 (transcription::Format::Vtt, None, ".vtt"),
@@ -920,7 +945,7 @@ mod tests {
                     },
                     video: video_mode,
                     translator: Some(&translator),
-                    audio_stream: None,
+                    audio_stream: Some(audio_stream),
                     ffmpeg,
                     ffprobe,
                     local: &local,

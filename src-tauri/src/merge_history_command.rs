@@ -1502,6 +1502,36 @@ pub async fn pick_transcription_media(
 }
 
 #[tauri::command]
+pub(crate) async fn transcription_audio_tracks(
+    queue: State<'_, Queue>,
+    jobs: State<'_, HistoryJobs>,
+    source: batch_media::Source,
+) -> Result<Vec<history_merge::OutputTrack>, String> {
+    let local = jobs
+        .0
+        .lock()
+        .expect("history operation lock")
+        .local_transcription_files
+        .clone();
+    let tools = queue.tools.refreshed();
+    let ffprobe = tools
+        .ffprobe_path()
+        .ok_or("未找到 ffprobe，请在设置中检查下载组件。")?;
+    let queue = queue.inner().clone();
+    let path = tauri::async_runtime::spawn_blocking(move || {
+        batch_media::resolve(&queue, &source, &local)
+    })
+    .await
+    .map_err(|_| "无法读取所选文件。")??;
+    let media = history_merge::inspect_output(&path, ffprobe).await?;
+    Ok(media
+        .tracks
+        .into_iter()
+        .filter(|track| track.kind == "audio")
+        .collect())
+}
+
+#[tauri::command]
 pub async fn pick_audio_batch_media(
     app: AppHandle,
     window: WebviewWindow,
@@ -1842,10 +1872,8 @@ pub async fn transcribe_history_batch(
         save_next_to_source,
     } = request;
     batch_media::validate_sources(&sources)?;
-    if audio_stream.is_some()
-        && !matches!(sources.as_slice(), [batch_media::Source::History { .. }])
-    {
-        return Err("指定音轨时请选择一个历史成品。".into());
+    if audio_stream.is_some() && sources.len() != 1 {
+        return Err("指定音轨时请选择一个音视频文件。".into());
     }
     let (_reservation, mut cancel) = jobs.reserve(job_id, true)?;
     let local = jobs
