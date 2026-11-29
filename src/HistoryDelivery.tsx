@@ -1,7 +1,9 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { api, message } from './api'
 import type { DeliveryPreview, DeliveryProgress, DeliveryReceipt, DeliveryVerification, OutputFile, Task } from './api'
 import { BatchMediaSelection } from './BatchMediaSelection'
+import { deliveryFileChoices, deliveryFileKey, deliveryFileKeys, findDeliveryGroups } from './delivery-files'
+import type { DeliveryFileChoice } from './delivery-files'
 import { TaskPages } from './TaskPages'
 import { historyJobId } from './history-operation'
 import { formatSize } from './size-limits'
@@ -13,8 +15,13 @@ const kinds: Record<OutputFile['kind'], string> = {
   video: '视频', audio: '音频', subtitle: '字幕', cover: '封面', details: '来源资料', replayChat: '回放聊天',
   sourceFragments: '原始分片 ZIP', other: '其他文件',
 }
-const commonFiles = new Set<OutputFile['kind']>(['video', 'audio', 'subtitle', 'cover'])
-const fileKey = (taskId: string, name: string) => JSON.stringify([taskId, name])
+function fileLabel(file: OutputFile) {
+  if (file.editingSource) return '转换前媒体'
+  if (file.sourceTrack) return file.kind === 'audio' ? '原始音轨' : '原始视频轨'
+  const kind = file.kind === 'subtitle' && file.name.toLowerCase().endsWith('.txt') ? '文字稿' : kinds[file.kind]
+  if (file.transcription) return '转写 · ' + kind
+  return file.primary ? '主成品 · ' + kind : kind
+}
 
 export default function HistoryDelivery({ tasks, batch, onClose }: {
   tasks: Task[]
@@ -27,6 +34,8 @@ export default function HistoryDelivery({ tasks, batch, onClose }: {
   const [tasksChecked, setTasksChecked] = useState<ReadonlySet<string>>(() =>
     new Set(batch && tasks.length <= taskLimit ? tasks.map(task => task.id) : []))
   const [filesChecked, setFilesChecked] = useState<ReadonlySet<string>>(new Set())
+  const [fileChoice, setFileChoice] = useState<DeliveryFileChoice | 'manual'>('common')
+  const [fileQuery, setFileQuery] = useState('')
   const [preview, setPreview] = useState<DeliveryPreview>()
   const [loading, setLoading] = useState(false)
   const [includeLinks, setIncludeLinks] = useState(false)
@@ -41,9 +50,19 @@ export default function HistoryDelivery({ tasks, batch, onClose }: {
   const busy = loading || job !== undefined
   const selectedIds = tasks.filter(task => tasksChecked.has(task.id)).map(task => task.id)
   const selectedFiles = preview?.groups.flatMap(group => group.files
-    .filter(file => filesChecked.has(fileKey(group.taskId, file.name)))
+    .filter(file => filesChecked.has(deliveryFileKey(group.taskId, file.name)))
     .map(({ name, bytes, modifiedAt }) => ({ taskId: group.taskId, name, bytes, modifiedAt }))) ?? []
   const size = selectedFiles.reduce((total, file) => total + file.bytes, 0)
+  const search = fileQuery.trim()
+  const visibleGroups = useMemo(() => findDeliveryGroups(preview?.groups ?? [], search), [preview, search])
+  const visibleKeys = useMemo(() => deliveryFileKeys(visibleGroups, 'all'), [visibleGroups])
+  const outsideSearch = search ? selectedFiles.filter(file => !visibleKeys.has(deliveryFileKey(file.taskId, file.name))).length : 0
+
+  function chooseFiles(choice: DeliveryFileChoice) {
+    if (!preview) return
+    setFileChoice(choice)
+    setFilesChecked(deliveryFileKeys(preview.groups, choice))
+  }
 
   async function inspect() {
     if (!selectedIds.length || busy) return
@@ -52,10 +71,11 @@ export default function HistoryDelivery({ tasks, batch, onClose }: {
     setStatus('')
     try {
       const result = await api.prepareHistoryDelivery(selectedIds, batch?.id)
+      const choice = fileChoice === 'manual' ? 'common' : fileChoice
       setPreview(result)
-      setFilesChecked(new Set(result.groups.flatMap(group => group.files
-        .filter(file => !file.editingSource && !file.sourceTrack && commonFiles.has(file.kind))
-        .map(file => fileKey(group.taskId, file.name)))))
+      setFileChoice(choice)
+      setFilesChecked(deliveryFileKeys(result.groups, choice))
+      setFileQuery('')
     } catch (failure) {
       setError(message(failure))
     } finally {
@@ -174,21 +194,37 @@ export default function HistoryDelivery({ tasks, batch, onClose }: {
         itemKey={task => task.id} title={task => task.item.title} detail={task => task.item.source}
         label="要导出成品的历史任务" unit="任务" empty="当前没有可选的下载记录。" limit={taskLimit} busy={busy} />}
       {preview && !receipt && <>
+        {preview.groups.length > 0 && <div className="batch-media-options delivery-file-controls">
+          <label>打包内容
+            <select value={fileChoice} disabled={busy} onChange={event => chooseFiles(event.currentTarget.value as DeliveryFileChoice)}>
+              {deliveryFileChoices.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+              {fileChoice === 'manual' && <option value="manual" disabled>手动选择</option>}
+            </select>
+          </label>
+          <label>查找文件
+            <input type="search" placeholder="文件名或任务标题" value={fileQuery} disabled={busy}
+              onChange={event => setFileQuery(event.currentTarget.value)} />
+          </label>
+        </div>}
         <div className="batch-media-selection delivery-selection" aria-label="导出范围">
-          <span role="status">已选 <strong>{selectedFiles.length} 个文件</strong> · {formatSize(size)}</span>
-          <button type="button" className="secondary-button" disabled={busy || !preview.groups.length}
-            onClick={() => setFilesChecked(new Set(preview.groups.flatMap(group => group.files.map(file => fileKey(group.taskId, file.name)))))}>全选文件</button>
+          <span role="status">已选 <strong>{selectedFiles.length} 个文件</strong> · {formatSize(size)}
+            {search && <small>找到 {visibleKeys.size} 个文件{outsideSearch > 0 && ` · ${outsideSearch} 个已选文件未显示`}</small>}
+          </span>
+          {search && <button type="button" className="secondary-button" disabled={busy || !visibleKeys.size}
+            onClick={() => { setFileChoice('manual'); setFilesChecked(visibleKeys) }}>只选搜索结果</button>}
           <button type="button" className="media-link-button" disabled={busy || !selectedFiles.length}
-            onClick={() => setFilesChecked(new Set())}>清空</button>
+            onClick={() => { setFileChoice('manual'); setFilesChecked(new Set()) }}>清空选择</button>
         </div>
-        <TaskPages tasks={preview.groups} label="按任务查看成品" listClassName="delivery-groups"
-          empty="当前没有可打包的成品。" renderTask={group => <details className="delivery-group" key={group.taskId} open={group === preview.groups[0]}>
-          <summary><strong>{group.title}</strong><span>{group.files.filter(file => filesChecked.has(fileKey(group.taskId, file.name))).length} / {group.files.length}</span></summary>
+        <TaskPages key={search} tasks={visibleGroups} label="按任务查看成品" listClassName="delivery-groups"
+          empty={search ? '没有找到匹配的文件。' : '当前没有可打包的成品。'} renderTask={group =>
+          <details className="delivery-group" key={group.taskId} open={Boolean(search) || group === visibleGroups[0]}>
+          <summary><strong>{group.title}</strong><span>{group.files.filter(file => filesChecked.has(deliveryFileKey(group.taskId, file.name))).length} / {group.files.length}</span></summary>
           <ul className="batch-media-list" aria-label={group.title + '的成品'}>{group.files.map(file => {
-            const key = fileKey(group.taskId, file.name)
+            const key = deliveryFileKey(group.taskId, file.name)
             return <li key={key}><label>
               <input type="checkbox" checked={filesChecked.has(key)} disabled={busy} onChange={event => {
                 const checked = event.currentTarget.checked
+                setFileChoice('manual')
                 setFilesChecked(previous => {
                   const next = new Set(previous)
                   if (checked) next.add(key)
@@ -196,7 +232,7 @@ export default function HistoryDelivery({ tasks, batch, onClose }: {
                   return next
                 })
               }} />
-              <span><strong>{file.name}</strong><small>{file.editingSource ? '转换前媒体' : file.sourceTrack ? (file.kind === 'audio' ? '原始音轨' : '原始视频轨') : kinds[file.kind]} · {formatSize(file.bytes)}</small></span>
+              <span><strong>{file.name}</strong><small>{fileLabel(file)} · {formatSize(file.bytes)}</small></span>
             </label></li>
           })}</ul>
         </details>} />
