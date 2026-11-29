@@ -305,7 +305,7 @@ impl SubscriptionMatcher<'_> {
                 .any(|term| term.is_some());
         let assessment = self.rules.metadata.evaluate(media);
         match assessment {
-            MetadataMatch::AboveMaximum { .. } | MetadataMatch::LicenseMismatch => false,
+            MetadataMatch::AboveMaximum { .. } | MetadataMatch::LicenseMismatch | MetadataMatch::Restricted(_) => false,
             MetadataMatch::BelowMinimum { .. } => needs_description,
             _ => {
                 needs_description
@@ -345,6 +345,9 @@ impl SubscriptionMatcher<'_> {
             }
             MetadataMatch::LicenseMismatch => {
                 RuleDecision::Exclude("来源的许可标注不符合关键词".into())
+            }
+            MetadataMatch::Restricted(availability) => {
+                RuleDecision::Exclude(format!("来源标注「{}」", availability.label()))
             }
             MetadataMatch::UnknownCount(_) if self.rules.include_unknown => RuleDecision::Accept,
             MetadataMatch::UnknownCount(label) => {

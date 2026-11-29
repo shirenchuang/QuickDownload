@@ -7,7 +7,7 @@ import type { MediaFilters } from './batch-metadata'
 import { compareMedia, knownDuration, mediaSorts } from './batch-order'
 import type { MediaSort } from './batch-order'
 import { LiveBadge } from './MediaDetails'
-import { mediaCountLabels, metadataCounts, metadataMatcher, metadataRuleError, MetadataCountFields, MetadataLicenseField, VideoOrientationField } from './MediaMetadataFields'
+import { mediaCountLabels, metadataCounts, metadataMatcher, metadataRuleError, MetadataAccessField, MetadataCountFields, MetadataLicenseField, sourceAvailabilityLabel, VideoOrientationField } from './MediaMetadataFields'
 import type { MediaMetadataRules } from './MediaMetadataFields'
 import { RetryTime, useRetryClock } from './RetryTime'
 import { formatDuration, Icon, SourceImage } from './ui'
@@ -248,6 +248,8 @@ export function BatchSelection({ items, unchecked, sort, mediaFilters, libraryKi
         {metadataCounts.map(field => <MetadataCountFields key={field.field} field={field} rules={draft}
           onChange={changes => setDraft({ ...draft, ...changes })} />)}
         <MetadataLicenseField rules={draft} onChange={changes => setDraft({ ...draft, ...changes })} />
+        <MetadataAccessField checked={draft.skipRestricted} label="隐藏来源标注为受限的作品"
+          onChange={checked => setDraft({ ...draft, skipRestricted: checked || undefined })} />
         <label>发布起始日期<input type="date" value={draft.after}
           onChange={event => setDraft({ ...draft, after: event.currentTarget.value })} /></label>
         <label>发布截止日期<input type="date" value={draft.before}
@@ -334,13 +336,14 @@ export function BatchSelection({ items, unchecked, sort, mediaFilters, libraryKi
               </small>}
             </span>
             <LiveBadge status={item.liveStatus} />
-            {(record || duration !== null || item.viewCount != null || item.likeCount != null || item.commentCount != null || item.license || item.publishedOn || hasMediaFilters || (until !== undefined && until > now)) && <span className="batch-item-meta">
+            {(record || duration !== null || item.viewCount != null || item.likeCount != null || item.commentCount != null || item.license || item.publishedOn || (item.availability && item.availability !== 'public') || hasMediaFilters || (until !== undefined && until > now)) && <span className="batch-item-meta">
               {record && <span className="batch-item-record">{recordLabels[record.status]}</span>}
               {dimensions && <span>{dimensions.join('×')}</span>}
               {orientation && <span>{orientationLabels[orientation]}</span>}
               {hasMediaFilters && item.subtitles.length > 0 && <span>{item.subtitles.length} 条字幕</span>}
               {mediaCountLabels(item).map(label => <span key={label} className="batch-item-views">{label}</span>)}
               {item.license && <span title={item.license}>许可 · {item.license}</span>}
+              {item.availability && item.availability !== 'public' && <span>来源标注 · {sourceAvailabilityLabel(item.availability)}</span>}
               {duration !== null && <time>{formatDuration(duration)}</time>}
               {item.publishedOn && <time dateTime={item.publishedOn}>{item.publishedOn}</time>}
               {until !== undefined && until > now && <span className="batch-detail-wait">待补查</span>}

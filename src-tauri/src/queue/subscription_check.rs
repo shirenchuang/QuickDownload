@@ -222,7 +222,8 @@ impl Queue {
             )
             .await?;
         if should_download(item) || !item.waiting_live.is_empty() {
-            let matcher = item.rules.matcher(today);
+            let rules = scan_rules(item);
+            let matcher = rules.matcher(today);
             scan.analysis = complete_subscription_items(
                 &tools,
                 scan.analysis,
@@ -282,6 +283,12 @@ pub(super) fn validate_scan(
     Ok(())
 }
 
+fn scan_rules(item: &Subscription) -> SubscriptionRules {
+    let mut rules = item.rules.clone();
+    rules.metadata.skip_restricted |= item.options.selection.metadata.skip_restricted;
+    rules
+}
+
 pub(super) fn apply_scan(
     item: &mut Subscription,
     tasks: &mut Vec<Task>,
@@ -316,7 +323,8 @@ pub(super) fn apply_scan(
     let should_download = should_download(item);
     let mut known = item.checked_keys().collect::<HashSet<_>>();
     let mut reserved = output_directories(tasks);
-    let matcher = item.rules.matcher(today);
+    let filters = scan_rules(item);
+    let matcher = filters.matcher(today);
     let destination_override = item.destination_override(Path::new(&settings.destination));
     let require_existing_destination = item.destination.custom_path().is_some();
     let policy = item.rules.live_policy;
@@ -344,7 +352,8 @@ pub(super) fn apply_scan(
             }
         }
         let disposition = policy.disposition(&media, &item.options);
-        if disposition == LiveDisposition::Wait {
+        let restricted = filters.metadata.restricted_availability(&media).is_some();
+        if disposition == LiveDisposition::Wait && !restricted {
             observe(DecisionRow::new(&media, Action::WaitLive));
             let media = subscription_live::keep_for_recheck(media);
             if let Some(index) = waiting_index {
@@ -355,7 +364,7 @@ pub(super) fn apply_scan(
             continue;
         }
         let download = should_download || waiting_index.is_some();
-        if disposition == LiveDisposition::Ready && matcher.awaits_publication(&media) {
+        if !restricted && disposition == LiveDisposition::Ready && matcher.awaits_publication(&media) {
             known.insert(key);
             item.last_filtered += usize::from(download);
             observe(DecisionRow::explained(
@@ -368,7 +377,7 @@ pub(super) fn apply_scan(
         if let Some(index) = waiting_index {
             item.waiting_live.remove(index);
         }
-        let rules = if download && disposition == LiveDisposition::Ready {
+        let rules = if download && (restricted || disposition == LiveDisposition::Ready) {
             matcher.evaluate(&media)
         } else {
             RuleDecision::Accept
@@ -402,7 +411,8 @@ pub(super) fn apply_scan(
         let destination = destination_override
             .clone()
             .unwrap_or_else(|| task_destination(&media, settings));
-        let download_options = policy.download_options(&item.options, &media);
+        let mut download_options = policy.download_options(&item.options, &media);
+        download_options.selection.metadata.skip_restricted = filters.metadata.skip_restricted;
         let recipe = effective_recipe(&download_options, &media)?;
         let index = existing.get_or_insert_with(|| index_task_outputs(tasks));
         let candidates = index.get(&identity).map(Vec::as_slice).unwrap_or_default();
@@ -450,6 +460,64 @@ mod tests {
     use super::*;
     use crate::{engine::Tools, smoke::options, subscriptions::SubscriptionRules};
     use std::path::PathBuf;
+
+    #[test]
+    fn access_filter_skips_known_restricted_sources_before_waiting_for_live() {
+        use crate::model::{Analysis, MediaAvailability};
+        let root = tempfile::tempdir().unwrap();
+        let settings = crate::queue::tests::paused_queue(root.path()).settings();
+        let mut member = crate::queue::tests::media(1);
+        member.availability = Some(MediaAvailability::SubscriberOnly);
+        member.live_status = Some("is_live".into());
+        let mut available = crate::queue::tests::media(2);
+        available.availability = Some(MediaAvailability::Unlisted);
+        let unknown = crate::queue::tests::media(3);
+
+        for inherit in [false, true] {
+            let mut options = options(Mode::Video);
+            options.selection.metadata.skip_restricted = inherit;
+            let mut rules = SubscriptionRules::default();
+            rules.metadata.skip_restricted = !inherit;
+            let mut subscription = Subscription::new(NewSubscription {
+                name: "剪辑来源".into(),
+                url: "https://example.com/channel".into(),
+                interval_minutes: 30,
+                download_existing: true,
+                options,
+                rules,
+                destination: Default::default(),
+            })
+            .unwrap();
+            let scan = SubscriptionScan::new(
+                Analysis {
+                    items: vec![member.clone(), available.clone(), unknown.clone()],
+                    warnings: Vec::new(),
+                },
+                SubscriptionScanEnd::SourceEnd,
+            );
+            let mut rows = Vec::new();
+            let mut tasks = Vec::new();
+            let now = now_seconds();
+            apply_scan(
+                &mut subscription,
+                &mut tasks,
+                &settings,
+                scan,
+                now,
+                chrono::Utc::now().date_naive(),
+                |row| rows.push(row),
+            )
+            .unwrap();
+            let rows = serde_json::to_value(rows).unwrap();
+            assert_eq!(rows[0]["action"], "skipRules");
+            assert_eq!(rows[0]["reason"], "来源标注「仅订阅者」");
+            assert!(subscription.waiting_live.is_empty());
+            assert_eq!(tasks.len(), 2);
+            assert!(tasks
+                .iter()
+                .all(|task| task.options.selection.metadata.skip_restricted));
+        }
+    }
 
     #[test]
     #[ignore = "requires bundled yt-dlp and the local media fixture"]

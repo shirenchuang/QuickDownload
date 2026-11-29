@@ -45,6 +45,8 @@ export type MediaDetailsReport = {
   rateLimited?: { key: string; until: number }[]
 }
 
+export type MediaAvailability = 'public' | 'unlisted' | 'private' | 'needsAuth' | 'subscriberOnly' | 'premiumOnly'
+
 export type MediaItem = {
   url: string
   title: string
@@ -60,6 +62,7 @@ export type MediaItem = {
   likeCount?: number
   commentCount?: number
   license?: string
+  availability?: MediaAvailability
   publishedOn?: string | null
   thumbnail: string | null
   thumbnailAlternatives?: string[]
@@ -366,6 +369,7 @@ export type PortableTask = {
   sourceIndex?: number
   playlistTitle?: string
   publishedOn?: string
+  availability?: MediaAvailability
   playlistIndex?: number
   liveStatus?: 'is_live' | 'is_upcoming'
   subtitleChoices?: { id: string; automatic: boolean }[]

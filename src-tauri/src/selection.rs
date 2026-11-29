@@ -1,8 +1,9 @@
 use crate::{
     media_metadata::{
         bound_conditions, invalid_keyword, literal_pattern, validate_range, MediaMetadataRules,
+        ACCESS_CONDITION,
     },
-    model::{valid_iso_date, video_picture::Orientation},
+    model::{valid_iso_date, video_picture::Orientation, MediaItem},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -94,6 +95,7 @@ pub enum Rejection {
     Content,
     ContentAndRules,
     SourceMetadata,
+    RestrictedSource,
     Orientation,
     OrientationAndRules,
     SubtitleLanguage,
@@ -109,7 +111,8 @@ impl Rejection {
             Self::Rules => "媒体信息未满足任何一条下载筛选表达式。",
             Self::Content => "标题、简介、发布者或直播状态不符合下载筛选条件。",
             Self::ContentAndRules => "媒体信息不符合内容筛选、数值范围或自定义表达式的组合条件。",
-            Self::SourceMetadata => "互动量、来源标注许可或其他下载条件未通过筛选。",
+            Self::SourceMetadata => "作品未通过互动量、来源许可、访问条件或其他下载筛选。",
+            Self::RestrictedSource => "来源标注此作品需要访问权限，已按筛选跳过。",
             Self::Orientation => "来源画面方向不符，或无法确认尺寸。",
             Self::OrientationAndRules => "作品未通过画面方向或其他下载筛选条件。",
             Self::SubtitleLanguage => "来源没有符合字幕语种优先级的可用字幕。",
@@ -300,6 +303,12 @@ impl SelectionRules {
         arguments
     }
 
+    pub(crate) fn known_rejection(&self, item: &MediaItem) -> Option<Rejection> {
+        self.metadata
+            .restricted_availability(item)
+            .map(|_| Rejection::RestrictedSource)
+    }
+
     pub fn rejection(&self, line: &str) -> Option<Rejection> {
         let message = line.strip_prefix(DOWNLOAD_PREFIX)?;
         if self.has_publication_filter()
@@ -315,7 +324,13 @@ impl SelectionRules {
         {
             return Some(Rejection::Age);
         }
-        if message.contains(" does not pass filter (") && message.ends_with("), skipping ..") {
+        if let Some((_, condition)) = message
+            .strip_suffix("), skipping ..")
+            .and_then(|line| line.split_once(" does not pass filter ("))
+        {
+            if self.metadata.skip_restricted && condition == ACCESS_CONDITION {
+                return Some(Rejection::RestrictedSource);
+            }
             if self.orientation.is_some() {
                 return Some(if self.has_content_filters()
                     || self.has_metadata_bounds()

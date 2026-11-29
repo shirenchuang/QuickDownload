@@ -1,4 +1,4 @@
-import type { MediaItem, VideoOrientation } from './api'
+import type { MediaAvailability, MediaItem, VideoOrientation } from './api'
 import { formatViewCount } from './ui'
 import { orientationLabels } from './video-orientation'
 
@@ -7,6 +7,20 @@ export type MediaMetadataRules = {
   minLikes?: number; maxLikes?: number
   minComments?: number; maxComments?: number
   licenseContains?: string
+  skipRestricted?: boolean
+}
+
+const availabilityLabels: Record<MediaAvailability, string> = {
+  public: '公开', unlisted: '不公开列出', private: '私密', needsAuth: '需要登录',
+  subscriberOnly: '仅订阅者', premiumOnly: '需付费权限',
+}
+
+export function sourceAvailabilityLabel(availability?: MediaAvailability) {
+  return availability && Object.hasOwn(availabilityLabels, availability) ? availabilityLabels[availability] : undefined
+}
+
+export function isRestrictedAvailability(availability?: MediaAvailability) {
+  return Boolean(sourceAvailabilityLabel(availability) && availability !== 'public' && availability !== 'unlisted')
 }
 
 export const metadataCounts = [
@@ -24,6 +38,9 @@ export function trimMetadataKeyword(term?: string) {
 }
 
 export function metadataRuleError(rules: MediaMetadataRules) {
+  if (rules.skipRestricted !== undefined && typeof rules.skipRestricted !== 'boolean') {
+    return '请选择是否跳过来源标注为受限的作品。'
+  }
   for (const { label, min, max } of metadataCounts) {
     const lower = rules[min]
     const upper = rules[max]
@@ -43,6 +60,7 @@ export function normalizeMetadataRules(rules: MediaMetadataRules): MediaMetadata
     minLikes: rules.minLikes, maxLikes: rules.maxLikes,
     minComments: rules.minComments, maxComments: rules.maxComments,
     licenseContains: trimMetadataKeyword(rules.licenseContains),
+    skipRestricted: rules.skipRestricted === true ? true : undefined,
   }
 }
 
@@ -50,6 +68,7 @@ export function metadataMatcher(rules: MediaMetadataRules) {
   const counts = metadataCounts.filter(({ min, max }) => rules[min] !== undefined || rules[max] !== undefined)
   const license = trimMetadataKeyword(rules.licenseContains)?.toLowerCase()
   return (item: MediaItem) => {
+    if (rules.skipRestricted && isRestrictedAvailability(item.availability)) return 'outside'
     const declaredLicense = item.license?.trim()
     if (license && declaredLicense && !declaredLicense.toLowerCase().includes(license)) return 'outside'
     let missing = false
@@ -94,6 +113,17 @@ export function MetadataLicenseField({ rules, onChange }: {
   return <label>来源标注许可包含
     <input type="text" value={rules.licenseContains ?? ''} placeholder="例如 Creative Commons" maxLength={160}
       onChange={event => onChange({ ...normalizeMetadataRules(rules), licenseContains: event.currentTarget.value || undefined })} />
+  </label>
+}
+
+export function MetadataAccessField({ checked, onChange, label = '跳过来源标注为受限的作品' }: {
+  checked?: boolean
+  onChange: (checked: boolean) => void
+  label?: string
+}) {
+  return <label className="checkline">
+    <input type="checkbox" checked={checked === true} onChange={event => onChange(event.currentTarget.checked)} />
+    {label}
   </label>
 }
 

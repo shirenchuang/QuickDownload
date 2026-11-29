@@ -1,8 +1,10 @@
-use crate::model::{MediaItem, MAX_SAFE_JSON_INTEGER};
+use crate::model::{MediaAvailability, MediaItem, MAX_SAFE_JSON_INTEGER};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write;
 
 pub(crate) const MAX_KEYWORD_LENGTH: usize = 80;
+pub(crate) const ACCESS_CONDITION: &str =
+    "availability!~=?'^(?:private|needs_auth|subscriber_only|premium_only)$'";
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -21,6 +23,8 @@ pub struct MediaMetadataRules {
     pub max_comments: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub license_contains: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub skip_restricted: bool,
 }
 
 struct CountRange {
@@ -37,6 +41,7 @@ pub(crate) enum MetadataMatch {
     BelowMinimum { label: &'static str, limit: u64 },
     AboveMaximum { label: &'static str, limit: u64 },
     LicenseMismatch,
+    Restricted(MediaAvailability),
     UnknownCount(&'static str),
     UnknownLicense,
 }
@@ -80,6 +85,7 @@ impl MediaMetadataRules {
             || self.min_comments.is_some()
             || self.max_comments.is_some()
             || self.license_keyword().is_some()
+            || self.skip_restricted
     }
 
     fn license_keyword(&self) -> Option<&str> {
@@ -104,6 +110,9 @@ impl MediaMetadataRules {
     }
 
     pub(crate) fn evaluate(&self, item: &MediaItem) -> MetadataMatch {
+        if let Some(availability) = self.restricted_availability(item) {
+            return MetadataMatch::Restricted(availability);
+        }
         let license = item
             .license
             .as_deref()
@@ -149,7 +158,15 @@ impl MediaMetadataRules {
         if let Some(term) = self.license_keyword() {
             conditions.push(format!("license~='{}'", literal_pattern(term)));
         }
+        if self.skip_restricted {
+            conditions.push(ACCESS_CONDITION.into());
+        }
         conditions
+    }
+
+    pub(crate) fn restricted_availability(&self, item: &MediaItem) -> Option<MediaAvailability> {
+        item.availability
+            .filter(|availability| self.skip_restricted && availability.is_restricted())
     }
 }
 

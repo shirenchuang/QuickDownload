@@ -88,6 +88,46 @@ pub struct Chapter {
     pub end: Option<f64>,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MediaAvailability {
+    Public,
+    Unlisted,
+    Private,
+    NeedsAuth,
+    SubscriberOnly,
+    PremiumOnly,
+}
+
+impl MediaAvailability {
+    pub(crate) fn from_source(value: &str) -> Option<Self> {
+        Some(match value {
+            "public" => Self::Public,
+            "unlisted" => Self::Unlisted,
+            "private" => Self::Private,
+            "needs_auth" => Self::NeedsAuth,
+            "subscriber_only" => Self::SubscriberOnly,
+            "premium_only" => Self::PremiumOnly,
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn is_restricted(self) -> bool {
+        !matches!(self, Self::Public | Self::Unlisted)
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Public => "公开",
+            Self::Unlisted => "不公开列出",
+            Self::Private => "私密",
+            Self::NeedsAuth => "需要登录",
+            Self::SubscriberOnly => "仅订阅者",
+            Self::PremiumOnly => "需付费权限",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MediaItem {
@@ -117,6 +157,8 @@ pub struct MediaItem {
     pub comment_count: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub license: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub availability: Option<MediaAvailability>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub published_on: Option<String>,
     pub thumbnail: Option<String>,

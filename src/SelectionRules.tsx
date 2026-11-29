@@ -1,6 +1,6 @@
 import { PublicationDateFields, publicationDatesError } from './PublicationDateFields'
 import type { PublicationDates } from './PublicationDateFields'
-import { metadataCounts, metadataRuleError, MetadataCountFields, MetadataLicenseField, normalizeMetadataRules, optionalNumber, trimMetadataKeyword, VideoOrientationField } from './MediaMetadataFields'
+import { metadataCounts, metadataRuleError, MetadataAccessField, MetadataCountFields, MetadataLicenseField, normalizeMetadataRules, optionalNumber, trimMetadataKeyword, VideoOrientationField } from './MediaMetadataFields'
 import type { MediaMetadataRules } from './MediaMetadataFields'
 import type { VideoOrientation } from './api'
 import { orientationLabels } from './video-orientation'
@@ -119,7 +119,7 @@ export function normalizedSelectionRules(value?: SelectionRules): SelectionRules
   const hasBounds = hasMetadataBounds(value)
   if (!dateFrom && !dateThrough && recentDays === undefined && maxAge === undefined && !hasBounds && !filters.length &&
     !titleContains && !titleExcludes && !publisherContains && !descriptionContains && !descriptionExcludes &&
-    !liveFilter && !orientation && !metadata.licenseContains) return undefined
+    !liveFilter && !orientation && !metadata.licenseContains && !metadata.skipRestricted) return undefined
   return {
     dateFrom, dateThrough, recentDays, maxAge, minDurationSeconds, maxDurationSeconds, ...metadata,
     titleContains, titleExcludes, publisherContains, descriptionContains, descriptionExcludes, liveFilter,
@@ -144,6 +144,7 @@ export function describeSelectionRules(value?: SelectionRules) {
   }
   if (value.liveFilter) labels.push(liveLabels[value.liveFilter])
   if (value.orientation) labels.push(`${orientationLabels[value.orientation]} · 方向未知时${value.allowUnknownOrientation ? '保留' : '跳过'}`)
+  if (value.skipRestricted) labels.push('跳过来源标注为受限的作品')
   const license = trimKeyword(value.licenseContains)
   if (license) labels.push(`来源标注许可包含「${license}」`)
   for (const { label, unit, min, max } of metadataFields) {
@@ -205,6 +206,8 @@ export function SelectionRulesPanel({ value = {}, onChange, disabled }: {
         </label>
         <p className="field-hint">按来源的画面尺寸筛选，纯音频作品会跳过。</p>
       </>}
+      <MetadataAccessField checked={value.skipRestricted} onChange={checked => onChange({ ...value, skipRestricted: checked || undefined })} />
+      {value.skipRestricted && <p className="field-hint">跳过私密、需要登录、仅订阅者和需付费权限的作品。保留未标注的条目。</p>}
       <PublicationDateFields value={value} rangeClass="fields" onChange={({ dateFrom, dateThrough, recentDays }) =>
         onChange({ ...value, dateFrom, dateThrough, recentDays })} />
       <label>最高年龄分级
