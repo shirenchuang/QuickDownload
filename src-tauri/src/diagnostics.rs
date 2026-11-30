@@ -383,6 +383,7 @@ const MESSAGE_CATEGORIES: &[(IssueKind, &[&str])] = &[
             "sign in",
             "log in",
             "login required",
+            "need to login",
             "authentication required",
             "fresh cookies",
             "要求登录",

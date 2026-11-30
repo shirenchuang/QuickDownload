@@ -31,6 +31,7 @@ import { RetryTime, useRetryClock } from './RetryTime'
 import { Settings } from './Settings'
 import { SourceInfoPicker, type SavedPlaylistRun } from './SourceInfoPicker'
 import { SourceSearch } from './SourceSearch'
+import { accountListItemKeys, isAccountList } from './account-lists'
 import { TaskFiles } from './TaskFiles'
 import { TaskOutputs } from './TaskOutputs'
 import { TaskPages } from './TaskPages'
@@ -586,6 +587,8 @@ export function App() {
       const result = await api.analyze(urls, undefined, inbox.length ? inbox.map(link => link.id) : undefined)
       if (analysisRevision.current !== revision) return
       recordAnalysisOrigins(result)
+      const accountItems = accountListItemKeys(result, urls, urls.length === 1 ? 1 : undefined)
+      if (accountItems.size) setRecoveredUnchecked(accountItems)
       setItems(result.items)
       setPlaylists(result.playlists ?? [])
       setWarnings(result.warnings)
@@ -593,7 +596,7 @@ export function App() {
       if (!result.items.length && !result.warnings.length && !result.failures?.length) setLinkError('这个链接没有可下载的条目。')
       if (quick && result.items.length) {
         const [item] = result.items
-        const needsReview = result.items.length !== 1 || Boolean(result.playlists?.length || result.failures?.length) ||
+        const needsReview = result.items.length !== 1 || Boolean(accountItems.size || result.playlists?.length || result.failures?.length) ||
           Boolean(defaultPreset?.options.recordLive && defaultPreset.options.liveLimitSeconds) ||
           result.warnings.length > 0 || item.isFlat || ['is_live', 'is_upcoming', 'post_live'].includes(item.liveStatus ?? '')
         if (needsReview) notify('请在下载选项中确认要保存的内容。')
@@ -644,7 +647,9 @@ export function App() {
       const playlistPositions = new Map(playlistOrigins.current)
       const previousItems = new Set(items.map(mediaIdentity))
       const additions = new Set(result.items.map(mediaIdentity).filter(key => !previousItems.has(key)))
-      if (previousItems.size && additions.size) setRecoveredUnchecked(additions)
+      const reviewAdditions = previousItems.size ? additions
+        : accountListItemKeys(result, analysisInputs, positions.length === 1 ? positions[0] : undefined)
+      if (reviewAdditions.size) setRecoveredUnchecked(reviewAdditions)
       if (result.items.length) {
         const timings = new Map(result.items.filter(item => item.linkTimes?.length)
           .map(item => [mediaIdentity(item), item.linkTimes]))
@@ -663,7 +668,7 @@ export function App() {
         void finishDownloadDraft()
       }
       const recovered = positions.length - remaining.size
-      if (recovered > 0) notify(`已重新解析 ${recovered} 条链接，新增 ${additions.size} 项${previousItems.size && additions.size ? '。请在下载选项中勾选新增条目。' : '。'}`)
+      if (recovered > 0) notify(`已重新解析 ${recovered} 条链接，新增 ${additions.size} 项${reviewAdditions.size ? '。请在下载选项中勾选新增条目。' : '。'}`)
     } catch (failure) {
       if (analysisRevision.current === revision) setLinkError(message(failure))
     } finally {
@@ -794,7 +799,7 @@ export function App() {
     const showProgress = chooseOnly || end - start >= playlistPageSize
     const range = { start, end, checked: start - 1 }
     const staged: MediaItem[] | undefined = chooseOnly ? [] : undefined
-    const alreadyLoaded = selection === 'keep' ? new Set(items.map(mediaIdentity)) : undefined
+    const alreadyLoaded = selection === 'keep' || isAccountList(url) ? new Set(items.map(mediaIdentity)) : undefined
     const loadedUnchecked = new Set<string>()
     let updated = playlist
     let checked = range.checked
@@ -880,6 +885,11 @@ export function App() {
       appendPlaylistItems(result.items, playlist.sourceUrl, chooseOnly)
       const chosen = chooseOnly && result.items.length ? new Set(result.items.map(mediaIdentity)) : null
       if (chosen) setSelectionRequest(chosen)
+      else if (isAccountList(playlist.sourceUrl)) {
+        const loaded = new Set(items.map(mediaIdentity))
+        const unchecked = new Set(result.items.map(mediaIdentity).filter(key => !loaded.has(key)))
+        if (unchecked.size) setRecoveredUnchecked(unchecked)
+      }
       const total = result.total
       setPlaylists(previous => previous.map(row => {
         if (row.sourceUrl !== playlist.sourceUrl) return row
@@ -1662,7 +1672,8 @@ export function App() {
                     title={defaultPreset ? '使用「' + defaultPreset.name + '」下载' : '使用推荐设置下载视频或音频，分轨时自动合并'}
                     onClick={() => processLink(true)}><Icon name="tray" />快速下载</button>}
                   <button className="batch-link" type="button" disabled={!desktop || analyzing || enqueueing} title={shortcut + 'Shift+L'} aria-keyshortcuts="Meta+Shift+L Control+Shift+L" onClick={() => openBatch()}><Icon name="batch" />批量添加</button>
-                  <button className="batch-link" type="button" disabled={!desktop || analyzing || enqueueing} onClick={() => setSourceSearchOpen(true)}><Icon name="search" />站内搜索</button>
+                  <button className="batch-link" type="button" disabled={!desktop || analyzing || enqueueing}
+                    title="按关键词搜索，或打开账号列表" onClick={() => setSourceSearchOpen(true)}><Icon name="search" />站内搜索</button>
                   {parkedDrafts.length > 0 && <button className="batch-link" type="button" disabled={externalBusy}
                     onClick={() => { setSwitchDraftError(''); setDraftLibraryOpen(true) }}>
                     <Icon name="list" />暂存草稿
@@ -1837,7 +1848,11 @@ export function App() {
       const duplicates = receipt.added && receipt.duplicates ? `，已有 ${receipt.duplicates} 条` : ''
       notify(added + duplicates + (inbox ? '' : '，可从「链接收件箱」继续处理。'))
     }} />}
-    {sourceSearchOpen && <SourceSearch onResults={prepareSearchResults} onClose={() => setSourceSearchOpen(false)} />}
+    {sourceSearchOpen && <SourceSearch onResults={prepareSearchResults} onAccountList={url => {
+      setSourceSearchOpen(false)
+      setLink(url)
+      void analyze([url])
+    }} onClose={() => setSourceSearchOpen(false)} />}
     {playlistCatalog && <PlaylistCatalog catalog={playlistCatalog} onClose={() => setPlaylistCatalog(null)}
       onSaved={count => { setPlaylistCatalog(null); notify(`已导出 ${count} 项作品`) }} />}
     {duplicateReport && <Modal title="发现重复下载" onClose={() => { if (!enqueueing) setDuplicateReport(null) }}>

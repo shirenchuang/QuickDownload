@@ -5,6 +5,12 @@
   gap: 8px;
 }
 .source-search-form { gap: 12px; }
+.source-search-modes { display: flex; flex-wrap: wrap; gap: 6px; margin-block-end: 14px; }
+.source-search-modes [aria-pressed='true'] { background: var(--mint); color: var(--accent); border-color: var(--accent); }
+.source-account-lists { display: grid; gap: 14px; }
+.source-account-lists > p { margin: 0; }
+.source-account-lists fieldset { display: flex; flex-wrap: wrap; gap: 6px; border: 0; margin: 0; padding: 0; }
+.source-account-lists legend { font-size: 12px; font-weight: 650; padding: 0; margin-block-end: 6px; }
 .source-search-form label { gap: 4px; font-size: 12px; color: var(--muted); }
 .source-search-controls { grid-template-columns: minmax(0, 1fr) minmax(86px, 112px); }
 .source-search-form input,

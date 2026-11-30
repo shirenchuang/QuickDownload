@@ -12,6 +12,25 @@ const { emptyMediaFilters, mediaFilterMatch, mediaKeywordMatcher, sourceResoluti
 const { otherDownloads, indexCompletedDownloads } = await server.ssrLoadModule('/src/task-origin.ts')
 const { matchRecordedSourceTracks } = await server.ssrLoadModule('/src/MediaDetails.tsx')
 const { nextLinkRetryAt, scheduleWebsiteLinkRetries } = await server.ssrLoadModule('/src/link-analysis.ts')
+const { accountLists, accountListItemKeys, isAccountList } = await server.ssrLoadModule('/src/account-lists.ts')
+
+test('account list results require review without changing selections for public links', () => {
+  const urls = accountLists.flatMap(source => source.lists.map(list => list.url))
+  assert.ok(urls.every(isAccountList))
+  for (const url of ['https://m.youtube.com/playlist/?list=WL&si=shared', 'https://www.bilibili.com/list/watchlater']) {
+    assert.ok(isAccountList(url))
+  }
+  for (const url of [
+    'https://www.youtube.com/watch?v=sample&list=WL', 'https://www.youtube.com/playlist?list=Public',
+    'https://www.youtube.com/playlist?list=WL&list=Public', 'https://www.youtube.com:8080/playlist?list=WL',
+    'https://youtube.com.example.test/playlist?list=WL', 'https://www.bilibili.com/list/watchlater?bvid=BVfixture',
+  ]) assert.equal(isAccountList(url), false, url)
+
+  const items = [{ url: 'https://example.test/1' }, { url: 'https://example.test/2' }, { url: 'https://example.test/3' }]
+  const inputs = ['https://example.test/page', urls[0], urls[1]]
+  assert.deepEqual([...accountListItemKeys({ items, itemPositions: [1, 2, 3] }, inputs)], [items[1].url, items[2].url])
+  assert.deepEqual([...accountListItemKeys({ items: [items[1]] }, inputs, 2)], [items[1].url])
+})
 
 test('website recovery schedules only reviewed failures in the original batch', () => {
   const inputs = Array.from({ length: 8 }, (_, index) => `https://example.test/watch/${index + 1}`)
