@@ -14,6 +14,39 @@ const { matchRecordedSourceTracks } = await server.ssrLoadModule('/src/MediaDeta
 const { nextLinkRetryAt, scheduleWebsiteLinkRetries } = await server.ssrLoadModule('/src/link-analysis.ts')
 const { accountLists, accountListItemKeys, isAccountList, isBilibiliFavoriteList } = await server.ssrLoadModule('/src/account-lists.ts')
 const { describeSelectionRules, isValidSelectionRules, normalizedSelectionRules } = await server.ssrLoadModule('/src/SelectionRules.tsx')
+const { planOutcome, planReviewAction, planReviewStatus } = await server.ssrLoadModule('/src/plan-results.ts')
+
+test('download plan outcomes distinguish enqueued items from expected handling', () => {
+  const normal = { key: 'new', duplicate: false, archived: false }
+  const archived = { ...normal, key: 'archived', archived: true }
+  const duplicate = { ...normal, key: 'duplicate', duplicate: true }
+  const contexts = {
+    firstBoundary: -1, firstArchive: -1, excluded: new Set(), excludedNoAudio: new Set(),
+    duplicateOnly: false, mergeRequested: false,
+  }
+  const result = (row, index, status, options) => {
+    const action = planReviewAction(row, index, status, { ...contexts, ...options })
+    return [action, planOutcome(action, status)]
+  }
+  assert.deepEqual(result(normal, 0, 'reviewed'), ['queue', 'download'])
+  assert.deepEqual(result(normal, 0, 'rateLimited'), ['queue', 'pending'])
+  assert.deepEqual(result(archived, 0, 'notChecked'), ['archived', 'archived'])
+  assert.deepEqual(result(archived, 1, 'notChecked', { firstBoundary: 0, firstArchive: 0 }), ['afterPause', 'paused'])
+  assert.deepEqual(result(normal, 1, 'filtered', { firstBoundary: 1 }), ['pauseOnFilter', 'filtered'])
+  assert.deepEqual(result(archived, 1, 'notChecked', { firstBoundary: 1, firstArchive: 1 }), ['pauseOnArchive', 'archived'])
+  assert.deepEqual(result(duplicate, 2, 'notChecked', { firstBoundary: 1 }), ['duplicate', 'duplicate'])
+  assert.deepEqual(result(duplicate, 0, 'notChecked', { mergeRequested: true }), ['reuse', 'reuse'])
+  assert.deepEqual(result(duplicate, 0, 'filtered', { duplicateOnly: true }), ['filtered', 'filtered'])
+  assert.deepEqual(result(duplicate, 0, 'reviewed', { duplicateOnly: true }), ['saveAgain', 'download'])
+  assert.deepEqual(result(duplicate, 2, 'reviewed', { duplicateOnly: true, firstBoundary: 1 }), ['afterPause', 'paused'])
+  assert.deepEqual(result(normal, 1, 'filtered', { excluded: new Set([normal.key]) }), ['excluded', 'excluded'])
+  const missing = { warning: '来源限流', files: [], formatIds: [], sourceId: null }
+  assert.equal(planReviewStatus(undefined), 'notChecked')
+  assert.equal(planReviewStatus(missing), 'missingDetails')
+  assert.equal(planReviewStatus({ ...missing, rateLimitedUntil: 200 }), 'rateLimited')
+  assert.equal(planReviewStatus({ ...missing, filtered: true }), 'filtered')
+  assert.equal(planReviewStatus({ ...missing, sourceId: 'verified' }), 'reviewed')
+})
 
 test('download presets keep a source resolution floor separate from format limits', () => {
   const rules = { minSourceResolution: 1080 }
