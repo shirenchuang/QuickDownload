@@ -2700,6 +2700,7 @@ fn download_media_arguments(
         .filter(|_| options.advanced.format_selector().is_none());
     let short_edge = options.quality_basis == QualityBasis::ShortEdge;
     if options.selection.orientation.is_some()
+        || options.selection.min_source_resolution.is_some()
         || (options.wants_video() && short_edge && quality_cap.is_some())
     {
         resources.push(video_quality::configure(command)?);

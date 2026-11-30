@@ -3,7 +3,11 @@ use crate::{
         bound_conditions, invalid_keyword, literal_pattern, validate_range, MediaMetadataRules,
         ACCESS_CONDITION,
     },
-    model::{valid_iso_date, video_picture::Orientation, MediaItem},
+    model::{
+        valid_iso_date,
+        video_picture::{validate_resolution_floor, Orientation},
+        MediaItem,
+    },
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -45,6 +49,8 @@ pub struct SelectionRules {
     pub live_filter: Option<LiveFilter>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub orientation: Option<Orientation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_source_resolution: Option<u16>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub allow_unknown_orientation: bool,
     #[serde(skip_serializing_if = "MissingMetadata::is_allow")]
@@ -98,6 +104,8 @@ pub enum Rejection {
     RestrictedSource,
     Orientation,
     OrientationAndRules,
+    SourceResolution,
+    SourceResolutionAndRules,
     SubtitleLanguage,
 }
 
@@ -115,6 +123,8 @@ impl Rejection {
             Self::RestrictedSource => "来源标注此作品需要访问权限，已按筛选跳过。",
             Self::Orientation => "来源画面方向不符，或无法确认尺寸。",
             Self::OrientationAndRules => "作品未通过画面方向或其他下载筛选条件。",
+            Self::SourceResolution => "来源视频未达到最低分辨率，或无法确认尺寸。",
+            Self::SourceResolutionAndRules => "作品未通过最低来源分辨率或其他下载筛选条件。",
             Self::SubtitleLanguage => "来源没有符合字幕语种优先级的可用字幕。",
         }
     }
@@ -128,6 +138,7 @@ impl SelectionRules {
             && !self.metadata.has_extended_filters()
             && !self.has_content_filters()
             && self.orientation.is_none()
+            && self.min_source_resolution.is_none()
             && self.filters.is_empty()
     }
 
@@ -179,6 +190,7 @@ impl SelectionRules {
             return Err("标题、发布者和简介关键词须为 80 字符以内的单行文字。".into());
         }
         validate_range("时长", self.min_duration_seconds, self.max_duration_seconds)?;
+        validate_resolution_floor(self.min_source_resolution)?;
         self.metadata.validate()?;
         if self.filters.len() > MAX_FILTERS
             || self.filters.iter().any(|filter| {
@@ -252,6 +264,9 @@ impl SelectionRules {
             };
             let unknown = if self.allow_unknown_orientation { "?" } else { "" };
             metadata.push(format!("__quickdownload_orientation={unknown}'{value}'"));
+        }
+        if let Some(edge) = self.min_source_resolution {
+            metadata.push(format!("__quickdownload_source_resolution>={edge}"));
         }
         let common = metadata.join(" & ");
         let filters: BTreeSet<_> = self.filters.iter().map(|filter| filter.trim()).collect();
@@ -331,6 +346,18 @@ impl SelectionRules {
             if self.metadata.skip_restricted && condition == ACCESS_CONDITION {
                 return Some(Rejection::RestrictedSource);
             }
+            if self.min_source_resolution.is_some() {
+                return Some(if self.orientation.is_some()
+                    || self.has_content_filters()
+                    || self.has_metadata_bounds()
+                    || self.metadata.has_extended_filters()
+                    || !self.filters.is_empty()
+                {
+                    Rejection::SourceResolutionAndRules
+                } else {
+                    Rejection::SourceResolution
+                });
+            }
             if self.orientation.is_some() {
                 return Some(if self.has_content_filters()
                     || self.has_metadata_bounds()
@@ -367,6 +394,27 @@ impl SelectionRules {
 mod tests {
     use super::*;
     use crate::{media_metadata::MAX_KEYWORD_LENGTH, model::MAX_SAFE_JSON_INTEGER};
+
+    #[test]
+    fn source_resolution_floor_round_trips_and_filters_each_manual_alternative() {
+        let value = serde_json::json!({
+            "minSourceResolution": 1080,
+            "filters": ["!is_live", "view_count>=100"],
+        });
+        let mut rules: SelectionRules = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&rules).unwrap(), value);
+        assert!(!rules.is_empty());
+        assert!(rules.validate().is_ok());
+        assert_eq!(
+            rules.arguments(),
+            [
+                "--match-filters=__quickdownload_source_resolution>=1080 & !is_live",
+                "--match-filters=__quickdownload_source_resolution>=1080 & view_count>=100",
+            ]
+        );
+        rules.min_source_resolution = Some(100);
+        assert!(rules.validate().is_err());
+    }
 
     #[test]
     fn content_conditions_apply_to_each_publisher_and_manual_alternative() {

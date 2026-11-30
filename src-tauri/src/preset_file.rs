@@ -163,6 +163,7 @@ mod tests {
         recipe.selection.title_excludes = Some("预告".into());
         recipe.selection.publisher_contains = Some("声音工作室".into());
         recipe.selection.live_filter = Some(crate::selection::LiveFilter::OnDemand);
+        recipe.selection.min_source_resolution = Some(1080);
         recipe.size_limits = SizeLimits {
             scope: SizeScope::Source,
             min_kib: Some(512),

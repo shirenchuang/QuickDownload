@@ -724,6 +724,7 @@ export type SubscriptionRules = import('./MediaMetadataFields').MediaMetadataRul
   maxDuration: number | null
   orientation?: VideoOrientation
   publishedAfter: string | null
+  minSourceResolution?: number
   publishedBefore: string | null
   recentDays?: number
   includeUnknown: boolean
@@ -738,7 +739,7 @@ export type SubscriptionPreviewRequest = { kind: 'draft'; input: NewSubscription
 export type SubscriptionPreviewAction = 'download' | 'reuse' | 'known' | 'baseline' | 'waitLive' |
   'waitPublication' | 'waitEngagement' | 'skipLive' | 'skipRules'
 export type SubscriptionPreviewRow = Pick<MediaItem, 'title' | 'author' | 'duration' | 'publishedOn' | 'viewCount' | 'likeCount' | 'commentCount' | 'orientation'> &
-  { action: SubscriptionPreviewAction; reason?: string }
+  { action: SubscriptionPreviewAction; reason?: string; sourceShortEdge?: number }
 export type SubscriptionPreview = {
   name: string; scanned: number; end: SubscriptionScanEnd; baseline: boolean
   rows: SubscriptionPreviewRow[]; warnings: string[]

@@ -529,8 +529,8 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
   const mediaVideoPreference = choosingVideo ? videoCodecPreference : undefined
   const manualVideo = Boolean(advanced?.formatSelector?.trim())
   const querySavedTracks = planEdit?.focus === 'audio' && single && manualVideo && !items[0].formats?.length
-  const minimumSourceResolution = Number(batchMediaFilters.quality)
-  const batchQualityCapped = !single && selected.length > 0 && choosingVideo && !manualVideo &&
+  const minimumSourceResolution = Math.max(options.selection?.minSourceResolution ?? 0, Number(batchMediaFilters.quality))
+  const sourceQualityCapped = selected.length > 0 && choosingVideo && !manualVideo &&
     cap !== null && cap < minimumSourceResolution
   const videoSummary: ReturnType<typeof videoDownloadSummary> = single && !hlsSections.length
     ? videoDownloadSummary(items[0], { quality: cap, qualityBasis: options.qualityBasis, selector: advanced?.formatSelector?.trim(), multistreams: advanced?.audioMultistreams })
@@ -1101,6 +1101,8 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
         </> : (
           <BatchSelection items={items} unchecked={unchecked} sort={mediaSort} onSort={setMediaSort} onDetails={loadDetails}
             mediaFilters={batchMediaFilters} onMediaFiltersChange={setBatchMediaFilters}
+            downloadResolutionFloor={options.selection?.minSourceResolution}
+            onUseResolutionFloor={enqueueing ? undefined : minSourceResolution => assign('selection', { ...options.selection, minSourceResolution })}
             onOpenLibraryTask={onOpenLibraryTask}
             libraryKind={libraryKind === 'sidecars' ? undefined : libraryKind} onChange={next => {
             setUnchecked(next)
@@ -1501,7 +1503,7 @@ function PreparedOptions({ items: analyzed, selectionRequest, recoveredUnchecked
         </details>
       </div>
       <div className="inspector-footer">
-        {batchQualityCapped && <div className="output-note batch-quality-note" data-warning="true">
+        {sourceQualityCapped && <div className="output-note batch-quality-note" data-warning="true">
           <Icon name="alert" tiny />
           <span role="status">来源筛选最低 {qualityLabel(minimumSourceResolution)}，本次下载最高 {qualityLabel(cap)}。</span>
           <button className="media-link-button" type="button" disabled={enqueueing}

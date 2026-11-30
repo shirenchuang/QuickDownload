@@ -7,7 +7,7 @@ import type { MediaFilters } from './batch-metadata'
 import { compareMedia, knownDuration, mediaSorts } from './batch-order'
 import type { MediaSort } from './batch-order'
 import { LiveBadge } from './MediaDetails'
-import { mediaCountLabels, metadataCounts, metadataMatcher, metadataRuleError, MetadataAccessField, MetadataCountFields, MetadataLicenseField, sourceAvailabilityLabel, VideoOrientationField } from './MediaMetadataFields'
+import { mediaCountLabels, metadataCounts, metadataMatcher, metadataRuleError, MetadataAccessField, MetadataCountFields, MetadataLicenseField, sourceAvailabilityLabel, SourceResolutionField, VideoOrientationField } from './MediaMetadataFields'
 import type { MediaMetadataRules } from './MediaMetadataFields'
 import { RetryTime, useRetryClock } from './RetryTime'
 import { formatDuration, Icon, SourceImage } from './ui'
@@ -47,16 +47,19 @@ function rangeMatch(item: MediaItem, { minDuration, maxDuration, after, before }
   return (duration === null && (minDuration || maxDuration)) || (!date && (after || before)) ? 'unknown' : 'match'
 }
 
-export function BatchSelection({ items, unchecked, sort, mediaFilters, libraryKind, onOpenLibraryTask, onSort, onChange, onMediaFiltersChange, onDetails }: {
+export function BatchSelection({ items, unchecked, sort, mediaFilters, downloadResolutionFloor,
+  libraryKind, onOpenLibraryTask, onSort, onChange, onMediaFiltersChange, onUseResolutionFloor, onDetails }: {
   items: MediaItem[]
   unchecked: ReadonlySet<string>
   sort: MediaSort
   mediaFilters: MediaFilters
+  downloadResolutionFloor?: number
   libraryKind?: LibraryMediaKind
   onOpenLibraryTask?: (id: string) => void
   onSort: (sort: MediaSort) => void
   onChange: (unchecked: ReadonlySet<string>) => void
   onMediaFiltersChange: (filters: MediaFilters) => void
+  onUseResolutionFloor?: (floor: number) => void
   onDetails: (items: MediaItem[]) => Promise<MediaDetailsReport>
 }) {
   const [platform, setPlatform] = useState('')
@@ -268,10 +271,8 @@ export function BatchSelection({ items, unchecked, sort, mediaFilters, libraryKi
     <details className="batch-ranges">
       <summary>筛选画面、字幕和直播{hasMediaFilters && <span>已应用</span>}</summary>
       <div className="batch-range-form batch-media-filters">
-        <label>最低来源分辨率<select aria-describedby={resolutionHint} value={mediaFilters.quality} onChange={event => onMediaFiltersChange({ ...mediaFilters, quality: event.currentTarget.value })}>
-          <option value="">不限</option><option value="480">480p</option><option value="720">720p</option>
-          <option value="1080">1080p</option><option value="1440">1440p</option><option value="2160">4K</option>
-        </select></label>
+        <SourceResolutionField value={mediaFilters.quality ? Number(mediaFilters.quality) : undefined} describedBy={resolutionHint}
+          onChange={floor => onMediaFiltersChange({ ...mediaFilters, quality: floor === undefined ? '' : String(floor) })} />
         <VideoOrientationField value={mediaFilters.orientation} onChange={orientation => onMediaFiltersChange({ ...mediaFilters, orientation })} />
         <label>字幕情况<select value={mediaFilters.captions} onChange={event => onMediaFiltersChange({ ...mediaFilters, captions: event.currentTarget.value })}>
           <option value="">不限</option><option value="any">有字幕</option><option value="manual">有人工字幕</option>
@@ -282,6 +283,10 @@ export function BatchSelection({ items, unchecked, sort, mediaFilters, libraryKi
           <option value="live">直播中或待开播</option><option value="recorded">直播回放</option>
         </select></label>
         <p className="field-hint batch-resolution-hint" id={resolutionHint}>按画面较短的一边筛选。1080×1920 的竖屏视频计为 1080p。</p>
+        {mediaFilters.quality && Number(mediaFilters.quality) === downloadResolutionFloor ?
+          <p className="field-hint" role="status">此分辨率也用于下载筛选。</p> :
+          mediaFilters.quality && onUseResolutionFloor && <button className="secondary-button" type="button"
+            onClick={() => onUseResolutionFloor(Number(mediaFilters.quality))}>用于下载筛选</button>}
         {hasMediaFilters && <button className="secondary-button" type="button" onClick={() => onMediaFiltersChange(emptyMediaFilters)}>清除媒体筛选</button>}
       </div>
     </details>

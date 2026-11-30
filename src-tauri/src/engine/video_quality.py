@@ -27,6 +27,13 @@ class QuickDownloadVideoQualityPP(PostProcessor):
             if valid:
                 track["__quickdownload_short_edge"] = min(valid)
         info.pop("__quickdownload_orientation", None)
+        info.pop("__quickdownload_source_resolution", None)
+        best_confirmed = max(
+            (min(size) for track in [*tracks, info] if (size := dimensions(track))),
+            default=None,
+        )
+        if best_confirmed is not None:
+            info["__quickdownload_source_resolution"] = best_confirmed
         size = dimensions(info) or next(
             (size for track in reversed(tracks) if (size := dimensions(track))), None
         )

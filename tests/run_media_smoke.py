@@ -55,7 +55,10 @@ SMOKE_TESTS = (
     'queue::subscription_check::tests::preview_matches_the_real_subscription_scan_without_advancing_it',
 )
 if os.name != 'nt':
-    SMOKE_TESTS += ('smoke::selected_source_cover_is_previewed_and_downloaded_through_the_queue',)
+    SMOKE_TESTS += (
+        'smoke::selected_source_cover_is_previewed_and_downloaded_through_the_queue',
+        'smoke::subscription_orientation_is_hydrated_previewed_and_applied',
+    )
 
 
 class MediaSmokeHandler(MediaRequestHandler):
