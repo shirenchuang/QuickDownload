@@ -216,6 +216,7 @@ impl Queue {
         let known = item.checked_keys().collect::<HashSet<_>>();
         let connection = self.settings().connection;
         let tools = self.tools.refreshed();
+        let rules = scan_rules(item);
         let mut scan = tools
             .scan_subscription(
                 &item.url,
@@ -225,7 +226,6 @@ impl Queue {
             )
             .await?;
         if should_download(item) || !item.waiting_live.is_empty() {
-            let rules = scan_rules(item);
             let matcher = rules.matcher(today);
             scan.analysis = complete_subscription_items(
                 &tools,
@@ -233,6 +233,7 @@ impl Queue {
                 &known,
                 &connection,
                 site,
+                rules.source_subtitle_filter.as_ref(),
                 |media| {
                     let disposition = item.rules.live_policy.disposition(media, &item.options);
                     (disposition == LiveDisposition::Ready && matcher.needs_metadata(media))
@@ -254,6 +255,7 @@ impl Queue {
             &known,
             &connection,
             site,
+            rules.source_subtitle_filter.as_ref(),
         )
         .await?;
         Ok(scan)
@@ -292,6 +294,9 @@ fn scan_rules(item: &Subscription) -> SubscriptionRules {
     rules.min_source_resolution = rules
         .min_source_resolution
         .max(item.options.selection.min_source_resolution);
+    if rules.source_subtitle_filter.is_none() {
+        rules.source_subtitle_filter = item.options.selection.source_subtitle_filter.clone();
+    }
     rules
 }
 
@@ -420,6 +425,7 @@ pub(super) fn apply_scan(
         let mut download_options = policy.download_options(&item.options, &media);
         download_options.selection.metadata.skip_restricted = filters.metadata.skip_restricted;
         download_options.selection.min_source_resolution = filters.min_source_resolution;
+        download_options.selection.source_subtitle_filter = filters.source_subtitle_filter.clone();
         let recipe = effective_recipe(&download_options, &media)?;
         let index = existing.get_or_insert_with(|| index_task_outputs(tasks));
         let candidates = index.get(&identity).map(Vec::as_slice).unwrap_or_default();

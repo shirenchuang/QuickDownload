@@ -6,6 +6,7 @@ import { PublicationDateFields } from './PublicationDateFields'
 import { isSourceResolutionFloor, metadataCounts, metadataRuleError, MetadataAccessField, MetadataCountFields, MetadataLicenseField, SourceResolutionField, VideoOrientationField } from './MediaMetadataFields'
 import { SubscriptionPreview } from './SubscriptionPreview'
 import { Modal } from './ui'
+import { SourceSubtitleFilterField, sourceSubtitleFilterError } from './source-subtitle-filter'
 
 export const defaultRules: Rules = {
   scanLimit: 100,
@@ -40,7 +41,7 @@ function descriptionRuleError(rules: Rules) {
 
 export function subscriptionRuleError(rules: Rules) {
   if (!isSourceResolutionFloor(rules.minSourceResolution)) return '请选择一种最低来源分辨率。'
-  return metadataRuleError(rules) || descriptionRuleError(rules)
+  return metadataRuleError(rules) || descriptionRuleError(rules) || sourceSubtitleFilterError(rules.sourceSubtitleFilter)
 }
 
 function RulesFields({ rules, onChange, disabled }: { rules: Rules; onChange: (rules: Rules) => void; disabled?: boolean }) {
@@ -81,6 +82,9 @@ function RulesFields({ rules, onChange, disabled }: { rules: Rules; onChange: (r
     <VideoOrientationField value={rules.orientation} onChange={value => set('orientation', value)} />
     <SourceResolutionField value={rules.minSourceResolution} onChange={value => set('minSourceResolution', value)} />
     {rules.minSourceResolution !== undefined && <p className="field-hint">按视频短边核对，无法确认达标时跳过。下载设置也有最低来源分辨率时，采用较高的一项。</p>}
+    <SourceSubtitleFilterField value={rules.sourceSubtitleFilter} defaultLabel="沿用下载设置"
+      onChange={value => set('sourceSubtitleFilter', value)} />
+    {sourceSubtitleFilterError(rules.sourceSubtitleFilter) && <p className="dialog-error" role="alert">{sourceSubtitleFilterError(rules.sourceSubtitleFilter)}</p>}
     <MetadataAccessField checked={rules.skipRestricted} onChange={checked => set('skipRestricted', checked || undefined)} />
     {rules.skipRestricted && <p className="field-hint">使用来源的访问权限标注。未标注的条目会保留。</p>}
     <div className="subscription-fields">

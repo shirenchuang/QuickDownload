@@ -6,6 +6,7 @@ use url::Url;
 
 pub(crate) mod audio_formats;
 pub(crate) mod audio_preference;
+pub(crate) mod source_subtitles;
 pub(crate) mod subtitle_preference;
 pub(crate) mod video_picture;
 
@@ -198,6 +199,8 @@ pub struct MediaItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orientation: Option<video_picture::Orientation>,
     pub subtitles: Vec<Subtitle>,
+    #[serde(skip)]
+    pub(crate) source_subtitle_match: Option<bool>,
     pub is_flat: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replay_chat: Option<bool>,

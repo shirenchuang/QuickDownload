@@ -1,5 +1,6 @@
 use crate::media_metadata::{invalid_keyword, MediaMetadataRules, MetadataMatch};
 use crate::model::video_picture::{validate_resolution_floor, Orientation};
+use crate::model::source_subtitles;
 use crate::model::{web_url, Analysis, DownloadOptions, MediaItem};
 use chrono::{Days, NaiveDate};
 use serde::{Deserialize, Serialize};
@@ -48,6 +49,8 @@ pub struct SubscriptionRules {
     pub orientation: Option<Orientation>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub min_source_resolution: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_subtitle_filter: Option<source_subtitles::Rule>,
     pub published_after: Option<String>,
     pub published_before: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -72,6 +75,7 @@ impl Default for SubscriptionRules {
             max_duration: None,
             orientation: None,
             min_source_resolution: None,
+            source_subtitle_filter: None,
             published_after: None,
             published_before: None,
             recent_days: None,
@@ -116,6 +120,9 @@ impl SubscriptionRules {
         }
         self.metadata.validate()?;
         validate_resolution_floor(self.min_source_resolution)?;
+        if let Some(rule) = &self.source_subtitle_filter {
+            rule.validate()?;
+        }
         crate::publication_dates::validate(
             self.published_after.as_deref(),
             self.published_before.as_deref(),
@@ -307,7 +314,8 @@ impl SubscriptionMatcher<'_> {
 
     pub(crate) fn needs_metadata(&self, media: &MediaItem) -> bool {
         let description = media.source_description.as_deref();
-        if !media.is_flat
+        let needs_subtitles = self.rules.source_subtitle_filter.is_some() && media.source_subtitle_match.is_none();
+        if (!media.is_flat && !needs_subtitles)
             || self.rules.title_issue(&media.title).is_some()
             || self.known_bound_issue(media).is_some()
             || description.is_some_and(|text| self.rules.description_issue(Some(text)).is_some())
@@ -323,9 +331,10 @@ impl SubscriptionMatcher<'_> {
         let assessment = self.rules.metadata.evaluate(media);
         match assessment {
             MetadataMatch::AboveMaximum { .. } | MetadataMatch::LicenseMismatch | MetadataMatch::Restricted(_) => false,
-            MetadataMatch::BelowMinimum { .. } => needs_description || self.resolution_issue(media).is_some(),
+            MetadataMatch::BelowMinimum { .. } => needs_description || self.resolution_issue(media).is_some() || needs_subtitles,
             _ => {
                 needs_description
+                    || needs_subtitles
                     || self.missing_bound(media).is_some()
                     || self.resolution_issue(media).is_some()
                     || matches!(
@@ -352,6 +361,9 @@ impl SubscriptionMatcher<'_> {
         };
         if let Some(issue) = issue.or_else(|| self.resolution_issue(media)) {
             return RuleDecision::Exclude(issue.explanation());
+        }
+        if self.rules.source_subtitle_filter.is_some() && media.source_subtitle_match != Some(true) {
+            return RuleDecision::Exclude(crate::selection::Rejection::SourceSubtitles.message().into());
         }
         match self.rules.metadata.evaluate(media) {
             MetadataMatch::Match => RuleDecision::Accept,

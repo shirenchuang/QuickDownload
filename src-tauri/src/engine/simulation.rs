@@ -491,17 +491,24 @@ impl Tools {
         connection: &Connection,
         deadline: Instant,
     ) -> Result<PlanRow, String> {
-        let available_subtitles = if options.wants_subtitles() {
-            let (tracks, limited) = timeout_at(
+        let subtitle_filter = options.selection.source_subtitle_filter.as_ref();
+        let available_subtitles = if options.wants_subtitles() || subtitle_filter.is_some() {
+            let probe = timeout_at(
                 deadline,
-                self.probe_subtitle_tracks(item, connection, options.transfer.extractor_retry),
+                self.probe_subtitle_tracks(item, connection, options.transfer.extractor_retry, subtitle_filter),
             )
             .await
             .map_err(|_| TIMEOUT)??;
-            if limited {
+            if probe.rate_limited {
                 return Err(throttled_probe_hint(&item.url).into());
             }
-            tracks
+            if !probe.source_matches {
+                return Ok(PlanRow {
+                    filtered: true,
+                    ..PlanRow::warning(item.identity(), crate::selection::Rejection::SourceSubtitles.message())
+                });
+            }
+            if options.wants_subtitles() { probe.tracks } else { Vec::new() }
         } else {
             Vec::new()
         };

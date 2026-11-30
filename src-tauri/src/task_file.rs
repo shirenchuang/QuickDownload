@@ -132,6 +132,7 @@ impl TaskRecipe {
                     formats: Vec::new(),
                 })
                 .collect(),
+            source_subtitle_match: None,
             is_flat: true,
             replay_chat: None,
             douyin_guest_playback,

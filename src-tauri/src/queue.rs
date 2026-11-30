@@ -3069,6 +3069,7 @@ async fn complete_subscription_items(
     known: &HashSet<String>,
     connection: &crate::connection::Connection,
     site: &str,
+    subtitle_filter: Option<&crate::model::source_subtitles::Rule>,
     needs_metadata: impl Fn(&MediaItem) -> bool,
 ) -> Result<Analysis, String> {
     let mut failed = HashSet::new();
@@ -3081,13 +3082,14 @@ async fn complete_subscription_items(
             {
                 let same_site = site_limits::site_for_url(&media.url).as_deref() == Some(site);
                 let (tools, connection, media) = (tools.clone(), connection.clone(), media.clone());
+                let subtitle_filter = subtitle_filter.cloned();
                 jobs.spawn(async move {
                     (
                         index,
                         identity,
                         same_site,
                         tools
-                            .complete_subscription_metadata(media, &connection)
+                            .complete_subscription_metadata(media, &connection, subtitle_filter.as_ref())
                             .await,
                     )
                 });
@@ -3125,6 +3127,7 @@ async fn refresh_waiting_live(
     known: &HashSet<String>,
     connection: &crate::connection::Connection,
     site: &str,
+    subtitle_filter: Option<&crate::model::source_subtitles::Rule>,
 ) -> Result<(), String> {
     let positions: HashMap<_, _> = scan
         .analysis
@@ -3160,6 +3163,7 @@ async fn refresh_waiting_live(
         known,
         connection,
         site,
+        subtitle_filter,
         |_| true,
     )
     .await?;
@@ -3782,7 +3786,7 @@ fn effective_recipe(options: &DownloadOptions, item: &MediaItem) -> Result<Value
     let mut advanced = options.advanced.clone();
     advanced.media_tags = advanced.resolved_media_tags(item);
     advanced.write_description |= options.wants_description();
-    Ok(json!({
+    let mut recipe = json!({
         "mode": options.mode,
         "video": video,
         "audio": audio,
@@ -3805,7 +3809,11 @@ fn effective_recipe(options: &DownloadOptions, item: &MediaItem) -> Result<Value
         "audioPreference": options.active_audio_preference().map(AudioPreference::normalized),
         "videoCodecPreference": options.active_video_codec_preference(),
         "videoPicturePreference": options.active_video_picture_preference(),
-    }))
+    });
+    if let Some(filter) = &options.selection.source_subtitle_filter {
+        recipe["sourceSubtitleFilter"] = json!(filter.normalized());
+    }
+    Ok(recipe)
 }
 
 fn prevents_duplicate(task: &Task, item: &MediaItem) -> bool {
@@ -4284,6 +4292,7 @@ mod tests {
             source_resolution: None,
             orientation: None,
             subtitles: Vec::new(),
+            source_subtitle_match: None,
             is_flat: true,
             replay_chat: None,
             douyin_guest_playback: false,

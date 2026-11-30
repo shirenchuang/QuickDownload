@@ -5,6 +5,7 @@ use crate::{
     },
     model::{
         valid_iso_date,
+        source_subtitles,
         video_picture::{validate_resolution_floor, Orientation},
         MediaItem,
     },
@@ -51,6 +52,8 @@ pub struct SelectionRules {
     pub orientation: Option<Orientation>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub min_source_resolution: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_subtitle_filter: Option<source_subtitles::Rule>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub allow_unknown_orientation: bool,
     #[serde(skip_serializing_if = "MissingMetadata::is_allow")]
@@ -107,6 +110,7 @@ pub enum Rejection {
     SourceResolution,
     SourceResolutionAndRules,
     SubtitleLanguage,
+    SourceSubtitles,
 }
 
 impl Rejection {
@@ -126,6 +130,7 @@ impl Rejection {
             Self::SourceResolution => "来源视频未达到最低分辨率，或无法确认尺寸。",
             Self::SourceResolutionAndRules => "作品未通过最低来源分辨率或其他下载筛选条件。",
             Self::SubtitleLanguage => "来源没有符合字幕语种优先级的可用字幕。",
+            Self::SourceSubtitles => "来源字幕未通过下载筛选。",
         }
     }
 }
@@ -139,6 +144,7 @@ impl SelectionRules {
             && !self.has_content_filters()
             && self.orientation.is_none()
             && self.min_source_resolution.is_none()
+            && self.source_subtitle_filter.is_none()
             && self.filters.is_empty()
     }
 
@@ -191,6 +197,9 @@ impl SelectionRules {
         }
         validate_range("时长", self.min_duration_seconds, self.max_duration_seconds)?;
         validate_resolution_floor(self.min_source_resolution)?;
+        if let Some(rule) = &self.source_subtitle_filter {
+            rule.validate()?;
+        }
         self.metadata.validate()?;
         if self.filters.len() > MAX_FILTERS
             || self.filters.iter().any(|filter| {
