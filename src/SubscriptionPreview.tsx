@@ -4,7 +4,7 @@ import type { SubscriptionPreview as Preview, SubscriptionPreviewAction, Subscri
 import { mediaCountLabels } from './MediaMetadataFields'
 import { RetryTime, useRetryClock } from './RetryTime'
 import { TaskPages } from './TaskPages'
-import { formatDuration, Icon, Modal } from './ui'
+import { formatDuration, Icon, Modal, qualityLabel } from './ui'
 import { orientationLabels } from './video-orientation'
 import './batch-media.css'
 
@@ -57,7 +57,8 @@ export function SubscriptionDecisions({ rows, recorded, disabled }: {
       empty="这次扫描没有返回可列出的条目。" renderTask={({ item, index }) => <div key={index} className="subscription-preview-row">
         <div><strong>{item.title}</strong>
           <p>{[item.author, item.duration === null ? null : formatDuration(item.duration), item.publishedOn,
-            item.orientation && orientationLabels[item.orientation], ...mediaCountLabels(item)].filter(Boolean).join(' · ')}</p>
+            item.orientation && orientationLabels[item.orientation],
+            item.sourceShortEdge && `来源 ${qualityLabel(item.sourceShortEdge)}`, ...mediaCountLabels(item)].filter(Boolean).join(' · ')}</p>
           {item.reason && <p className="subscription-row-reason">{item.reason}</p>}
         </div>
         <span className="task-badge" data-color={item.action === 'download' ? 'green' : item.action.startsWith('wait') ? 'amber' : 'neutral'}>{labels[item.action]}</span>

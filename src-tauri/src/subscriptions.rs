@@ -1,5 +1,5 @@
 use crate::media_metadata::{invalid_keyword, MediaMetadataRules, MetadataMatch};
-use crate::model::video_picture::Orientation;
+use crate::model::video_picture::{validate_resolution_floor, Orientation};
 use crate::model::{web_url, Analysis, DownloadOptions, MediaItem};
 use chrono::{Days, NaiveDate};
 use serde::{Deserialize, Serialize};
@@ -46,6 +46,8 @@ pub struct SubscriptionRules {
     pub max_duration: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub orientation: Option<Orientation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_source_resolution: Option<u16>,
     pub published_after: Option<String>,
     pub published_before: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -69,6 +71,7 @@ impl Default for SubscriptionRules {
             min_duration: None,
             max_duration: None,
             orientation: None,
+            min_source_resolution: None,
             published_after: None,
             published_before: None,
             recent_days: None,
@@ -112,6 +115,7 @@ impl SubscriptionRules {
             return Err("请输入有效的时长范围".into());
         }
         self.metadata.validate()?;
+        validate_resolution_floor(self.min_source_resolution)?;
         crate::publication_dates::validate(
             self.published_after.as_deref(),
             self.published_before.as_deref(),
@@ -201,6 +205,8 @@ enum RuleIssue<'a> {
     UnknownDuration,
     UnknownDate,
     UnknownOrientation,
+    ResolutionBelow(u16),
+    UnknownResolution,
 }
 
 impl RuleIssue<'_> {
@@ -222,6 +228,8 @@ impl RuleIssue<'_> {
             Self::UnknownDuration => "来源未提供筛选所需的时长".into(),
             Self::UnknownDate => "来源未提供筛选所需的发布日期".into(),
             Self::UnknownOrientation => "来源未提供筛选所需的画面方向".into(),
+            Self::ResolutionBelow(limit) => format!("已确认的来源视频短边小于 {limit} 像素"),
+            Self::UnknownResolution => "无法确认来源视频的分辨率".into(),
         }
     }
 }
@@ -233,6 +241,15 @@ pub(crate) enum RuleDecision {
 }
 
 impl SubscriptionMatcher<'_> {
+    fn resolution_issue(&self, media: &MediaItem) -> Option<RuleIssue<'static>> {
+        let limit = self.rules.min_source_resolution?;
+        match media.source_short_edge() {
+            Some(edge) if edge >= u32::from(limit) => None,
+            Some(_) => Some(RuleIssue::ResolutionBelow(limit)),
+            None => Some(RuleIssue::UnknownResolution),
+        }
+    }
+
     fn known_bound_issue(&self, media: &MediaItem) -> Option<RuleIssue<'_>> {
         let (duration, date) = (media.duration, media.published_on.as_deref());
         if let Some(limit) = self
@@ -306,10 +323,11 @@ impl SubscriptionMatcher<'_> {
         let assessment = self.rules.metadata.evaluate(media);
         match assessment {
             MetadataMatch::AboveMaximum { .. } | MetadataMatch::LicenseMismatch | MetadataMatch::Restricted(_) => false,
-            MetadataMatch::BelowMinimum { .. } => needs_description,
+            MetadataMatch::BelowMinimum { .. } => needs_description || self.resolution_issue(media).is_some(),
             _ => {
                 needs_description
                     || self.missing_bound(media).is_some()
+                    || self.resolution_issue(media).is_some()
                     || matches!(
                         assessment,
                         MetadataMatch::UnknownCount(_) | MetadataMatch::UnknownLicense
@@ -332,7 +350,7 @@ impl SubscriptionMatcher<'_> {
         } else {
             issue.or_else(|| self.missing_bound(media))
         };
-        if let Some(issue) = issue {
+        if let Some(issue) = issue.or_else(|| self.resolution_issue(media)) {
             return RuleDecision::Exclude(issue.explanation());
         }
         match self.rules.metadata.evaluate(media) {

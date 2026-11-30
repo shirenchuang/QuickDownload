@@ -7,6 +7,13 @@ pub(crate) const COMBINED_UNAVAILABLE: &str =
     "未找到同时符合画面规格及所选编码或语言要求的可用格式";
 pub(crate) const QUALITY_CAP_UNAVAILABLE: &str = "未找到符合画质上限的可用格式";
 
+pub(crate) fn validate_resolution_floor(value: Option<u16>) -> Result<(), String> {
+    if value.is_some_and(|edge| ![360, 480, 720, 1080, 1440, 2160, 4320].contains(&edge)) {
+        return Err("请选择一种最低来源分辨率。".into());
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SourceResolution {

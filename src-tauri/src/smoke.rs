@@ -3367,6 +3367,45 @@ exec {} "${{args[@]}}"
             serde_json::to_value(queue.subscription_run_rows(&id, run_id).unwrap()).unwrap();
         assert_eq!(&decisions, &strict["rows"]);
         assert!(queue.output_path(&finished[0].id).unwrap().is_file());
+
+        let floor_database = root.join("resolution.sqlite3");
+        let floor_queue = Queue::open(&floor_database, queue.settings(), queue.tools.clone()).unwrap();
+        let mut floor_input = input(true);
+        floor_input.rules.orientation = None;
+        floor_input.rules.min_source_resolution = Some(480);
+        floor_input.options.selection.min_source_resolution = Some(720);
+        floor_input.options.quality = None;
+        let floor_preview = serde_json::to_value(
+            floor_queue
+                .preview_subscription(SubscriptionPreviewRequest::Draft {
+                    input: Box::new(floor_input.clone()),
+                })
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let rows = floor_preview["rows"].as_array().unwrap();
+        assert_eq!(rows[0]["reason"], "已确认的来源视频短边小于 720 像素");
+        assert_eq!(rows[1]["action"], "download");
+        assert_eq!(rows[1]["sourceShortEdge"], 720);
+        assert_eq!(rows[2]["action"], "download");
+        assert_eq!(rows[3]["reason"], "无法确认来源视频的分辨率");
+        assert_eq!(rows[4]["action"], "skipRules");
+        assert!(floor_queue.snapshot().tasks.is_empty());
+        let id = floor_queue.add_subscription(floor_input).unwrap();
+        floor_queue.check_subscription(id).await.unwrap();
+        let finished = wait_for_finished(&floor_queue).await;
+        assert_eq!(finished.len(), 2, "{floor_preview}");
+        for task in finished {
+            assert_eq!(task.status, Status::Done, "{:?}", task.error);
+            assert_eq!(task.options.selection.min_source_resolution, Some(720));
+        }
+        drop(floor_queue);
+        let reopened = Queue::open(&floor_database, queue.settings(), queue.tools.clone()).unwrap();
+        assert_eq!(reopened.subscriptions()[0].rules.min_source_resolution, Some(480));
+        assert!(reopened.snapshot().tasks.iter().all(|task| {
+            task.options.selection.min_source_resolution == Some(720)
+        }));
     });
 }
 
@@ -6083,13 +6122,14 @@ fn filters_source_orientation_consistently_in_preview_and_queue() {
             "geometry-square.mpd",
             "fixture.mp4",
             "geometry-audio.m4a",
+            "geometry-choices.mpd",
         ];
         let links = sources
             .iter()
             .map(|source| format!("{base}/{source}"))
             .collect();
         let analysis = tools.analyze(links, &settings.connection).await.unwrap();
-        let [landscape, portrait, square, unknown, audio] = analysis.items.as_slice() else {
+        let [landscape, portrait, square, unknown, audio, mixed] = analysis.items.as_slice() else {
             panic!("{:?}", analysis.warnings);
         };
         assert_eq!(landscape.video_orientation(), Some(Orientation::Landscape));
@@ -6116,6 +6156,12 @@ fn filters_source_orientation_consistently_in_preview_and_queue() {
         square_only.selection.title_contains = Some("geometry".into());
         square_only.selection.filters =
             vec!["!is_live".into(), "title='An alternate title'".into()];
+        let mut resolution_floor = options(Mode::Video);
+        resolution_floor.selection.min_source_resolution = Some(1080);
+        resolution_floor.quality = None;
+        let mut capped_output = resolution_floor.clone();
+        capped_output.quality = Some(720);
+        capped_output.quality_basis = QualityBasis::ShortEdge;
         let scenarios = [
             (
                 strict,
@@ -6138,6 +6184,18 @@ fn filters_source_orientation_consistently_in_preview_and_queue() {
                 vec![(square, true), (portrait, false)],
                 Rejection::OrientationAndRules,
             ),
+            (
+                resolution_floor,
+                vec![
+                    (landscape, false),
+                    (portrait, true),
+                    (square, false),
+                    (unknown, false),
+                    (audio, false),
+                ],
+                Rejection::SourceResolution,
+            ),
+            (capped_output, vec![(mixed, true)], Rejection::SourceResolution),
         ];
         let mut outcomes = Vec::new();
         for (recipe, expected, rejection) in scenarios {
@@ -6158,6 +6216,9 @@ fn filters_source_orientation_consistently_in_preview_and_queue() {
                 assert_eq!(row["key"], item.identity(), "{row}");
                 if passes {
                     assert_eq!(row["files"].as_array().unwrap().len(), 1, "{row}");
+                    if item.url == mixed.url {
+                        assert!(row["formatIds"].as_array().unwrap().contains(&serde_json::json!("geometry-wide")), "{row}");
+                    }
                 } else {
                     assert_eq!(row["filtered"], true, "{row}");
                     assert_eq!(row["warning"], rejection.message(), "{row}");

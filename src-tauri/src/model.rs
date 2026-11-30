@@ -231,6 +231,25 @@ impl MediaItem {
                 .all(|format| format.video_codec.as_deref() == Some("none"))
     }
 
+    pub(crate) fn source_short_edge(&self) -> Option<u32> {
+        self.source_resolution
+            .and_then(|source| source.dimensions)
+            .map(|[width, height]| width.min(height))
+            .filter(|&edge| edge > 0)
+            .or_else(|| {
+                self.formats
+                    .iter()
+                    .filter(|format| {
+                        format.video_codec.as_deref() != Some("none")
+                            && format.extension != "mhtml"
+                            && format.protocol.as_deref() != Some("mhtml")
+                    })
+                    .filter_map(|format| Some(format.width?.min(format.height?)))
+                    .filter(|&edge| edge > 0)
+                    .max()
+            })
+    }
+
     pub fn identity(&self) -> String {
         self.playlist_index.map_or_else(
             || self.url.clone(),

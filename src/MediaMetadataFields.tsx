@@ -1,5 +1,5 @@
 import type { MediaAvailability, MediaItem, VideoOrientation } from './api'
-import { formatViewCount } from './ui'
+import { formatViewCount, qualityLabel } from './ui'
 import { orientationLabels } from './video-orientation'
 
 export type MediaMetadataRules = {
@@ -135,6 +135,28 @@ export function VideoOrientationField({ value, onChange }: {
     <select value={value ?? ''} onChange={event => onChange((event.currentTarget.value || undefined) as VideoOrientation | undefined)}>
       <option value="">不限</option>
       {Object.entries(orientationLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+    </select>
+  </label>
+}
+
+const sourceResolutionFloors = [360, 480, 720, 1080, 1440, 2160, 4320]
+
+export function isSourceResolutionFloor(value: unknown) {
+  return value === undefined || (typeof value === 'number' && sourceResolutionFloors.includes(value))
+}
+
+export function SourceResolutionField({ value, onChange, describedBy }: {
+  value?: number
+  onChange: (value?: number) => void
+  describedBy?: string
+}) {
+  return <label>最低来源分辨率
+    <select aria-describedby={describedBy} value={value ?? ''} onChange={event => {
+      const selected = event.currentTarget.value
+      onChange(selected ? Number(selected) : undefined)
+    }}>
+      <option value="">不限</option>
+      {sourceResolutionFloors.map(edge => <option key={edge} value={edge}>{qualityLabel(edge)}</option>)}
     </select>
   </label>
 }

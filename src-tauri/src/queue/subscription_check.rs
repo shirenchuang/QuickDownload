@@ -61,6 +61,8 @@ pub(crate) struct DecisionRow {
     comment_count: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     orientation: Option<crate::model::video_picture::Orientation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source_short_edge: Option<u32>,
     action: Action,
     #[serde(skip_serializing_if = "Option::is_none")]
     reason: Option<String>,
@@ -77,6 +79,7 @@ impl DecisionRow {
             like_count: media.like_count,
             comment_count: media.comment_count,
             orientation: media.video_orientation(),
+            source_short_edge: media.source_short_edge(),
             action,
             reason: None,
         }
@@ -286,6 +289,9 @@ pub(super) fn validate_scan(
 fn scan_rules(item: &Subscription) -> SubscriptionRules {
     let mut rules = item.rules.clone();
     rules.metadata.skip_restricted |= item.options.selection.metadata.skip_restricted;
+    rules.min_source_resolution = rules
+        .min_source_resolution
+        .max(item.options.selection.min_source_resolution);
     rules
 }
 
@@ -413,6 +419,7 @@ pub(super) fn apply_scan(
             .unwrap_or_else(|| task_destination(&media, settings));
         let mut download_options = policy.download_options(&item.options, &media);
         download_options.selection.metadata.skip_restricted = filters.metadata.skip_restricted;
+        download_options.selection.min_source_resolution = filters.min_source_resolution;
         let recipe = effective_recipe(&download_options, &media)?;
         let index = existing.get_or_insert_with(|| index_task_outputs(tasks));
         let candidates = index.get(&identity).map(Vec::as_slice).unwrap_or_default();

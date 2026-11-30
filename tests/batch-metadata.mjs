@@ -13,6 +13,17 @@ const { otherDownloads, indexCompletedDownloads } = await server.ssrLoadModule('
 const { matchRecordedSourceTracks } = await server.ssrLoadModule('/src/MediaDetails.tsx')
 const { nextLinkRetryAt, scheduleWebsiteLinkRetries } = await server.ssrLoadModule('/src/link-analysis.ts')
 const { accountLists, accountListItemKeys, isAccountList, isBilibiliFavoriteList } = await server.ssrLoadModule('/src/account-lists.ts')
+const { describeSelectionRules, isValidSelectionRules, normalizedSelectionRules } = await server.ssrLoadModule('/src/SelectionRules.tsx')
+
+test('download presets keep a source resolution floor separate from format limits', () => {
+  const rules = { minSourceResolution: 1080 }
+  assert.equal(isValidSelectionRules(rules), true)
+  assert.deepEqual(JSON.parse(JSON.stringify(normalizedSelectionRules(rules))), rules)
+  assert.deepEqual(describeSelectionRules(rules), ['最低来源分辨率 1080p'])
+  assert.equal(isValidSelectionRules({ minSourceResolution: '1080' }), false)
+  assert.equal(isValidSelectionRules({ minSourceResolution: 0 }), false)
+  assert.equal(normalizedSelectionRules({}), undefined)
+})
 
 test('Bilibili favorite folders require a concrete folder and preserve individual video links', () => {
   const folders = [
