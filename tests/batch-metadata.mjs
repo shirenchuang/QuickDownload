@@ -15,6 +15,51 @@ const { nextLinkRetryAt, scheduleWebsiteLinkRetries } = await server.ssrLoadModu
 const { accountLists, accountListItemKeys, isAccountList, isBilibiliFavoriteList } = await server.ssrLoadModule('/src/account-lists.ts')
 const { describeSelectionRules, isValidSelectionRules, normalizedSelectionRules } = await server.ssrLoadModule('/src/SelectionRules.tsx')
 const { planOutcome, planReviewAction, planReviewStatus } = await server.ssrLoadModule('/src/plan-results.ts')
+const { websitePresetKey, presetForNewLinks, recommendedPreset, readWebsitePresets, storeWebsitePresets } = await server.ssrLoadModule('/src/website-presets.ts')
+
+test('website presets follow share links and homogeneous batches and fall back for mixed sources', () => {
+  const global = { id: 'mp4-720' }
+  const editing = { id: 'editing-mp4' }
+  const audio = { id: 'mp3-192' }
+  const presets = [global, editing, audio]
+  const rules = new Map([['bilibili.com', editing.id], ['soundcloud.com', audio.id], ['youtube.com', recommendedPreset], ['vimeo.com', 'deleted']])
+  const pick = (...urls) => presetForNewLinks(urls, rules, presets, global.id)
+  assert.deepEqual(pick('https://b23.tv/one', 'https://space.bilibili.com/2/video', 'https://www.bilibili.com/video/BV3'), { preset: editing, website: 'bilibili.com' })
+  assert.deepEqual(pick('https://on.soundcloud.com/example'), { preset: audio, website: 'soundcloud.com' })
+  assert.deepEqual(pick('https://youtu.be/example'), { website: 'youtube.com' })
+  assert.deepEqual(pick('https://vimeo.com/123'), { preset: global })
+  assert.deepEqual(pick('https://b23.tv/one', 'https://soundcloud.com/a/b'), { preset: global })
+  assert.deepEqual(pick('https://bilibili.com.example.net/video/BV3'), { preset: global })
+  assert.deepEqual(pick('https://www.bilibili.com:8443/video/BV3'), { preset: global })
+  assert.deepEqual(pick(), { preset: global })
+  assert.equal(websitePresetKey('WWW.Example.COM./collection', true), 'example.com')
+  assert.equal(websitePresetKey('https://media.example.org:8443/collection', true), 'media.example.org:8443')
+  assert.equal(websitePresetKey('https://user@example.org/movie', true), undefined)
+  assert.equal(websitePresetKey('file:///Users/me/movie', true), undefined)
+})
+
+test('website presets persist locally and ignore malformed definitions', () => {
+  const storage = new Map()
+  globalThis.window = { localStorage: {
+    getItem: key => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, value),
+    removeItem: key => storage.delete(key),
+  } }
+  try {
+    const rules = new Map([['bilibili.com', 'mp4-1080'], ['media.example.org:8443', recommendedPreset]])
+    storeWebsitePresets(rules)
+    assert.deepEqual(readWebsitePresets(), rules)
+    const [key] = storage.keys()
+    storage.set(key, JSON.stringify({ 'youtube.com': 'mp4-1080', 'https://youtube.com': 'mp3-192', 'bilibili.com': false }))
+    assert.deepEqual(readWebsitePresets(), new Map([['youtube.com', 'mp4-1080']]))
+    storage.set(key, '[')
+    assert.equal(readWebsitePresets().size, 0)
+    storeWebsitePresets(new Map())
+    assert.equal(storage.size, 0)
+  } finally {
+    delete globalThis.window
+  }
+})
 
 test('download plan outcomes distinguish enqueued items from expected handling', () => {
   const normal = { key: 'new', duplicate: false, archived: false }

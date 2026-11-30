@@ -41,6 +41,7 @@ import { belongsToSubscription, canMoveTask, canRestartTask } from './task-origi
 import type { SubscriptionTaskView } from './task-origin'
 import { defaultOptions, readAvailablePresets, readDefaultPresetId, storeDefaultPresetId } from './Presets'
 import type { DownloadPreset } from './Presets'
+import { presetForNewLinks, readWebsitePresets, recommendedPreset, storeWebsitePresets, websitePresetLabels } from './website-presets'
 import type { CaptionVersionsView, TranscriptionSettingsValue } from './transcription'
 import { ActionMenu, formatSpeed, Icon, Modal } from './ui'
 
@@ -134,6 +135,8 @@ export function App() {
   const [availablePresets, setAvailablePresets] = useState(readAvailablePresets)
   const [defaultPresetId, setDefaultPresetId] = useState(readDefaultPresetId)
   const defaultPreset = availablePresets.find(preset => preset.id === defaultPresetId)
+  const [websitePresets, setWebsitePresets] = useState(readWebsitePresets)
+  const chooseStartingPreset = (urls: string[]) => presetForNewLinks(urls, websitePresets, availablePresets, defaultPresetId)
   const [initialPreset, setInitialPreset] = useState<DownloadPreset>()
   const [quickRequested, setQuickRequested] = useState(false)
   const [selectionRequest, setSelectionRequest] = useState<ReadonlySet<string>>()
@@ -326,7 +329,10 @@ export function App() {
 
   const hasPreparedItems = items.length > 0
   const showDownloadOptions = view === 'queue' && hasPreparedItems && !optionsCollapsed && !recoveryTask
-  const hasSingleLink = desktop && linksInText(link).length === 1
+  const intakeLinks = linksInText(link)
+  const hasSingleLink = desktop && intakeLinks.length === 1
+  const inputPreset = chooseStartingPreset(hasSingleLink ? intakeLinks : [])
+  const inputWebsite = inputPreset.website && (websitePresetLabels.get(inputPreset.website) ?? inputPreset.website)
   const parsingCount = retryingLinks.length || analysisInputs.length
   const intakeUrl = safeWebUrl(analysisInputs.length === 1 ? analysisInputs[0] : null)
   const intakeHost = intakeUrl ? new URL(intakeUrl).host.replace(/^www\./i, '') : undefined
@@ -447,7 +453,8 @@ export function App() {
     setAnalysisInputs(draft.urls)
     setFailures(draft.failures)
     setWarnings(draft.warnings)
-    setInitialPreset(draft.editor ? undefined : defaultPreset)
+    const urls = draft.urls.length ? draft.urls : draft.items.map(item => item.url)
+    setInitialPreset(draft.editor ? undefined : chooseStartingPreset(urls).preset)
     setQuickRequested(false)
     setOptionsCollapsed(false)
     setRestoredDraft(draft.editor)
@@ -561,7 +568,8 @@ export function App() {
   async function analyze(urls: string[], quick = false, inbox: ExternalLink[] = []) {
     cancelScheduledRetries()
     const revision = ++analysisRevision.current
-    setInitialPreset(defaultPreset)
+    const { preset } = chooseStartingPreset(urls)
+    setInitialPreset(preset)
     setRestoredDraft(undefined)
     setQuickRequested(false)
     setOptionsCollapsed(false)
@@ -597,7 +605,7 @@ export function App() {
       if (quick && result.items.length) {
         const [item] = result.items
         const needsReview = result.items.length !== 1 || Boolean(accountItems.size || result.playlists?.length || result.failures?.length) ||
-          Boolean(defaultPreset?.options.recordLive && defaultPreset.options.liveLimitSeconds) ||
+          Boolean(preset?.options.recordLive && preset.options.liveLimitSeconds) ||
           result.warnings.length > 0 || item.isFlat || ['is_live', 'is_upcoming', 'post_live'].includes(item.liveStatus ?? '')
         if (needsReview) notify('请在下载选项中确认要保存的内容。')
         else setQuickRequested(true)
@@ -909,10 +917,10 @@ export function App() {
     }
   }
 
-  function prepareSearchResults(results: MediaItem[], searchWarnings: string[]) {
+  function prepareSearchResults(results: MediaItem[], searchWarnings: string[], urls = results.map(item => item.url)) {
     cancelScheduledRetries()
     analysisRevision.current++
-    setInitialPreset(defaultPreset)
+    setInitialPreset(chooseStartingPreset(urls).preset)
     setRestoredDraft(undefined)
     setQuickRequested(false)
     setOptionsCollapsed(false)
@@ -953,7 +961,7 @@ export function App() {
     if (unchecked.size) warnings.push(`${unchecked.size} 项需核对作品身份，已取消勾选。`)
     retainedBatchDraft.current = remaining
     setBatchDraft(null)
-    prepareSearchResults([...byIdentity.values()], warnings)
+    prepareSearchResults([...byIdentity.values()], warnings, [run.playlist.url])
     setLink(run.playlist.url)
     setAnalysisInputs([run.playlist.url])
     setPlaylists([{ sourceUrl: run.playlist.url, title: run.playlist.title,
@@ -1285,6 +1293,29 @@ export function App() {
     const next = readAvailablePresets()
     setAvailablePresets(next)
     if (defaultPresetId && !next.some(preset => preset.id === defaultPresetId)) changeDefaultPreset('')
+    const ids = new Set(next.map(preset => preset.id))
+    const remaining = new Map([...websitePresets].filter(([, id]) => id === recommendedPreset || ids.has(id)))
+    if (remaining.size === websitePresets.size) return
+    setWebsitePresets(remaining)
+    try {
+      storeWebsitePresets(remaining)
+    } catch {
+      notify('无法清理已删除方案的网站设置。', true)
+    }
+  }
+
+  function changeWebsitePreset(site: string, id: string) {
+    const next = new Map(websitePresets)
+    if (id) next.set(site, id)
+    else next.delete(site)
+    try {
+      storeWebsitePresets(next)
+      setWebsitePresets(next)
+      const label = websitePresetLabels.get(site) ?? site
+      notify(id ? `已设置 ${label} 的下载方案` : `${label} 将沿用全局下载方案`)
+    } catch {
+      notify('无法保存网站下载方案。', true)
+    }
   }
 
   async function openSourcePage(url: string) {
@@ -1669,7 +1700,7 @@ export function App() {
                 <div className="intake-actions">
                   {hasSingleLink && <button className="batch-link" type="button"
                     disabled={!snapshot || analyzing || enqueueing}
-                    title={defaultPreset ? '使用「' + defaultPreset.name + '」下载' : '使用推荐设置下载视频或音频，分轨时自动合并'}
+                    title={inputPreset.preset ? '使用「' + inputPreset.preset.name + '」下载' : '使用推荐设置下载视频或音频，分轨时自动合并'}
                     onClick={() => processLink(true)}><Icon name="tray" />快速下载</button>}
                   <button className="batch-link" type="button" disabled={!desktop || analyzing || enqueueing} title={shortcut + 'Shift+L'} aria-keyshortcuts="Meta+Shift+L Control+Shift+L" onClick={() => openBatch()}><Icon name="batch" />批量添加</button>
                   <button className="batch-link" type="button" disabled={!desktop || analyzing || enqueueing}
@@ -1683,7 +1714,9 @@ export function App() {
                     setExtractorCatalog({ url: urls.length === 1 ? urls[0] : undefined })
                   }}><Icon name="link" />网站支持</button>
                 </div>
-                {defaultPreset && <p className="intake-default-preset">默认下载方案 <strong>{defaultPreset.name}</strong></p>}
+                {(inputWebsite || inputPreset.preset) && <p className="intake-default-preset">
+                  {inputWebsite ? `${inputWebsite} 默认方案` : '默认下载方案'} <strong>{inputPreset.preset?.name ?? '推荐设置'}</strong>
+                </p>}
               </div>
               {linkError && <p className="link-error" role="alert">{linkError}</p>}
               {warnings.length > 0 && <ul className="analysis-warnings" aria-label="解析提示">{warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>}
@@ -1776,6 +1809,7 @@ export function App() {
               taskNotifications={Boolean(snapshot.taskNotifications)}
               onTaskNotifications={async enabled => { await api.setTaskNotifications(enabled); await refresh() }}
               presets={availablePresets} defaultPresetId={defaultPreset?.id ?? ''} onDefaultPreset={changeDefaultPreset}
+              websitePresets={websitePresets} onWebsitePreset={changeWebsitePreset}
               returnToQueue={returnToQueueAfterSettings} initialLoginSite={loginSite} initialWeChatLink={wechatSetup?.url} onCheckTools={() => void checkTools()}
               onOpenFolder={() => void openLocation()} onSave={saveSettings} onTranscriptionInstalled={transcriptionInstalled}
               onOpenExtractorCatalog={() => setExtractorCatalog({})}

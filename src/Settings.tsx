@@ -15,6 +15,8 @@ import { ArchiveSettings } from './ArchiveSettings'
 import { Aria2Install } from './Aria2Install'
 import type { Aria2InstallState } from './Aria2Install'
 import type { DownloadPreset } from './Presets'
+import { WebsiteDownloadPresets } from './WebsiteDownloadPresets'
+import type { WebsitePresets } from './website-presets'
 import './settings.css'
 import { FolderOrganization } from './FolderOrganization'
 
@@ -34,6 +36,8 @@ type Props = {
   presets: DownloadPreset[]
   defaultPresetId: string
   onDefaultPreset: (id: string) => void
+  websitePresets: WebsitePresets
+  onWebsitePreset: (site: string, id: string) => void
   onCheckTools: () => void
   onOpenFolder: () => void
   onOpenExtractorCatalog: () => void
@@ -47,7 +51,10 @@ const aria2Sources = { bundled: '随应用提供', downloaded: '已下载安装'
 const extensionBrowserNames: Record<ExtensionBrowser, string> = { chrome: 'Chrome', edge: 'Edge', chromium: 'Chromium' }
 const extensionAddresses: Record<ExtensionBrowser, string> = { chrome: 'chrome://extensions', edge: 'edge://extensions', chromium: 'chrome://extensions' }
 
-export function Settings({ initial, tools, toolsError, checkingTools, showInstallerRecovery, aria2InstallState, taskNotifications, onTaskNotifications, returnToQueue, initialLoginSite, initialWeChatLink, extensionCreatorUrl, presets, defaultPresetId, onDefaultPreset, onCheckTools, onOpenFolder, onOpenExtractorCatalog, onSave, onTranscriptionInstalled, onOpenTranscription }: Props) {
+export function Settings({ initial, tools, toolsError, checkingTools, showInstallerRecovery, aria2InstallState,
+  taskNotifications, onTaskNotifications, returnToQueue, initialLoginSite, initialWeChatLink, extensionCreatorUrl,
+  presets, defaultPresetId, onDefaultPreset, websitePresets, onWebsitePreset, onCheckTools, onOpenFolder,
+  onOpenExtractorCatalog, onSave, onTranscriptionInstalled, onOpenTranscription }: Props) {
   const [destination, setDestination] = useState(initial.destination)
   const [concurrency, setConcurrency] = useState(initial.concurrency)
   const [connection, setConnection] = useState(initial.connection ?? defaultConnection)
@@ -244,8 +251,10 @@ export function Settings({ initial, tools, toolsError, checkingTools, showInstal
           <option value="">使用初始选项</option>
           {presets.map(preset => <option key={preset.id} value={preset.id}>{preset.name}</option>)}
         </select>
-        <p className="field-hint">解析新链接时自动应用。选定预设后，可在添加链接处快速下载单条点播媒体。</p>
+        <p className="field-hint">解析新链接或快速下载时自动应用。</p>
       </div>
+      <WebsiteDownloadPresets presets={presets} defaultPresetId={defaultPresetId} rules={websitePresets}
+        onChange={onWebsitePreset} disabled={saving} />
       <ConnectionSettings value={connection} onChange={setConnection} disabled={saving} initialLoginSite={initialLoginSite} initialWeChatLink={initialWeChatLink} />
       {error && <p className="dialog-error" role="alert">{error}</p>}
       <div className="settings-actions">
