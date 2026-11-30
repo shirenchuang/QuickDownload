@@ -23,6 +23,7 @@
   border-top: 1px solid var(--line);
 }
 .download-plan-footer .dialog-actions { margin: 0; }
+.download-plan-summary { margin: 0 0 7px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .download-plan-footer .dialog-error { margin: 0 0 7px; overflow-wrap: anywhere; }
 .download-plan-meta {
   display: flex;
@@ -59,6 +60,7 @@
   margin: 9px 0;
 }
 .download-plan-find .task-search { flex: 1 1 180px; min-width: 0; }
+.download-plan-outcome-filter { max-width: 100%; min-height: 32px; border: 1px solid var(--line); border-radius: 7px; padding: 3px 6px; background: var(--white); font-size: 12px; }
 .download-plan-find > span { color: var(--muted); font-size: 12px; }
 .download-plan-find [aria-pressed="true"] { background: var(--mint); color: var(--accent); }
 .download-plan-items {

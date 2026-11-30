@@ -34,6 +34,7 @@ import { taskDownloadSpec } from './task-download-summary'
 import { indexCompletedDownloads } from './task-origin'
 import type { DownloadEditorContext } from './Inspector'
 import { planFormatCheckLabels, trackDescription, videoAudioLabels, videoAudioSummary } from './plan-media'
+import { missingPlanDetails, planOutcome, planOutcomeLabels, planReviewAction, planReviewStatus, type PlanOutcome } from './plan-results'
 import './download-preview.css'
 
 export type EnqueueDraft = { items: MediaItem[]; options: DownloadOptions; preferences: EnqueuePreferences; orderLabel?: string }
@@ -45,10 +46,6 @@ type SelectionPreview = { draft: EnqueueDraft; revision: number; key: string; va
 const maxExportItems = 1000
 // Keep each frontend request within the native simulation limit.
 const simulationPageSize = 12
-
-function missingPlanDetails(row: SimulatedPlanRow) {
-  return Boolean(row.warning && !row.filtered && !row.sourceId && !row.files.length && !row.sidecars?.length && !row.formatIds.length)
-}
 
 const sidecarLabel = {
   subtitle: '字幕',
@@ -74,8 +71,19 @@ const processingLabels: Record<SimulatedProcessingStep, string> = {
 
 const encodingSteps = new Set<SimulatedProcessingStep>(['videoEncode', 'audioEncode', 'normalizeAudio', 'preciseClip', 'transcribe'])
 const actionsWithNotice = new Set<PlanReviewRow['action']>([
-  'pauseOnArchive', 'pauseOnFilter', 'excluded', 'excludedNoAudio', 'archived', 'duplicate', 'saveAgain', 'filtered',
+  'pauseOnArchive', 'pauseOnFilter', 'afterPause', 'excluded', 'excludedNoAudio', 'archived', 'duplicate', 'saveAgain', 'filtered',
 ])
+const actionBadges: Partial<Record<PlanReviewRow['action'], { color: string; label: string }>> = {
+  pauseOnArchive: { color: 'amber', label: '预计暂停点' },
+  pauseOnFilter: { color: 'amber', label: '预计暂停点' },
+  afterPause: { color: 'neutral', label: planOutcomeLabels.paused },
+  excluded: { color: 'neutral', label: planOutcomeLabels.excluded },
+  excludedNoAudio: { color: 'neutral', label: '已排除 · 预计无音轨' },
+  archived: { color: 'neutral', label: planOutcomeLabels.archived },
+  filtered: { color: 'amber', label: planOutcomeLabels.filtered },
+  duplicate: { color: 'amber', label: planOutcomeLabels.duplicate },
+  reuse: { color: 'green', label: '复用' },
+}
 
 function normalizeSearch(text: string) {
   return text.normalize('NFKC').toLocaleLowerCase()
@@ -173,6 +181,7 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
   const [editingOrder, setEditingOrder] = useState(false)
   const [search, setSearch] = useState('')
   const [onlyNotices, setOnlyNotices] = useState(false)
+  const [outcomeFilter, setOutcomeFilter] = useState<PlanOutcome | 'all'>('all')
   const [error, setError] = useState('')
   const [exporting, setExporting] = useState<ExportChoice>()
   const [exportNotice, setExportNotice] = useState('')
@@ -229,7 +238,7 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
   const expired = scheduledAt !== undefined && scheduledAt * 1000 <= Date.now()
   const failureLimit = draft.preferences.batchFailureLimit
   const successLimit = draft.preferences.batchSuccessLimit
-  const stopOnArchive = draft.preferences.batchStopOnArchive === true && !duplicateOnly
+  const stopOnArchive = draft.preferences.batchStopOnArchive === true && !duplicateOnly && !saveCopy
   const firstArchive = stopOnArchive ? rows.findIndex(row => row.archived) : -1
   const previewable = rows.filter((row, index) => (duplicateOnly || (!row.duplicate && !row.archived)) &&
     (firstArchive < 0 || index < firstArchive))
@@ -318,17 +327,28 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
   const locationWarning = storageWarnings.length > 1
     ? `${storageWarnings.length} 处保存位置需要检查` : storageWarnings[0]
   const terms = normalizeSearch(search).trim().split(/\s+/).filter(Boolean)
-  const filteredReview = terms.length > 0 || onlyNotices
+  const filteredReview = terms.length > 0 || onlyNotices || outcomeFilter !== 'all'
+  const outcomeCounts = new Map<PlanOutcome, number>()
+  const rowContext = { firstBoundary, firstArchive, excluded, excludedNoAudio, duplicateOnly, mergeRequested, saveCopy }
   const listRows = rows.map((row, index) => {
     const detail = reviewKeys.has(row.key) ? simulatedRows.get(row.key) : undefined
-    const notice = actionsWithNotice.has(actionForRow(row, index, detail)) ||
+    const status = planReviewStatus(detail)
+    const action = planReviewAction(row, index, status, rowContext)
+    const outcome = planOutcome(action, status)
+    outcomeCounts.set(outcome, (outcomeCounts.get(outcome) ?? 0) + 1)
+    const notice = actionsWithNotice.has(action) ||
       Boolean(row.existingTaskSkippedFragments || detail?.warning || detail?.rateLimitedUntil || detail?.videoAudio?.includes('silent'))
-    return { row, index, detail, notice }
+    return { row, index, detail, status, action, outcome, notice }
+  })
+  const outcomeTypes = Object.keys(planOutcomeLabels) as PlanOutcome[]
+  const resultSummary = outcomeTypes.flatMap(outcome => {
+    const count = outcomeCounts.get(outcome)
+    return count && outcome !== 'excluded' && outcome !== 'duplicate' ? [`${planOutcomeLabels[outcome]} ${count} 项`] : []
   })
   const noticeCount = listRows.filter(entry => entry.notice).length
   const reusedWithMissingFragments = rows.filter(row => row.existingTaskSkippedFragments).length
-  const visibleRows = listRows.filter(({ row, detail, notice }) => {
-    if (onlyNotices && !notice) return false
+  const visibleRows = listRows.filter(({ row, detail, notice, outcome }) => {
+    if ((onlyNotices && !notice) || (outcomeFilter !== 'all' && outcomeFilter !== outcome)) return false
     if (!terms.length) return true
     const fields = [row.title, expectedFolder(row), videoAudioSummary(detail?.videoAudio), ...(detail?.files.map(file => file.name) ?? []),
       ...(detail?.sidecars?.map(file => file.name) ?? [])].filter(Boolean).join(' ')
@@ -377,7 +397,7 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
     if (index === undefined) return
     const items = draft.items.slice()
     const [item] = items.splice(index, 1)
-    const report: PlanReviewRow = { ...reviewRow(row, rowIndex), action: 'excludedManually' }
+    const report: PlanReviewRow = { ...reviewRow(listRows[rowIndex]), action: 'excludedManually' }
     setRemovedItems(previous => [...previous, { item, index, report }])
     updateItems(items, { key: row.key, selected: false })
   }
@@ -467,23 +487,12 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
     }
   }
 
-  function actionForRow(row: EnqueuePreviewRow, index: number, detail?: SimulatedPlanRow): PlanReviewRow['action'] {
-    if (index === firstBoundary) return index === firstArchive ? 'pauseOnArchive' : 'pauseOnFilter'
-    if (excludedNoAudio.has(row.key)) return 'excludedNoAudio'
-    if (excluded.has(row.key)) return 'excluded'
-    if (row.archived && !duplicateOnly) return 'archived'
-    if (row.duplicate) return mergeRequested ? 'reuse' : duplicateOnly ? 'saveAgain' : 'duplicate'
-    if (firstBoundary >= 0 && index > firstBoundary) return 'afterPause'
-    return detail?.filtered ? 'filtered' : saveCopy ? 'saveAgain' : 'queue'
-  }
-
   function expectedFolder(row: EnqueuePreviewRow) {
     if (excluded.has(row.key)) return undefined
     return selectionKey ? selectedFolders.get(row.key) : row.folderName
   }
 
-  function reviewRow(row: EnqueuePreviewRow, index: number): PlanReviewRow {
-    const detail = reviewKeys.has(row.key) ? simulatedRows.get(row.key) : undefined
+  function reviewRow({ row, detail, status, action }: typeof listRows[number]): PlanReviewRow {
     const item = draft.items[positions.get(row.key) ?? -1]
     const tracks = detail?.tracks?.length ? detail.tracks.map(trackDescription) :
       detail?.formatIds.length ? ['格式 ID ' + detail.formatIds.join(' + ')] : []
@@ -496,11 +505,9 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
       }
     }
     if (detail?.subtitleFormats?.length) tracks.push('来源字幕格式 · ' + detail.subtitleFormats.map(format => format.toUpperCase()).join(' / '))
-    const status = !detail ? 'notChecked' : detail.filtered ? 'filtered' :
-      missingPlanDetails(detail) ? (detail.rateLimitedUntil === undefined ? 'missingDetails' : 'rateLimited') : 'reviewed'
     return {
       title: row.title, source: row.source, sourceIndex: item?.sourceIndex ?? item?.playlistIndex ?? undefined,
-      action: actionForRow(row, index, detail), status, folderName: expectedFolder(row),
+      action, status, folderName: expectedFolder(row),
       files: detail?.files.map(file => file.name),
       sidecars: detail?.sidecars?.map(file => `${sidecarDescription(file)} · ${file.name}`),
       tracks, processing: detail?.processing?.map(step => processingLabels[step]),
@@ -530,7 +537,7 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
   }
 
   function reportRows() {
-    const report = rows.map(reviewRow)
+    const report = listRows.map(reviewRow)
     for (const removed of removedItems.slice().reverse()) report.splice(removed.index, 0, removed.report)
     return report
   }
@@ -691,7 +698,8 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
       <div className="download-plan-heading">
         <p className="download-plan-count" role="status">{mergeRequested
           ? `新增下载 ${ready} 项 · 复用 ${merge?.reused ?? duplicates} 项`
-          : <>可加入 {duplicateOnly ? 0 : toEnqueue} 项{duplicates > 0 && ` · 重复 ${duplicates} 项`}</>}</p>
+          : duplicateOnly || saveCopy ? `可另存 ${toEnqueue} 项`
+            : `可入队 ${toEnqueue} 项${duplicates > 0 ? ` · 重复 ${duplicates} 项` : ''}`}</p>
         <div className="download-plan-tools">
           {rows.length > 1 && <button className="secondary-button" type="button" disabled={!canReorder}
             aria-pressed={editingOrder} onClick={() => setEditingOrder(previous => !previous)}>
@@ -746,22 +754,27 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
           <input type="search" aria-label="搜索计划条目" placeholder="搜索标题或文件名"
             value={search} onChange={event => setSearch(event.currentTarget.value)} />
         </label>
+        {(outcomeCounts.size > 1 || outcomeFilter !== 'all') &&
+          <select className="download-plan-outcome-filter" aria-label="按预计处理筛选" value={outcomeFilter}
+            onChange={event => setOutcomeFilter(event.currentTarget.value as PlanOutcome | 'all')}>
+            <option value="all">全部处理结果</option>
+            {outcomeTypes.filter(outcome => outcomeCounts.has(outcome) || outcome === outcomeFilter).map(outcome =>
+              <option key={outcome} value={outcome}>{planOutcomeLabels[outcome]} · {outcomeCounts.get(outcome) ?? 0}</option>)}
+          </select>}
         {(noticeCount > 0 || onlyNotices) && <button type="button" className="secondary-button"
           aria-pressed={onlyNotices} onClick={() => setOnlyNotices(previous => !previous)}>只看有提示 · {noticeCount}</button>}
         {filteredReview &&
           <span role="status">显示 {visibleRows.length} / {rows.length} 项</span>}
       </div>}
-      <TaskPages key={JSON.stringify([search, onlyNotices])} tasks={visibleRows} label="计划条目"
+      <TaskPages key={JSON.stringify([search, onlyNotices, outcomeFilter])} tasks={visibleRows} label="计划条目"
         listTag="ol" listClassName="download-plan-items"
-        empty={onlyNotices && !terms.length ? '当前没有提示。' : '找不到匹配的计划条目。'}
-        renderTask={({ row, index, detail }) => {
-          const badge = index === firstBoundary ? { color: 'amber', label: '预计暂停点' } :
-            excludedNoAudio.has(row.key) ? { color: 'neutral', label: '已排除 · 预计无音轨' } :
-            excluded.has(row.key) ? { color: 'neutral', label: '已排除' } :
-            row.archived && !duplicateOnly ? { color: 'neutral', label: '归档命中' } :
-            detail?.filtered ? { color: 'amber', label: '筛选未通过' } :
-            row.existingTaskSkippedFragments ? { color: 'amber', label: mergeRequested ? '复用 · 有缺段提示' : '已有版本有缺段提示' } :
-              row.duplicate ? { color: mergeRequested ? 'green' : 'amber', label: mergeRequested ? '复用' : '重复' } : null
+        empty={onlyNotices && !terms.length && outcomeFilter === 'all' ? '当前没有提示。' : '找不到匹配的计划条目。'}
+        renderTask={({ row, index, detail, action, outcome }) => {
+          const priorVersionWarning = row.existingTaskSkippedFragments &&
+            (action === 'duplicate' || action === 'reuse' || action === 'saveAgain')
+          const badge = priorVersionWarning
+            ? { color: 'amber', label: action === 'reuse' ? '复用 · 有缺段提示' : '已有版本有缺段提示' }
+            : actionBadges[action] ?? (outcome === 'download' ? { color: 'green', label: planOutcomeLabels.download } : undefined)
           const item = draft.items[positions.get(row.key) ?? -1]
           const folderName = expectedFolder(row)
           const sourceDuration = item?.duration
@@ -837,6 +850,7 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
     </details>}
     </div>
     <div className="download-plan-footer">
+      {!loading && resultSummary.length > 0 && <p className="download-plan-summary" role="status">{resultSummary.join(' · ')}</p>}
       {locationWarning && <div className="download-plan-notice download-plan-storage-warning">
         <p role="status">{locationWarning}</p>
         <div className="download-plan-tools">
@@ -855,7 +869,7 @@ export default function DownloadPreview({ draft, context, onClose, onConfirm, on
         {selectionError && <button className="secondary-button" type="button" disabled={!canReorder} onClick={refreshStorage}>重新核对保存位置</button>}
         {rows.length > 0 && <button className="primary-button" type="button"
           disabled={!canFinalize || !readyToTranscribe || (Boolean(restored) && expired) || (!mergeRequested && toEnqueue === 0)} onClick={() => void confirm()}>
-          <Icon name="tray" />{committing ? '正在加入…' : mergeRequested ? '创建合并任务' : duplicateOnly || saveCopy ? `另存 ${toEnqueue} 项` : `加入 ${toEnqueue} 项`}
+          <Icon name="tray" />{committing ? '正在加入…' : mergeRequested ? '创建合并任务' : duplicateOnly || saveCopy ? `另存 ${toEnqueue} 项` : `加入队列 · ${toEnqueue} 项`}
         </button>}
       </div>
     </div>
