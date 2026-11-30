@@ -807,6 +807,7 @@ export const api = {
   analyze: (urls: string[], positions?: number[], inboxIds?: (number | null)[]) =>
     invoke<LinkAnalysis>('analyze_links', { urls, positions, inboxIds }),
   resolveLoginSite: (url: string) => invoke<string>('resolve_login_site', { url }),
+  resolveLoginSites: (urls: string[]) => invoke<(string | null)[]>('resolve_login_sites', { urls }),
   websiteRetryTasks: (id: string, kind: WebsiteSetting['kind']) => invoke<WebsiteRetryTask[]>('website_retry_tasks', { id, kind }),
   saveWebsiteSetting: (site: string, setting: WebsiteSetting, retryTaskIds?: string[]) =>
     invoke<QueueSelectionResult>('save_website_setting', { site, setting, retryTaskIds }),

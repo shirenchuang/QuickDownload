@@ -11,6 +11,29 @@ after(() => server.close())
 const { emptyMediaFilters, mediaFilterMatch, mediaKeywordMatcher, sourceResolution } = await server.ssrLoadModule('/src/batch-metadata.ts')
 const { otherDownloads, indexCompletedDownloads } = await server.ssrLoadModule('/src/task-origin.ts')
 const { matchRecordedSourceTracks } = await server.ssrLoadModule('/src/MediaDetails.tsx')
+const { nextLinkRetryAt, scheduleWebsiteLinkRetries } = await server.ssrLoadModule('/src/link-analysis.ts')
+
+test('website recovery schedules only reviewed failures in the original batch', () => {
+  const inputs = Array.from({ length: 8 }, (_, index) => `https://example.test/watch/${index + 1}`)
+  const loginFailure = (position, changes) => ({ position, message: '需要登录', loginSettings: true, ...changes })
+  const resolved = 'https://example.test/final'
+  const failures = [
+    loginFailure(2, { resolvedUrl: 'file:///invalid' }),
+    loginFailure(3, { resolvedUrl: resolved }),
+    loginFailure(4, { rateLimitedUntil: 240 }),
+    loginFailure(5, { resolvedUrl: 'https://another.test/watch' }),
+    { position: 6, message: '连接失败', networkSettings: true },
+    loginFailure(7, { scheduledRetryAt: 300 }),
+    loginFailure(8),
+  ]
+  const reviewed = new Map(inputs.slice(0, 7).map((url, index) => [index + 1, url]))
+  reviewed.set(3, resolved)
+  const scheduled = scheduleWebsiteLinkRetries(failures, inputs, reviewed, 'login', 100.2)
+  assert.deepEqual(scheduled.map(nextLinkRetryAt), [101, 101, 240, undefined, undefined, 300, undefined])
+  assert.deepEqual(scheduled.map(row => row.position), [2, 3, 4, 5, 6, 7, 8])
+  for (const index of [3, 4, 5, 6]) assert.equal(scheduled[index], failures[index])
+  assert.equal(failures[0].scheduledRetryAt, undefined)
+})
 
 test('saved track restoration uses current literal format IDs and preserves verified track order', () => {
   const video = { id: 'mp4', width: 1080, height: 1920, fps: 30, videoCodec: 'avc1', audioCodec: 'none' }

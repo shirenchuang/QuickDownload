@@ -8,11 +8,15 @@ import { RetryTime, useRetryClock } from './RetryTime'
 import { TaskPages } from './TaskPages'
 import { Modal } from './ui'
 
-export function WebsiteRecoveryDialog({ url, label, field, taskId, retryAt, initial, onClose, onSave }: {
+type RelatedFailure = WebsiteRetryTask & { retryAt?: number }
+export type WebsiteRetryLink = RelatedFailure & { url: string }
+
+export function WebsiteRecoveryDialog({ url, label, field, taskId, linkCandidates, retryAt, initial, onClose, onSave }: {
   url: string
   label: string
   field: WebsiteSetting['kind']
   taskId?: string
+  linkCandidates?: WebsiteRetryLink[]
   retryAt?: number
   initial?: Connection
   onClose: () => void
@@ -23,13 +27,14 @@ export function WebsiteRecoveryDialog({ url, label, field, taskId, retryAt, init
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const [picking, setPicking] = useState(false)
-  const [related, setRelated] = useState<WebsiteRetryTask[]>([])
+  const [related, setRelated] = useState<RelatedFailure[]>([])
   const [retryRelated, setRetryRelated] = useState(false)
   const [relatedLoadFailed, setRelatedLoadFailed] = useState(false)
   const form = useRef<HTMLFormElement>(null)
-  const now = useRetryClock([retryAt])
+  const now = useRetryClock([retryAt, ...related.map(row => row.retryAt)])
   const cooling = retryAt !== undefined && retryAt > now
-  const canRetry = Boolean(taskId) || !cooling
+  const waiting = cooling || (retryRelated && related.some(row => (row.retryAt ?? 0) > now))
+  const unit = taskId ? '项' : '条链接'
 
   useEffect(() => {
     let open = true
@@ -44,14 +49,18 @@ export function WebsiteRecoveryDialog({ url, label, field, taskId, retryAt, init
     setRelated([])
     setRetryRelated(false)
     setRelatedLoadFailed(false)
-    if (!taskId) return
+    if (!site) return
+    const lookup = taskId ? api.websiteRetryTasks(taskId, field) : linkCandidates?.length ?
+      api.resolveLoginSites(linkCandidates.map(link => link.url)).then(sites =>
+        linkCandidates.filter((_, index) => sites[index] === site)) : undefined
+    if (!lookup) return
     let current = true
-    void api.websiteRetryTasks(taskId, field).then(
+    void lookup.then(
       candidates => { if (current) setRelated(candidates) },
       () => { if (current) setRelatedLoadFailed(true) },
     )
     return () => { current = false }
-  }, [taskId, field])
+  }, [site, taskId, field, linkCandidates])
 
   useEffect(() => {
     if (site) form.current?.querySelector<HTMLElement>('[data-autofocus]')?.focus()
@@ -67,7 +76,7 @@ export function WebsiteRecoveryDialog({ url, label, field, taskId, retryAt, init
     setError('')
     setSaving(true)
     try {
-      await onSave(site, setting, retry && canRetry, retry && canRetry && retryRelated ? related.map(task => task.id) : [])
+      await onSave(site, setting, retry, retry && retryRelated ? related.map(row => row.id) : [])
     } catch (failure) {
       setError(message(failure))
     } finally {
@@ -88,25 +97,28 @@ export function WebsiteRecoveryDialog({ url, label, field, taskId, retryAt, init
         <label className="checkline">
           <input type="checkbox" checked={retryRelated} disabled={saving || picking}
             onChange={event => setRetryRelated(event.currentTarget.checked)} />
-          同时重试同站另外 {related.length} 项
+          同时重试同站另外 {related.length} {unit}
         </label>
         <details>
-          <summary>查看{field === 'login' ? '登录失败' : '连接失败'}的任务</summary>
-          <TaskPages tasks={related} label="同站失败任务" listTag="ol" listClassName="website-retry-list" pageSize={10}
-            empty={null} renderTask={task => <li key={task.id} dir="auto">{task.title}</li>} />
+          <summary>查看{field === 'login' ? '登录失败' : '连接失败'}的{taskId ? '任务' : '链接'}</summary>
+          <TaskPages tasks={related} label={taskId ? '同站失败任务' : '同站失败链接'} listTag="ol" listClassName="website-retry-list" pageSize={10}
+            empty={null} renderTask={row => <li key={row.id}>
+              <span dir="auto">{row.title}</span>
+              {row.retryAt !== undefined && row.retryAt > now && <small><RetryTime until={row.retryAt} /></small>}
+            </li>} />
         </details>
       </div>}
-      {site && relatedLoadFailed && <p className="field-hint">暂时无法核对同站的其他任务。可以继续处理当前任务。</p>}
+      {site && relatedLoadFailed && <p className="field-hint">{taskId
+        ? '暂时无法核对同站的其他任务。可以继续处理当前任务。'
+        : '暂时无法核对同站的其他链接。可以继续处理当前链接。'}</p>}
       {error && <p className="dialog-error" role="alert">{error}</p>}
       <div className="dialog-actions">
         <button className="secondary-button" type="button" disabled={saving || picking} onClick={onClose}>取消</button>
-        <button className={canRetry ? 'secondary-button' : 'primary-button'} type="submit" disabled={!site || saving || picking}>
-          {canRetry ? '仅保存' : '保存设置'}
-        </button>
-        {canRetry && <button className="primary-button" type="submit" name="retry" disabled={!site || saving || picking}>
-          {saving ? '正在保存…' : retryRelated && related.length ? `保存并${cooling ? '安排' : ''}重试 ${related.length + 1} 项`
+        <button className="secondary-button" type="submit" disabled={!site || saving || picking}>仅保存</button>
+        <button className="primary-button" type="submit" name="retry" disabled={!site || saving || picking}>
+          {saving ? '正在保存…' : retryRelated && related.length ? `保存并${waiting ? '安排' : ''}重试 ${related.length + 1} ${unit}`
             : cooling ? '保存并等待重试' : taskId ? '保存并重试下载' : '保存并重试此链接'}
-        </button>}
+        </button>
       </div>
     </form>
   </Modal>

@@ -85,6 +85,7 @@
 .website-retry-tasks > .checkline { display: flex; align-items: center; }
 .website-retry-tasks summary { cursor: pointer; font-size: 12px; color: var(--muted); }
 .website-retry-list { margin: 7px 0 0; padding-inline-start: 20px; font-size: 12px; overflow-wrap: anywhere; }
+.website-retry-list small { display: block; margin-block-end: 4px; color: var(--muted); }
 
 .connection-tuning summary {
   width: fit-content;

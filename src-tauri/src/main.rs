@@ -1909,6 +1909,14 @@ fn resolve_login_site(url: String) -> Result<String, String> {
 }
 
 #[tauri::command]
+fn resolve_login_sites(urls: Vec<String>) -> Result<Vec<Option<String>>, String> {
+    if urls.len() > engine::INPUT_LIMIT {
+        return Err("同站链接核对数量超出解析范围。".into());
+    }
+    Ok(urls.iter().map(|url| connection::login_site(url)).collect())
+}
+
+#[tauri::command]
 async fn open_source_page(
     app: AppHandle,
     url: String,
@@ -2411,6 +2419,7 @@ fn main() {
             open_browser_extension_guide,
             open_download_folder,
             resolve_login_site,
+            resolve_login_sites,
             open_source_page,
             list_subscriptions,
             add_subscription,

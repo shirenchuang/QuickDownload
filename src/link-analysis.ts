@@ -1,8 +1,28 @@
 import { mediaIdentity, safeWebUrl, type LinkFailure, type MediaItem, type PlaylistPageInfo } from './api'
+import type { WebsiteSetting } from './connection'
 
 export function nextLinkRetryAt(failure: LinkFailure): number | undefined {
   if (failure.scheduledRetryAt === undefined) return undefined
   return Math.max(failure.scheduledRetryAt, failure.rateLimitedUntil ?? 0)
+}
+
+export function websiteFailureUrl(failure: LinkFailure, original?: string) {
+  return safeWebUrl(failure.resolvedUrl ?? null) ?? safeWebUrl(original ?? null)
+}
+
+export function websiteFailureKind(failure: LinkFailure): WebsiteSetting['kind'] | undefined {
+  if (failure.loginSettings) return 'login'
+  if (failure.networkSettings) return 'network'
+}
+
+export function scheduleWebsiteLinkRetries(failures: LinkFailure[], inputs: string[], reviewed: ReadonlyMap<number, string>,
+  kind: WebsiteSetting['kind'], now: number) {
+  return failures.map(failure => {
+    if (!reviewed.has(failure.position) || websiteFailureKind(failure) !== kind ||
+      reviewed.get(failure.position) !== websiteFailureUrl(failure, inputs[failure.position - 1])) return failure
+    const at = Math.ceil(Math.max(now, failure.rateLimitedUntil ?? 0, failure.scheduledRetryAt ?? 0))
+    return at === failure.scheduledRetryAt ? failure : { ...failure, scheduledRetryAt: at }
+  })
 }
 
 export function linksInText(text: string) {

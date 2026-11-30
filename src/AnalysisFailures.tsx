@@ -1,6 +1,6 @@
 import { safeWebUrl, type LinkFailure } from './api'
 import type { WebsiteSetting } from './connection'
-import { isWeChatPlaybackUrl, weChatShareUrl } from './link-analysis'
+import { isWeChatPlaybackUrl, weChatShareUrl, websiteFailureKind, websiteFailureUrl } from './link-analysis'
 import { RetryTime, useRetryClock } from './RetryTime'
 import { Icon } from './ui'
 import type { ComponentProps } from 'react'
@@ -49,7 +49,7 @@ export function AnalysisFailures({ failures, urls, disabled, retrying, onRetry, 
     <ul className="analysis-failure-list">
       {failures.map(failure => {
         const resolved = safeWebUrl(failure.resolvedUrl ?? null)
-        const url = resolved ?? safeWebUrl(urls[failure.position - 1] ?? null)
+        const url = websiteFailureUrl(failure, urls[failure.position - 1])
         const source = url ? new URL(url) : null
         const pending = retrying.includes(failure.position)
         const until = failure.rateLimitedUntil
@@ -88,8 +88,8 @@ export function AnalysisFailures({ failures, urls, disabled, retrying, onRetry, 
           })
         }
         if (creator) actions.push({ key: 'extension', icon: 'settings', label: '浏览器扩展设置', run: () => onExtension(creator.url) })
-        if (url && (failure.loginSettings || failure.networkSettings)) {
-          const field = failure.loginSettings ? 'login' : 'network'
+        const field = websiteFailureKind(failure)
+        if (url && field) {
           actions.push({ key: field, icon: 'settings', disabled,
             label: field === 'login' ? '设置网站登录状态' : '设置此网站的连接方式',
             run: () => onSettings(url, failure, field),
