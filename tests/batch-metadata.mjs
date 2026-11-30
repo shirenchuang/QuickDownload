@@ -12,7 +12,26 @@ const { emptyMediaFilters, mediaFilterMatch, mediaKeywordMatcher, sourceResoluti
 const { otherDownloads, indexCompletedDownloads } = await server.ssrLoadModule('/src/task-origin.ts')
 const { matchRecordedSourceTracks } = await server.ssrLoadModule('/src/MediaDetails.tsx')
 const { nextLinkRetryAt, scheduleWebsiteLinkRetries } = await server.ssrLoadModule('/src/link-analysis.ts')
-const { accountLists, accountListItemKeys, isAccountList } = await server.ssrLoadModule('/src/account-lists.ts')
+const { accountLists, accountListItemKeys, isAccountList, isBilibiliFavoriteList } = await server.ssrLoadModule('/src/account-lists.ts')
+
+test('Bilibili favorite folders require a concrete folder and preserve individual video links', () => {
+  const folders = [
+    'https://space.bilibili.com/1234/favlist?ftype=create&fid=5678',
+    'https://www.bilibili.com/medialist/detail/ml5678',
+    'https://www.bilibili.com/medialist/play/ml5678',
+    'https://www.bilibili.com/list/ml5678?desc=1',
+  ]
+  assert.ok(folders.every(url => isBilibiliFavoriteList(new URL(url)) && isAccountList(url)))
+  for (const other of [
+    'https://space.bilibili.com/1234/favlist?ftype=create',
+    'https://space.bilibili.com/1234/favlist?fid=1&fid=5678',
+    'https://space.bilibili.com/1234/favlist?fid=0',
+    'https://space.bilibili.com.example.test/1234/favlist?fid=5678',
+    'https://www.bilibili.com/list/ml5678?bvid=BVfixture',
+    'https://www.bilibili.com/list/ml5678?oid=42',
+    'https://www.bilibili.com:8443/list/ml5678',
+  ]) assert.equal(isBilibiliFavoriteList(new URL(other)), false, other)
+})
 
 test('account list results require review without changing selections for public links', () => {
   const urls = accountLists.flatMap(source => source.lists.map(list => list.url))

@@ -969,7 +969,15 @@ impl Connection {
             };
             args.extend(["--downloader".into(), downloader.into()]);
         }
-        let override_login = site.and_then(|site| self.site_logins.get(site));
+        let override_login = site.and_then(|site| {
+            self.site_logins.get(site).or_else(|| {
+                if site == "space.bilibili.com" {
+                    self.site_logins.get("bilibili.com")
+                } else {
+                    None
+                }
+            })
+        });
         let (browser, profile, file) = override_login.map_or(
             (
                 self.cookie_browser,
@@ -1320,6 +1328,36 @@ mod tests {
             login_site("http://[::1]:6543/path").as_deref(),
             Some("[::1]:6543")
         );
+    }
+
+    #[test]
+    fn bilibili_space_inherits_site_login_and_preserves_explicit_space_settings() {
+        let mut connection = Connection {
+            cookie_browser: Some(CookieBrowser::Chrome),
+            site_logins: BTreeMap::from([("bilibili.com".into(), SiteLogin::Anonymous)]),
+            ..Default::default()
+        };
+        let browser = |site| {
+            let prepared = connection.prepare(Some(site)).unwrap();
+            prepared.args().windows(2).find_map(|args| {
+                (args[0] == "--cookies-from-browser").then(|| args[1].to_string_lossy().into_owned())
+            })
+        };
+        assert_eq!(browser("space.bilibili.com"), None);
+        assert_eq!(browser("space.bilibili.com:8443"), Some("chrome".into()));
+        assert_eq!(browser("media.example.test"), Some("chrome".into()));
+        connection.site_logins.insert(
+            "space.bilibili.com".into(),
+            SiteLogin::Browser {
+                browser: CookieBrowser::Firefox,
+                profile: None,
+            },
+        );
+        let prepared = connection.prepare(Some("space.bilibili.com")).unwrap();
+        assert!(prepared
+            .args()
+            .windows(2)
+            .any(|pair| pair == ["--cookies-from-browser", "firefox"]));
     }
 
     #[test]

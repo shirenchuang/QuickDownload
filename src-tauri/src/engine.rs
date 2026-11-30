@@ -7,7 +7,8 @@ use crate::{
     live_recording::{self, LiveRecording},
     model::{
         audio_preference::{Fallback as AudioFallback, UNAVAILABLE as AUDIO_PREFERENCE_UNAVAILABLE},
-        iso_date_from_timestamp, valid_iso_date, video_picture, web_url, Analysis, DownloadOptions,
+        bilibili_favorites_id, is_bilibili_favorites_page, iso_date_from_timestamp, valid_iso_date,
+        video_picture, web_url, Analysis, DownloadOptions,
         DownloadStep, Format, MediaAvailability, MediaItem, Mode, QualityBasis, Settings, Subtitle, SubtitleChoice,
         SubtitleSelection, Task, MAX_SAFE_JSON_INTEGER, VIDEO_AND_AUDIO_UNAVAILABLE,
         VIDEO_CODEC_UNAVAILABLE,
@@ -924,6 +925,12 @@ impl Tools {
             }
             failure
         };
+        if is_bilibili_favorites_page(&parsed) && bilibili_favorites_id(&parsed).is_none() {
+            return Err(failure(
+                "请在哔哩哔哩打开一个具体的收藏夹，再复制该收藏夹的链接。".into(),
+                None,
+            ));
+        }
         let permit = queue
             .zip(site_limits::site_for_url(parsed.as_str()))
             .map(|(queue, site)| queue.begin_site_probe(site))
@@ -5071,6 +5078,88 @@ fi
                 .await
                 .unwrap();
             assert_eq!(search.items[0].url, YOUTUBE);
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn retries_and_pages_the_original_bilibili_favorite_folder_after_login() {
+        use crate::connection::{CookieBrowser, SiteLogin};
+        use std::os::unix::fs::PermissionsExt;
+
+        let scratch = tempfile::tempdir().unwrap();
+        let resources = scratch.path().join("resources");
+        fs::create_dir_all(resources.join("tools")).unwrap();
+        let executable = resources.join("tools/yt-dlp");
+        fs::write(
+            &executable,
+            r#"#!/bin/sh
+for argument do
+  case "$argument" in
+    firefox:Archive) signed_in=yes ;;
+    101:102) next_page=yes ;;
+  esac
+done
+test "$argument" = 'https://space.bilibili.com/1234/favlist?fid=5678&ftype=create' || exit 2
+if test "$signed_in" != yes; then
+  printf '%s\n' 'ERROR: [BilibiliFavoritesList] 5678: This is a private favorites list. You need to log in as its owner' >&2
+  exit 1
+fi
+if test "$next_page" = yes; then
+  printf '%s\n' '{"_type":"playlist","title":"收藏夹","extractor_key":"BilibiliFavoritesList","playlist_count":101,"entries":[{"title":"最后一项","playlist_index":101,"url":"https://www.bilibili.com/video/BVfixture101"}]}'
+else
+  printf '%s\n' '{"_type":"playlist","title":"收藏夹","extractor_key":"BilibiliFavoritesList","playlist_count":101,"entries":[{"title":"第一项","playlist_index":1,"url":"https://www.bilibili.com/video/BVfixture001"}]}'
+fi
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        let tools = Tools::discover(&resources, scratch.path().join("cache"));
+        let original = "https://space.bilibili.com/1234/favlist?ftype=create&fid=5678";
+        let normalized = "https://space.bilibili.com/1234/favlist?fid=5678&ftype=create";
+        tauri::async_runtime::block_on(async {
+            let first = tools
+                .analyze_links(
+                    vec![
+                        "https://space.bilibili.com/1234/favlist".into(),
+                        original.into(),
+                    ],
+                    None,
+                    &Connection::default(),
+                    None,
+                )
+                .await
+                .unwrap();
+            assert!(first.result.items.is_empty());
+            assert!(first.failures[0].message.contains("打开一个具体的收藏夹"));
+            assert!(first.failures[1].login_settings);
+            assert_eq!(first.failures[1].resolved_url.as_deref(), Some(normalized));
+
+            let connection = Connection {
+                site_logins: [(
+                    "bilibili.com".into(),
+                    SiteLogin::Browser {
+                        browser: CookieBrowser::Firefox,
+                        profile: Some("Archive".into()),
+                    },
+                )]
+                .into(),
+                ..Default::default()
+            };
+            let retried = tools
+                .analyze_links(vec![original.into()], Some(vec![2]), &connection, None)
+                .await
+                .unwrap();
+            assert!(retried.failures.is_empty());
+            assert_eq!(retried.item_positions, vec![2]);
+            assert_eq!(retried.playlists[0].source_url, normalized);
+            assert_eq!(retried.playlists[0].next_start, Some(101));
+            let page = tools
+                .analyze_playlist_page(normalized, PlaylistRange::new(101, 101).unwrap(), &connection)
+                .await
+                .unwrap();
+            assert_eq!(page.result.items[0].source_index, Some(101));
+            assert_eq!(page.playlist.next_start, None);
         });
     }
 

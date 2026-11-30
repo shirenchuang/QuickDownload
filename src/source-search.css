@@ -11,6 +11,10 @@
 .source-account-lists > p { margin: 0; }
 .source-account-lists fieldset { display: flex; flex-wrap: wrap; gap: 6px; border: 0; margin: 0; padding: 0; }
 .source-account-lists legend { font-size: 12px; font-weight: 650; padding: 0; margin-block-end: 6px; }
+.source-favorite-list { flex-basis: 100%; min-width: 0; }
+.source-favorite-list > summary { width: fit-content; padding: 3px 0; color: var(--accent); cursor: pointer; font-size: 12px; }
+.source-favorite-list > form { margin-block-start: 4px; }
+.source-favorite-list .primary-button { justify-self: start; }
 .source-search-form label { gap: 4px; font-size: 12px; color: var(--muted); }
 .source-search-controls { grid-template-columns: minmax(0, 1fr) minmax(86px, 112px); }
 .source-search-form input,

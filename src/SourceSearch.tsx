@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, message } from './api'
 import type { MediaItem, SearchProvider, SearchResult, SearchSourceReport } from './api'
-import { accountLists } from './account-lists'
+import { accountLists, isBilibiliFavoriteList } from './account-lists'
+import { linksInText } from './link-analysis'
 import { displaySchedule } from './SchedulePicker'
 import { Icon, Modal } from './ui'
 import './source-search.css'
@@ -24,6 +25,8 @@ type Props = {
 
 export function SourceSearch({ onResults, onAccountList, onClose }: Props) {
   const [showLists, setShowLists] = useState(false)
+  const [favoriteLink, setFavoriteLink] = useState('')
+  const [favoriteError, setFavoriteError] = useState('')
   const [source, setSource] = useState<Source>('youtube')
   const [query, setQuery] = useState('')
   const [singleLimit, setSingleLimit] = useState(20)
@@ -57,6 +60,16 @@ export function SourceSearch({ onResults, onAccountList, onClose }: Props) {
   function close() {
     activeRequest.current = null
     onClose()
+  }
+
+  function openFavoriteList(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const links = linksInText(favoriteLink)
+    if (links.length !== 1 || !isBilibiliFavoriteList(new URL(links[0]))) {
+      setFavoriteError('请在哔哩哔哩打开一个具体的收藏夹，再复制该收藏夹的链接。')
+      return
+    }
+    onAccountList(links[0])
   }
 
   async function search(event: FormEvent<HTMLFormElement>) {
@@ -106,11 +119,22 @@ export function SourceSearch({ onResults, onAccountList, onClose }: Props) {
     </div>
     {showLists ? <section className="source-account-lists" aria-label="账号列表">
       <p className="field-hint">使用对应网站的登录设置读取列表。打开后勾选要下载的作品。</p>
-      {accountLists.map(({ site, lists }) => <fieldset key={site}>
+      {accountLists.map(({ id, site, lists }) => <fieldset key={id}>
         <legend>{site}</legend>
         {lists.map(({ label, url }) => <button key={url} className="secondary-button" type="button" onClick={() => onAccountList(url)}>
           {label}<Icon name="arrow" tiny />
         </button>)}
+        {id === 'bilibili' && <details className="source-favorite-list">
+          <summary>打开收藏夹链接</summary>
+          <form className="source-search-form" onSubmit={openFavoriteList}>
+            <label>收藏夹链接
+              <input value={favoriteLink} placeholder="粘贴具体收藏夹的链接" autoComplete="off" spellCheck={false}
+                onChange={event => { setFavoriteLink(event.currentTarget.value); setFavoriteError('') }} />
+            </label>
+            {favoriteError && <p className="dialog-error" role="alert">{favoriteError}</p>}
+            <button className="primary-button" type="submit" disabled={!favoriteLink.trim()}>查看收藏夹<Icon name="arrow" tiny /></button>
+          </form>
+        </details>}
       </fieldset>)}
     </section> : <form className="source-search-form" aria-busy={searching} onSubmit={event => void search(event)}>
       <div className="source-search-controls">

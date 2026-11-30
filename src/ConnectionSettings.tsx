@@ -220,6 +220,7 @@ export function WebsiteSettings({ value, onChange, initialLoginSite = '', disabl
   const retries = value.siteExtractorRetries ?? {}
   const extractorArguments = value.siteExtractorArguments ?? {}
   const stored = site && Object.hasOwn(configured, site) ? configured[site] : undefined
+  const useBilibiliLogin = site === 'space.bilibili.com' && Object.hasOwn(configured, 'bilibili.com')
   const network = site && Object.hasOwn(networks, site) ? networks[site] : undefined
   const downloadLimit = site && Object.hasOwn(downloadLimits, site) ? downloadLimits[site] : undefined
   const headers = site && Object.hasOwn(siteHeaders, site) ? siteHeaders[site] : undefined
@@ -366,7 +367,7 @@ export function WebsiteSettings({ value, onChange, initialLoginSite = '', disabl
       </label>}
       <label htmlFor="website-login">登录来源
         <select id="website-login" data-autofocus={focus === 'login' || undefined} value={choice} onChange={event => chooseLogin(event.currentTarget.value as LoginChoice)}>
-          {site && <option value="inherit">使用默认设置</option>}
+          {site && <option value="inherit">{useBilibiliLogin ? '沿用哔哩哔哩登录设置' : '使用默认设置'}</option>}
           <option value="anonymous">{site ? '不使用登录信息' : '不使用 Cookies'}</option>
           {cookieBrowsers.filter(([id]) => id !== 'safari' || isMac).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           <option value="file">使用 Cookies 文件…</option>
