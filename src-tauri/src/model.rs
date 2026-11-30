@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use url::Url;
@@ -1301,7 +1302,7 @@ pub struct Snapshot {
 }
 
 pub fn web_url(input: &str) -> Option<Url> {
-    let url = Url::parse(input.trim()).ok()?;
+    let mut url = Url::parse(input.trim()).ok()?;
     if !matches!(url.scheme(), "http" | "https")
         || url.host().is_none()
         || !url.username().is_empty()
@@ -1322,5 +1323,76 @@ pub fn web_url(input: &str) -> Option<Url> {
             }
         }
     }
+    if is_bilibili_favorites_page(&url) {
+        // The favorites extractor expects fid to be the first query parameter.
+        let first_id = url
+            .query()
+            .and_then(|query| query.split('&').next())
+            .and_then(|parameter| parameter.strip_prefix("fid="));
+        if let Some(id) = bilibili_favorites_id(&url).filter(|id| Some(id.as_ref()) != first_id) {
+            let query = url::form_urlencoded::Serializer::new(String::new())
+                .append_pair("fid", &id)
+                .extend_pairs(url.query_pairs().filter(|(key, _)| key != "fid"))
+                .finish();
+            url.set_query(Some(&query));
+        }
+    }
     Some(url)
+}
+
+pub(crate) fn is_bilibili_favorites_page(url: &Url) -> bool {
+    url.host_str() == Some("space.bilibili.com")
+        && url.port().is_none()
+        && url
+            .path()
+            .strip_suffix('/')
+            .unwrap_or(url.path())
+            .strip_prefix('/')
+            .and_then(|path| path.strip_suffix("/favlist"))
+            .is_some_and(|user| !user.is_empty() && user.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+pub(crate) fn bilibili_favorites_id(url: &Url) -> Option<Cow<'_, str>> {
+    let mut ids = url.query_pairs().filter(|(key, _)| key == "fid");
+    let (_, id) = ids.next()?;
+    ((1..=20).contains(&id.len())
+        && id.bytes().all(|byte| byte.is_ascii_digit())
+        && id.bytes().any(|byte| byte != b'0')
+        && ids.next().is_none())
+        .then_some(id)
+}
+
+#[cfg(test)]
+mod web_url_tests {
+    use super::*;
+
+    #[test]
+    fn bilibili_favorites_normalize_query_order_and_preserve_other_links() {
+        let reordered = "https://space.bilibili.com/1234/favlist/?ftype=create&fid=5678&tab=recent#list";
+        let normalized = "https://space.bilibili.com/1234/favlist/?fid=5678&ftype=create&tab=recent#list";
+        assert_eq!(web_url(reordered).unwrap().as_str(), normalized);
+        assert_eq!(web_url(normalized).unwrap().as_str(), normalized);
+        let encoded = "https://space.bilibili.com/1234/favlist/?fid=%35678&ftype=create&tab=recent#list";
+        assert_eq!(web_url(encoded).unwrap().as_str(), normalized);
+        for address in [
+            "https://space.bilibili.com/1234/favlist?ftype=create&fid=123&fid=5678",
+            "https://space.bilibili.com/1234/favlist?ftype=create&fid=0",
+            "https://space.bilibili.com/1234/favlist?ftype=create&fid=12x",
+        ] {
+            let url = web_url(address).unwrap();
+            assert_eq!(url.as_str(), address);
+            assert!(is_bilibili_favorites_page(&url));
+            assert!(bilibili_favorites_id(&url).is_none());
+        }
+        for address in [
+            "https://space.bilibili.com.example.test/1234/favlist?ftype=create&fid=5678",
+            "https://space.bilibili.com:8443/1234/favlist?ftype=create&fid=5678",
+            "https://www.bilibili.com/list/ml5678?bvid=BVfixture&oid=20",
+            "https://space.bilibili.com/1234/video?ftype=create&fid=5678",
+        ] {
+            let url = web_url(address).unwrap();
+            assert_eq!(url.as_str(), address);
+            assert!(!is_bilibili_favorites_page(&url));
+        }
+    }
 }
