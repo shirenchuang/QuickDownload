@@ -253,7 +253,7 @@ fn selected_source_cover_is_previewed_and_downloaded_through_the_queue() {
         list_item.thumbnail = Some(list_cover.clone());
         list_item.thumbnail_alternatives = vec![small.clone(), list_backup.clone()];
         let full = tools
-            .complete_subscription_metadata(list_item, &settings.connection)
+            .complete_subscription_metadata(list_item, &settings.connection, None)
             .await
             .unwrap();
         assert_eq!(full.thumbnail.as_deref(), Some(large.as_str()));
@@ -3227,7 +3227,7 @@ fn subscription_rules_scan_multiple_pages_and_recheck_without_duplicate_output()
 #[ignore = "requires bundled media tools and tests/media_fixture.py"]
 fn subscription_orientation_is_hydrated_previewed_and_applied() {
     use crate::{
-        model::video_picture::Orientation,
+        model::{source_subtitles::{Kind, Rule}, video_picture::Orientation},
         queue::SubscriptionPreviewRequest,
         subscriptions::{NewSubscription, SubscriptionRules},
     };
@@ -3254,6 +3254,12 @@ from yt_dlp.extractor.common import InfoExtractor
 class QuickDownloadOrientationFixtureIE(InfoExtractor):
     _VALID_URL = r'http://127\.0\.0\.1:\d+/orientation-(?P<id>collection|landscape|portrait|square|undecided|audio)$'
 
+    def _get_subtitles(self, base, name):
+        if name == 'undecided':
+            self.report_warning('Subtitles are only available when logged in.')
+        language = {'portrait': 'zho_TW', 'landscape': 'danmaku', 'square': 'fr'}.get(name)
+        return {language: [{'ext': 'srt', 'url': f'{base}/orientation.srt'}]} if language else {}
+
     def _real_extract(self, url):
         name = self._match_id(url)
         base = url.rsplit('/', 1)[0]
@@ -3272,7 +3278,10 @@ class QuickDownloadOrientationFixtureIE(InfoExtractor):
                  'vcodec': 'none' if audio_only else 'h264', 'acodec': 'aac'}
         if dimension_pair:
             track.update(width=dimension_pair[0], height=dimension_pair[1])
-        return {'id': name, 'title': name, 'formats': [track], 'live_status': 'not_live'}
+        automatic = {'zho_TW': [{'ext': 'vtt', 'url': f'{base}/orientation.vtt'}]}
+        return {'id': name, 'title': name, 'formats': [track], 'live_status': 'not_live',
+                'subtitles': self.extract_subtitles(base, name),
+                'automatic_captions': automatic if name == 'portrait' and self.get_param('writeautomaticsub') else {}}
 "#,
         )
         .unwrap();
@@ -3406,6 +3415,74 @@ exec {} "${{args[@]}}"
         assert!(reopened.snapshot().tasks.iter().all(|task| {
             task.options.selection.min_source_resolution == Some(720)
         }));
+
+        let caption_queue = Queue::open(
+            &root.join("captions.sqlite3"), queue.settings(), queue.tools.clone(),
+        ).unwrap();
+        let mut caption_input = input(true);
+        caption_input.rules.orientation = None;
+        caption_input.options.quality = None;
+        caption_input.options.selection.source_subtitle_filter = Some(Rule {
+            kind: Kind::Manual, language: Some("fr".into()),
+        });
+        let preview_rule = |input: NewSubscription| {
+            caption_queue.preview_subscription(SubscriptionPreviewRequest::Draft {
+                input: Box::new(input),
+            })
+        };
+        let inherited = serde_json::to_value(preview_rule(caption_input.clone()).await.unwrap()).unwrap();
+        assert_eq!(inherited["rows"][2]["action"], "download", "{inherited}");
+        assert_eq!(inherited["rows"][1]["action"], "skipRules", "{inherited}");
+        let rule = Rule { kind: Kind::Automatic, language: Some("zh".into()) };
+        caption_input.rules.source_subtitle_filter = Some(rule.clone());
+        let caption_preview = serde_json::to_value(preview_rule(caption_input.clone()).await.unwrap()).unwrap();
+        let rows = caption_preview["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 4, "{caption_preview}");
+        assert_eq!(rows[1]["action"], "download", "{caption_preview}");
+        assert!(rows.iter().enumerate().all(|(index, row)| index == 1 || row["action"] == "skipRules"));
+        assert!(caption_preview.to_string().contains("1 项的详细信息未能读取"), "{caption_preview}");
+        let id = caption_queue.add_subscription(caption_input).unwrap();
+        caption_queue.check_subscription(id).await.unwrap();
+        let finished = wait_for_finished(&caption_queue).await;
+        assert_eq!(finished.len(), 1, "{caption_preview}");
+        let task = &finished[0];
+        assert_eq!(task.item.title, "portrait");
+        assert_eq!(task.status, Status::Done, "{:?}", task.error);
+        assert!(matches!(task.options.selection.source_subtitle_filter.as_ref().unwrap().kind, Kind::Automatic));
+        assert!(caption_queue.output_path(&task.id).unwrap().is_file());
+
+        let direct_queue = Queue::open(
+            &root.join("caption-downloads.sqlite3"), queue.settings(), queue.tools.clone(),
+        ).unwrap();
+        let connection = direct_queue.settings().connection;
+        let items = direct_queue.tools.analyze(
+            ["portrait", "landscape", "undecided"].map(|name| format!("{base}/orientation-{name}")).to_vec(),
+            &connection,
+        ).await.unwrap().items;
+        assert_eq!(items.len(), 3);
+        let mut recipe = options(Mode::Video);
+        recipe.quality = None;
+        recipe.selection.source_subtitle_filter = Some(rule);
+        let plan = serde_json::to_value(direct_queue.tools.simulate_download_plan(
+            items.clone(), recipe.clone(), connection, None,
+        ).await.unwrap()).unwrap();
+        assert!(plan["rows"][0]["warning"].is_null(), "{plan}");
+        assert_eq!(plan["rows"][0]["files"].as_array().unwrap().len(), 1, "{plan}");
+        assert_eq!(plan["rows"][1]["filtered"], true, "{plan}");
+        assert!(plan["rows"][2]["filtered"].is_null(), "{plan}");
+        assert!(plan["rows"][2]["warning"].as_str().unwrap().contains("登录"), "{plan}");
+        direct_queue.enqueue(items, recipe).unwrap();
+        let finished = wait_for_finished(&direct_queue).await;
+        assert_eq!(finished.len(), 3);
+        for task in finished {
+            let expected = match task.item.title.as_str() {
+                "portrait" => Status::Done,
+                "landscape" => Status::Filtered,
+                "undecided" => Status::Failed,
+                title => panic!("unexpected fixture title {title}"),
+            };
+            assert_eq!(task.status, expected, "{}: {:?}", task.item.title, task.error);
+        }
     });
 }
 

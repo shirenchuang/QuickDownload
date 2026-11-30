@@ -725,6 +725,7 @@ export type SubscriptionRules = import('./MediaMetadataFields').MediaMetadataRul
   orientation?: VideoOrientation
   publishedAfter: string | null
   minSourceResolution?: number
+  sourceSubtitleFilter?: import('./source-subtitle-filter').SourceSubtitleFilter
   publishedBefore: string | null
   recentDays?: number
   includeUnknown: boolean

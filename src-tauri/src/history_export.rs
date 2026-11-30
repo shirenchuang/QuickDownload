@@ -352,6 +352,7 @@ mod tests {
                 source_resolution: None,
                 orientation: None,
                 subtitles: Vec::new(),
+                source_subtitle_match: None,
                 is_flat: false,
                 replay_chat: None,
                 douyin_guest_playback: false,

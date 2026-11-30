@@ -5,6 +5,7 @@ import type { MediaMetadataRules } from './MediaMetadataFields'
 import type { VideoOrientation } from './api'
 import { orientationLabels } from './video-orientation'
 import { qualityLabel } from './ui'
+import { describeSourceSubtitleFilter, normalizeSourceSubtitleFilter, SourceSubtitleFilterField, sourceSubtitleFilterError, type SourceSubtitleFilter } from './source-subtitle-filter'
 
 type LiveFilter = 'onDemand' | 'replay' | 'live'
 
@@ -20,6 +21,7 @@ export type SelectionRules = PublicationDates & MediaMetadataRules & {
   liveFilter?: LiveFilter
   orientation?: VideoOrientation
   minSourceResolution?: number
+  sourceSubtitleFilter?: SourceSubtitleFilter
   allowUnknownOrientation?: boolean
   missingMetadata?: 'allow' | 'skip'
   filters?: string[]
@@ -83,6 +85,8 @@ function selectionError(value: SelectionRules) {
     return '请选择画面方向未知时的处理方式。'
   }
   if (!isSourceResolutionFloor(value.minSourceResolution)) return '请选择一种最低来源分辨率。'
+  const subtitleError = sourceSubtitleFilterError(value.sourceSubtitleFilter)
+  if (subtitleError) return subtitleError
   for (const { label, min, max } of metadataFields.slice(0, 1)) {
     const lower = value[min]
     const upper = value[max]
@@ -113,6 +117,7 @@ export function normalizedSelectionRules(value?: SelectionRules): SelectionRules
   if (!value) return undefined
   const { dateFrom, dateThrough, recentDays, maxAge, minDurationSeconds, maxDurationSeconds, liveFilter, orientation, minSourceResolution } = value
   const metadata = normalizeMetadataRules(value)
+  const sourceSubtitleFilter = normalizeSourceSubtitleFilter(value.sourceSubtitleFilter)
   const titleContains = trimKeyword(value.titleContains)
   const titleExcludes = trimKeyword(value.titleExcludes)
   const publisherContains = trimKeyword(value.publisherContains)
@@ -122,11 +127,11 @@ export function normalizedSelectionRules(value?: SelectionRules): SelectionRules
   const hasBounds = hasMetadataBounds(value)
   if (!dateFrom && !dateThrough && recentDays === undefined && maxAge === undefined && !hasBounds && !filters.length &&
     !titleContains && !titleExcludes && !publisherContains && !descriptionContains && !descriptionExcludes &&
-    !liveFilter && !orientation && minSourceResolution === undefined && !metadata.licenseContains && !metadata.skipRestricted) return undefined
+    !liveFilter && !orientation && minSourceResolution === undefined && !sourceSubtitleFilter && !metadata.licenseContains && !metadata.skipRestricted) return undefined
   return {
     dateFrom, dateThrough, recentDays, maxAge, minDurationSeconds, maxDurationSeconds, ...metadata,
     titleContains, titleExcludes, publisherContains, descriptionContains, descriptionExcludes, liveFilter,
-    orientation, minSourceResolution, allowUnknownOrientation: orientation && value.allowUnknownOrientation === true ? true : undefined,
+    orientation, minSourceResolution, sourceSubtitleFilter, allowUnknownOrientation: orientation && value.allowUnknownOrientation === true ? true : undefined,
     missingMetadata: hasBounds && value.missingMetadata === 'skip' ? 'skip' : undefined,
     filters: filters.length ? filters : undefined,
   }
@@ -148,6 +153,7 @@ export function describeSelectionRules(value?: SelectionRules) {
   if (value.liveFilter) labels.push(liveLabels[value.liveFilter])
   if (value.orientation) labels.push(`${orientationLabels[value.orientation]} · 方向未知时${value.allowUnknownOrientation ? '保留' : '跳过'}`)
   if (value.minSourceResolution !== undefined) labels.push(`最低来源分辨率 ${qualityLabel(value.minSourceResolution)}`)
+  if (value.sourceSubtitleFilter) labels.push(describeSourceSubtitleFilter(value.sourceSubtitleFilter))
   if (value.skipRestricted) labels.push('跳过来源标注为受限的作品')
   const license = trimKeyword(value.licenseContains)
   if (license) labels.push(`来源标注许可包含「${license}」`)
@@ -212,6 +218,7 @@ export function SelectionRulesPanel({ value = {}, onChange, disabled }: {
       </>}
       <SourceResolutionField value={value.minSourceResolution} onChange={minSourceResolution => onChange({ ...value, minSourceResolution })} />
       {value.minSourceResolution !== undefined && <p className="field-hint">按来源视频的短边核对，尺寸无法确认时跳过。实际保存画质仍按下载画质选择。</p>}
+      <SourceSubtitleFilterField value={value.sourceSubtitleFilter} onChange={sourceSubtitleFilter => onChange({ ...value, sourceSubtitleFilter })} />
       <MetadataAccessField checked={value.skipRestricted} onChange={checked => onChange({ ...value, skipRestricted: checked || undefined })} />
       {value.skipRestricted && <p className="field-hint">跳过私密、需要登录、仅订阅者和需付费权限的作品。保留未标注的条目。</p>}
       <PublicationDateFields value={value} rangeClass="fields" onChange={({ dateFrom, dateThrough, recentDays }) =>

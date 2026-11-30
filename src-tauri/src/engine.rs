@@ -8,6 +8,7 @@ use crate::{
     model::{
         audio_preference::{Fallback as AudioFallback, UNAVAILABLE as AUDIO_PREFERENCE_UNAVAILABLE},
         bilibili_favorites_id, is_bilibili_favorites_page, iso_date_from_timestamp, valid_iso_date,
+        source_subtitles,
         video_picture, web_url, Analysis, DownloadOptions,
         DownloadStep, Format, MediaAvailability, MediaItem, Mode, QualityBasis, Settings, Subtitle, SubtitleChoice,
         SubtitleSelection, Task, MAX_SAFE_JSON_INTEGER, VIDEO_AND_AUDIO_UNAVAILABLE,
@@ -176,7 +177,14 @@ fn merge_search_results(
 enum Probe {
     Playlist(String),
     Media(Option<u32>),
+    SubtitleMetadata(Option<u32>),
     HlsSections(Option<u32>),
+}
+
+struct SubtitleProbe {
+    tracks: Vec<Subtitle>,
+    rate_limited: bool,
+    source_matches: bool,
 }
 
 struct Probed {
@@ -510,7 +518,7 @@ impl Tools {
         connection: &Connection,
         retry: Option<crate::connection::ExtractorRetry>,
     ) -> Result<Probed, String> {
-        if !matches!(kind, Probe::HlsSections(_)) {
+        if !matches!(kind, Probe::HlsSections(_) | Probe::SubtitleMetadata(_)) {
             if let Some(document) = wechat_channels::resolve(url, connection).await? {
                 return Ok(Probed {
                     document,
@@ -555,9 +563,14 @@ impl Tools {
                     "--ignore-no-formats-error",
                 ]);
             }
-            Probe::Media(playlist_index) | Probe::HlsSections(playlist_index) => {
+            Probe::Media(playlist_index) | Probe::HlsSections(playlist_index)
+            | Probe::SubtitleMetadata(playlist_index) => {
                 set_media_target(&mut command, *playlist_index);
             }
+        }
+        if matches!(kind, Probe::SubtitleMetadata(_)) {
+            // Some extractors only expose captions when requested. The probe saves no tracks.
+            command.args(["--simulate", "--write-subs", "--write-auto-subs", "--sub-langs", "^$"]);
         }
         if matches!(kind, Probe::HlsSections(_)) {
             command.args(["--hls-split-discontinuity", "--no-check-formats"]);
@@ -566,14 +579,20 @@ impl Tools {
             .await
             .map_err(|_| "解析超时，请检查网络后重试".to_owned())?
             .map_err(|error| format!("无法启动 yt-dlp。{error}"))?;
+        let stderr = String::from_utf8_lossy(&output.stderr);
         let mut result = parse_probe_output(
             url,
             &kind,
             output.status.success(),
             &output.stdout,
-            &String::from_utf8_lossy(&output.stderr),
+            &stderr,
             &connection,
         )?;
+        if matches!(kind, Probe::SubtitleMetadata(_)) && !result.rate_limited
+            && stderr.contains("Subtitles are only available when logged in")
+        {
+            return Err("网站要求登录后才能检查来源字幕。请设置此网站的登录状态。".into());
+        }
         if connection.video_password.is_some() && result.document["entries"].is_null() {
             // The password remains scoped to the link the user authorized even if an
             // extractor reports a different canonical URL.
@@ -1159,9 +1178,15 @@ impl Tools {
         &self,
         item: MediaItem,
         connection: &Connection,
+        subtitle_filter: Option<&source_subtitles::Rule>,
     ) -> Result<MediaItem, String> {
+        let kind = if subtitle_filter.is_some() {
+            Probe::SubtitleMetadata(item.playlist_index)
+        } else {
+            Probe::Media(item.playlist_index)
+        };
         let result = self
-            .probe(&item.url, Probe::Media(item.playlist_index), connection)
+            .probe(&item.url, kind, connection)
             .await?;
         if result.rate_limited {
             return Err(throttled_probe_hint(&item.url).into());
@@ -1189,6 +1214,7 @@ impl Tools {
             false,
             item.playlist_index,
         );
+        full.source_subtitle_match = subtitle_filter.map(|rule| rule.matches(entry));
         let previously_broadcasting = matches!(
             item.live_status.as_deref(),
             Some("is_upcoming" | "is_live" | "post_live")
@@ -1316,7 +1342,7 @@ impl Tools {
         let details = async {
             tokio::time::timeout(
                 Duration::from_secs(12),
-                self.complete_subscription_metadata(item, connection),
+                self.complete_subscription_metadata(item, connection, None),
             )
             .await
             .map_err(|_| "补查超时，请稍后重试".to_owned())?
@@ -1592,13 +1618,23 @@ impl Tools {
         if options.mode == Mode::Chat {
             crate::replay_chat::validate_source(&task.item)?;
         }
-        let tracks = if options.wants_subtitles() {
-            tokio::select! {
+        let subtitle_filter = options.selection.source_subtitle_filter.as_ref();
+        let tracks = if options.wants_subtitles() || subtitle_filter.is_some() {
+            let probe = tokio::select! {
                 _ = cancelled.changed() => return Err("任务已暂停".into()),
-                tracks = self.subtitle_tracks_for_item(&task.item, &settings.connection, options.transfer.extractor_retry) => tracks.inspect_err(|error| {
+                tracks = self.probe_subtitle_tracks(&task.item, &settings.connection, options.transfer.extractor_retry, subtitle_filter) => tracks.inspect_err(|error| {
                     note_download_network_failure(error, &update);
                 })?,
+            };
+            if subtitle_filter.is_some() && probe.rate_limited {
+                let error = throttled_probe_hint(&task.item.url);
+                note_download_network_failure(error, &update);
+                return Err(error.into());
             }
+            if !probe.source_matches {
+                return Ok(DownloadOutcome::Filtered(crate::selection::Rejection::SourceSubtitles));
+            }
+            if options.wants_subtitles() { probe.tracks } else { Vec::new() }
         } else {
             Vec::new()
         };
@@ -3826,6 +3862,7 @@ fn media_with_url(
         source_resolution: source_resolution(document),
         orientation,
         subtitles: subtitle_tracks(document),
+        source_subtitle_match: None,
         is_flat,
         replay_chat,
         douyin_guest_playback: document["_qd_douyin_guest"].as_bool() == Some(true),
@@ -3964,39 +4001,37 @@ pub(crate) fn format_label(value: &str, max_chars: usize) -> Option<String> {
 }
 
 impl Tools {
-    async fn subtitle_tracks_for_item(
-        &self,
-        item: &MediaItem,
-        connection: &Connection,
-        retry: Option<crate::connection::ExtractorRetry>,
-    ) -> Result<Vec<Subtitle>, String> {
-        self.probe_subtitle_tracks(item, connection, retry)
-            .await
-            .map(|(tracks, _)| tracks)
-    }
-
     async fn probe_subtitle_tracks(
         &self,
         item: &MediaItem,
         connection: &Connection,
         retry: Option<crate::connection::ExtractorRetry>,
-    ) -> Result<(Vec<Subtitle>, bool), String> {
-        if !item.is_flat || !item.subtitles.is_empty() {
-            return Ok((item.subtitles.clone(), false));
+        source_filter: Option<&source_subtitles::Rule>,
+    ) -> Result<SubtitleProbe, String> {
+        if source_filter.is_none() && (!item.is_flat || !item.subtitles.is_empty()) {
+            return Ok(SubtitleProbe {
+                tracks: item.subtitles.clone(),
+                rate_limited: false,
+                source_matches: true,
+            });
         }
+        let kind = if source_filter.is_some() {
+            Probe::SubtitleMetadata(item.playlist_index)
+        } else {
+            Probe::Media(item.playlist_index)
+        };
         let result = self
-            .probe_with_retry(
-                &item.url,
-                Probe::Media(item.playlist_index),
-                connection,
-                retry,
-            )
+            .probe_with_retry(&item.url, kind, connection, retry)
             .await?;
         let entry = result.document["entries"]
             .as_array()
             .and_then(|entries| entries.iter().find(|entry| !entry.is_null()))
             .unwrap_or(&result.document);
-        Ok((subtitle_tracks(entry), result.rate_limited))
+        Ok(SubtitleProbe {
+            tracks: subtitle_tracks(entry),
+            rate_limited: result.rate_limited,
+            source_matches: source_filter.is_none_or(|rule| rule.matches(entry)),
+        })
     }
 }
 

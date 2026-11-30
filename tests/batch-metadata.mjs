@@ -58,6 +58,18 @@ test('download presets keep a source resolution floor separate from format limit
   assert.equal(normalizedSelectionRules({}), undefined)
 })
 
+test('download presets preserve the source subtitle kind and canonical language', () => {
+  const rules = { sourceSubtitleFilter: { kind: 'automatic', language: 'ZHO_tw' } }
+  const normalized = normalizedSelectionRules(rules)
+  assert.equal(isValidSelectionRules(rules), true)
+  assert.deepEqual(normalized.sourceSubtitleFilter, { kind: 'automatic', language: 'zh-tw' })
+  assert.deepEqual(describeSelectionRules(normalized), ['有自动字幕 · zh-tw'])
+  assert.deepEqual(describeSelectionRules({ sourceSubtitleFilter: { kind: 'none', language: 'ja' } }), ['无字幕 · ja'])
+  assert.equal(isValidSelectionRules({ sourceSubtitleFilter: { kind: 'none', language: '[zh]' } }), false)
+  assert.equal(isValidSelectionRules({ sourceSubtitleFilter: { kind: 'video' } }), false)
+  assert.equal(isValidSelectionRules({ sourceSubtitleFilter: { kind: 'any', extra: true } }), false)
+})
+
 test('Bilibili favorite folders require a concrete folder and preserve individual video links', () => {
   const folders = [
     'https://space.bilibili.com/1234/favlist?ftype=create&fid=5678',
