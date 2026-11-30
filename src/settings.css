@@ -18,3 +18,7 @@
   border-radius: 8px;
   font: 11px/1.5 var(--mono-font);
 }
+.website-download-presets { margin-top: 0; }
+.website-preset-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: 8px 12px; margin-top: 10px; }
+.website-preset-fields select, .website-preset-fields input { min-width: 0; width: 100%; }
+.website-preset-actions { display: flex; flex-wrap: wrap; align-items: center; align-self: end; gap: 8px; }
